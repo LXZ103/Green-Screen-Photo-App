@@ -34,7 +34,7 @@ composites onto a scene, prints (dye-sub 4x6 etc.) and optionally gives a QR/gal
 onnxruntime-node; web demo = onnxruntime-web in a worker (16 MB lazy download, web build only — must stay out of the installers).
 
 ## Live deployments / accounts
-- **Repo:** https://github.com/LZPinpoint/Green-Screen-Photo-App (public). Default branch `main`. Branches `staff-mode`, `ai-cutout-stage` are already merged (safe to delete).
+- **Repo:** https://github.com/LXZ103/Green-Screen-Photo-App (public). Default branch `main`. Branches `staff-mode`, `ai-cutout-stage` are already merged (safe to delete).
 - **Web demo:** https://imagine-booth-demo.vercel.app — Vercel project `imagine-booth-demo`, team **Goodsuits** (`goodsuits-team`). The team also owns unrelated projects (`goodsuits`, `goodsuits-dashboard`) — **never touch them.**
 - **Installers:** GitHub Actions `build.yml` (tests → Windows x64, mac arm64 on `macos-15`, mac x64 on `macos-15-intel`, Linux AppImage). Unsigned.
   Latest green run on `main` commit `4c3c1f2` (all four builds). Draft release `v0.1.0` exists but its tag/title has a stray trailing period (`v0.1.0.`) — owner to fix in the GitHub UI or delete. **`v0.1.1` not cut yet** (owner runs the workflow, types `v0.1.1` in the release box, no trailing period).
