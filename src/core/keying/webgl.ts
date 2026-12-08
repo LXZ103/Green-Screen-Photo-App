@@ -1,5 +1,5 @@
 import type { KeyParams } from '../../shared/types'
-import { matteThresholds } from './chromaKey'
+import { keyChannels, keySaturation, matteThresholds } from './chromaKey'
 
 const VERT = `
 attribute vec2 a_pos;
@@ -9,36 +9,39 @@ void main() {
   gl_Position = vec4(a_pos, 0.0, 1.0);
 }`
 
-// Same maths as chromaKey.ts (without the CPU-only island/hole cleanup).
+// Live preview version of chromaKey.ts. Same brightness-free idea (a dim corner or a shadow on the screen is still screen;
+// dark hair and navy jackets are not), simplified for the GPU: one key colour instead of the measured screen field and no
+// island / hole cleanup. The captured photo always goes through the full CPU keyer.
 const FRAG = `
 precision mediump float;
 varying vec2 v_uv;
 uniform sampler2D u_tex;
 uniform sampler2D u_bg;
 uniform float u_hasBg;
-uniform vec2 u_keyCbCr;
-uniform vec2 u_t;       // t0, t1 (distance / 255 units)
-uniform float u_spill;  // 0..1 already scaled (min(1, spill*2))
-uniform float u_shrink; // extra t0 offset to approximate erosion
+uniform vec3 u_chP;     // one-hot: the screen's channel (green or blue)
+uniform vec3 u_chA;     // one-hot: the other two channels
+uniform vec3 u_chB;
+uniform float u_sat;    // key "saturation": (primary - max(other)) / primary
+uniform vec4 u_th;      // tau, clipLo, clipHi, spill
+uniform float u_shrink; // alpha pulled in for the admin "edge shrink"
 uniform vec4 u_stage;   // left, right, top, bottom margins to discard (0..1 of frame)
-
-vec2 cbcr(vec3 c) {
-  vec3 p = c * 255.0;
-  return vec2(
-    128.0 - 0.168736 * p.r - 0.331264 * p.g + 0.5 * p.b,
-    128.0 + 0.5 * p.r - 0.418688 * p.g - 0.081312 * p.b);
-}
 
 void main() {
   vec2 uv = vec2(v_uv.x, v_uv.y);
   vec4 s = texture2D(u_tex, uv);
-  float d = length(cbcr(s.rgb) - u_keyCbCr) / 255.0;
-  float a = smoothstep(u_t.x + u_shrink, u_t.y + u_shrink, d);
+  vec3 c = s.rgb;
+  float pv = dot(c, u_chP), av = dot(c, u_chA), bv = dot(c, u_chB);
+  float d = pv - max(av, bv);
+  // how much screen this pixel holds compared with a screen of the same brightness
+  float ds = max(u_sat * max(pv, 0.08), 0.04);
+  float r = d / ds;
+  float lin = clamp((1.0 - r) / max(1.0 - u_th.x, 0.05), 0.0, 1.0);
+  float a = clamp((lin - u_th.y) / max(u_th.z - u_th.y, 0.01), 0.0, 1.0);
+  a = clamp(a - u_shrink, 0.0, 1.0);
   // texture is uploaded Y-flipped: uv.y = 1 is the TOP of the picture
   a *= step(u_stage.x, uv.x) * step(uv.x, 1.0 - u_stage.y) * step(uv.y, 1.0 - u_stage.z) * step(u_stage.w, uv.y);
-  vec3 c = s.rgb;
-  float lim = max(c.r, c.b);
-  if (c.g > lim) c.g -= (c.g - lim) * u_spill;
+  float excess = max(pv - max(av, bv), 0.0) * u_th.w;
+  c = c - u_chP * excess + (u_chA + u_chB) * (excess * 0.22);
   vec3 outRgb = c * a; // premultiplied
   float outA = a;
   if (u_hasBg > 0.5) {
@@ -128,13 +131,13 @@ export function createKeyPreview(
       bgDirty = false
     }
     const p = getParams()
-    const kcb = 128 - 0.168736 * p.keyColor[0] - 0.331264 * p.keyColor[1] + 0.5 * p.keyColor[2]
-    const kcr = 128 + 0.5 * p.keyColor[0] - 0.418688 * p.keyColor[1] - 0.081312 * p.keyColor[2]
-    const { t0, t1 } = matteThresholds(p)
-    gl.uniform2f(U('u_keyCbCr'), kcb, kcr)
-    gl.uniform2f(U('u_t'), t0, t1)
-    gl.uniform1f(U('u_spill'), Math.min(1, Math.max(0, p.spill) * 2))
-    gl.uniform1f(U('u_shrink'), Math.max(0, p.edgeShrink) * 0.01)
+    const ch = keyChannels(p.keyColor)
+    const hot = (k: number): [number, number, number] => [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0]
+    const th = matteThresholds(p)
+    gl.uniform3f(U('u_chP'), ...hot(ch.p)); gl.uniform3f(U('u_chA'), ...hot(ch.a)); gl.uniform3f(U('u_chB'), ...hot(ch.b))
+    gl.uniform1f(U('u_sat'), keySaturation(p.keyColor, ch))
+    gl.uniform4f(U('u_th'), th.tau, th.clipLo, th.clipHi, th.spill)
+    gl.uniform1f(U('u_shrink'), Math.max(0, Math.min(4, p.edgeShrink || 0)) * 0.08)
     const st = p.stage
     gl.uniform4f(U('u_stage'), st ? Math.min(0.45, Math.max(0, st.left)) : 0, st ? Math.min(0.45, Math.max(0, st.right)) : 0, st ? Math.min(0.45, Math.max(0, st.top)) : 0, st ? Math.min(0.45, Math.max(0, st.bottom)) : 0)
     gl.uniform1f(U('u_hasBg'), bgImg ? 1 : 0)

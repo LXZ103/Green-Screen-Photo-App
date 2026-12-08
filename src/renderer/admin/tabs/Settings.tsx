@@ -93,7 +93,7 @@ export default function Settings() {
           <p className="ad-muted">how this booth is run. takes effect when the screen next reloads (or after you leave admin).</p>
           <div className="ad-row" role="radiogroup" aria-label="operating mode" style={{ marginTop: 10 }}>
             {([['staff', 'staff mode', 'an attendant captures each group'], ['kiosk', 'self-serve booth', 'guests do it themselves']] as const).map(([m, t, sub]) => (
-              <button key={m} role="radio" aria-checked={sd.mode === m} className={`ad-btn${sd.mode === m ? '' : ' ghost'}`} onClick={() => setSd({ ...sd, mode: m })} style={{ textAlign: 'left' }}>
+              <button key={m} role="radio" aria-checked={sd.mode === m} className={`ad-btn ghost${sd.mode === m ? ' sel' : ''}`} onClick={() => setSd({ ...sd, mode: m })} style={{ textAlign: 'left' }}>
                 <span style={{ display: 'block' }}>{t}</span><small style={{ display: 'block', fontWeight: 400 }}>{sub}</small>
               </button>
             ))}

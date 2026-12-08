@@ -2,7 +2,22 @@ import type { KeyParams } from '../../shared/types'
 
 export interface RGBAImage { data: Uint8ClampedArray; width: number; height: number }
 
-// BT.601 full-range chroma of the key colour.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Screen key (colour-difference keyer with a measured screen).
+//
+// Why not "distance from the key colour"? Real green screens are never evenly lit: corners fall off, wrinkles and the guests'
+// own shadows darken the cloth. A darker green sits closer to grey/black, so a distance keyer that is tight enough for the
+// corners also eats dark hair, navy jackets and black shoes. This keyer works the way broadcast keyers do:
+//   1. find the screen pixels with a BRIGHTNESS-FREE test (how saturated toward green they are, not how bright),
+//   2. measure the screen colour everywhere (a smooth field filled in behind the guests), so a shadowed corner is compared
+//      with the shadowed screen around it,
+//   3. alpha from the colour difference (green minus the larger of red/blue) relative to that local screen: this is linear in
+//      coverage, so hair and soft edges keep their real transparency,
+//   4. unmix: subtract the screen colour that shows through semi-transparent edges (no green fringe), then remove spill
+//      (green light bounced onto people) while keeping the colour of green clothing that is not part of the screen.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// BT.601 full-range chroma of a colour (kept for callers that show chroma maths).
 export function rgbToCbCr(r: number, g: number, b: number): [number, number] {
   return [
     128 - 0.168736 * r - 0.331264 * g + 0.5 * b,
@@ -10,38 +25,62 @@ export function rgbToCbCr(r: number, g: number, b: number): [number, number] {
   ]
 }
 
-/** Matte thresholds shared by the CPU keyer and the GLSL preview (distances normalised by 255). */
-export function matteThresholds(p: KeyParams): { t0: number; t1: number } {
-  const t0 = Math.max(0, p.similarity) * 0.4
-  const width = Math.max(0.0005, p.smoothness * 0.5)
-  return { t0, t1: t0 + width }
-}
-
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 
-/** Raw soft matte (0..255) from chroma distance. */
-function rawMatte(img: RGBAImage, p: KeyParams): Uint8Array {
-  const { data, width, height } = img
-  const n = width * height
-  const a = new Uint8Array(n)
-  const [kcb, kcr] = rgbToCbCr(p.keyColor[0], p.keyColor[1], p.keyColor[2])
-  const { t0, t1 } = matteThresholds(p)
-  const inv = 1 / (t1 - t0)
-  const s = 1 / 255
-  for (let i = 0, j = 0; i < n; i++, j += 4) {
-    const r = data[j], g = data[j + 1], b = data[j + 2]
-    const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
-    const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
-    const dcb = cb - kcb, dcr = cr - kcr
-    const d = Math.sqrt(dcb * dcb + dcr * dcr) * s
-    let t = (d - t0) * inv
-    t = t < 0 ? 0 : t > 1 ? 1 : t
-    t = t * t * (3 - 2 * t)
-    a[i] = (t * 255 + 0.5) | 0
-    // Multiply by the source alpha later if ever needed; camera frames are opaque.
-  }
-  return a
+/** Which channel the screen is ("primary": green = 1, blue = 2) and the other two. */
+export interface KeyChannels { p: number; a: number; b: number }
+export function keyChannels(key: readonly number[]): KeyChannels {
+  const [r, g, b] = key
+  if (b > g && b - Math.max(r, g) >= 25) return { p: 2, a: 0, b: 1 } // blue screen
+  return { p: 1, a: 0, b: 2 }                                            // green screen (default)
 }
+
+/** colour difference of the key: primary minus the larger of the other two (0..255) */
+export function keyDiff(key: readonly number[], ch = keyChannels(key)): number {
+  return key[ch.p] - Math.max(key[ch.a], key[ch.b])
+}
+
+/** brightness-free "how green" of the key: difference / primary channel (1 = pure primary, 0 = grey) */
+export function keySaturation(key: readonly number[], ch = keyChannels(key)): number {
+  return Math.max(0.15, keyDiff(key, ch) / Math.max(1, key[ch.p]))
+}
+
+/** Per-pixel "this looks like the screen" test that does not care how brightly the screen is lit. */
+export function screenTest(key: readonly number[], leniency = 0.6) {
+  const ch = keyChannels(key)
+  const minSat = keySaturation(key, ch) * leniency
+  return (data: ArrayLike<number>, j: number): boolean => {
+    const pv = data[j + ch.p]
+    if (pv < 20) return false
+    const x = data[j + ch.a], y = data[j + ch.b]
+    const d = pv - (x > y ? x : y)
+    return d >= 10 && d >= minSat * pv
+  }
+}
+
+export interface KeyThresholds {
+  /** a pixel whose colour difference is below tau x the local screen's is solid subject */
+  tau: number
+  /** soft alpha below clipLo -> 0 (backdrop noise, wrinkles), above clipHi -> 1 */
+  clipLo: number
+  clipHi: number
+  /** spill removal strength 0..1 */
+  spill: number
+}
+
+/** The admin sliders -> keyer thresholds. Shared by the CPU keyer and the GLSL live preview. */
+export function matteThresholds(p: KeyParams): KeyThresholds {
+  const sim = clamp01(Number.isFinite(p.similarity) ? p.similarity : 0.4)
+  const sm = clamp01(Number.isFinite(p.smoothness) ? p.smoothness : 0.1)
+  return {
+    tau: Math.min(0.9, Math.max(0.2, 0.85 - sim * 0.75)),
+    clipLo: Math.max(0.02, 0.09 - sm * 0.1),
+    clipHi: Math.min(0.99, 0.8 + sm * 0.2),
+    spill: Math.min(1, Math.max(0, p.spill) * 2),
+  }
+}
+
+// ─── small image helpers ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Square-kernel erosion (min filter), separable. radius in whole pixels. */
 function erode(a: Uint8Array, w: number, h: number, r: number): Uint8Array {
@@ -68,29 +107,101 @@ function erode(a: Uint8Array, w: number, h: number, r: number): Uint8Array {
   return out
 }
 
-/** Remove tiny opaque islands and fill tiny interior holes (in place). */
+/**
+ * Chessboard distance from each set pixel of a mask to the nearest unset one (capped at 255; 0 for unset pixels). Outside
+ * the picture counts as set, so the frame edge does not erode. A pixel survives a square erosion of radius r exactly when
+ * its distance is > r, so one pass pair gives every erosion radius at once. Two-pass 3x3 chamfer (exact for this metric).
+ * With `inv`, the roles swap: the distance from each unset pixel to the nearest set one ("is it within r of the matte").
+ */
+function chessDist(m: Uint8Array, w: number, h: number, inv = false): Uint8Array {
+  const d = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      if ((m[i] === 0) !== inv) continue
+      let v = 254
+      if (x > 0 && d[i - 1] < v) v = d[i - 1]
+      if (y > 0) {
+        const u = i - w
+        if (d[u] < v) v = d[u]
+        if (x > 0 && d[u - 1] < v) v = d[u - 1]
+        if (x < w - 1 && d[u + 1] < v) v = d[u + 1]
+      }
+      d[i] = v + 1
+    }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    for (let x = w - 1, i = y * w + x; x >= 0; x--, i--) {
+      const cur = d[i]
+      if (cur <= 1) continue
+      let v = 254
+      if (x < w - 1 && d[i + 1] < v) v = d[i + 1]
+      if (y < h - 1) {
+        const u = i + w
+        if (d[u] < v) v = d[u]
+        if (x < w - 1 && d[u + 1] < v) v = d[u + 1]
+        if (x > 0 && d[u - 1] < v) v = d[u - 1]
+      }
+      if (v + 1 < cur) d[i] = v + 1
+    }
+  }
+  return d
+}
+
+/**
+ * Remove tiny opaque islands and fill tiny interior holes (in place). Connected parts (4-connected) are found on runs of
+ * equal pixels with union-find, far cheaper than a per-pixel flood fill.
+ */
 function cleanup(a: Uint8Array, w: number, h: number): void {
   const n = w * h
   const minIsland = Math.max(64, Math.round(n * 0.0004))
   const minHole = Math.max(32, Math.round(n * 0.0001))
-  const seen = new Uint8Array(n)
-  const queue = new Int32Array(n)
-  for (let s = 0; s < n; s++) {
-    if (seen[s]) continue
-    const fg = a[s] >= 128
-    let head = 0, tail = 0, border = false
-    queue[tail++] = s; seen[s] = 1
-    while (head < tail) {
-      const i = queue[head++]
-      const x = i % w, y = (i - x) / w
-      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border = true
-      if (x > 0) { const k = i - 1; if (!seen[k] && (a[k] >= 128) === fg) { seen[k] = 1; queue[tail++] = k } }
-      if (x < w - 1) { const k = i + 1; if (!seen[k] && (a[k] >= 128) === fg) { seen[k] = 1; queue[tail++] = k } }
-      if (y > 0) { const k = i - w; if (!seen[k] && (a[k] >= 128) === fg) { seen[k] = 1; queue[tail++] = k } }
-      if (y < h - 1) { const k = i + w; if (!seen[k] && (a[k] >= 128) === fg) { seen[k] = 1; queue[tail++] = k } }
+  let cap = 4096
+  let rs = new Int32Array(cap), re = new Int32Array(cap), rv = new Uint8Array(cap)
+  const rowStart = new Int32Array(h + 1)
+  let nr = 0
+  for (let y = 0; y < h; y++) {
+    rowStart[y] = nr
+    const row = y * w
+    let x = 0
+    while (x < w) {
+      const v = a[row + x] >= 128 ? 1 : 0
+      let e = x + 1
+      if (v) { while (e < w && a[row + e] >= 128) e++ } else { while (e < w && a[row + e] < 128) e++ }
+      if (nr === cap) {
+        cap *= 2
+        const s2 = new Int32Array(cap), e2 = new Int32Array(cap), v2 = new Uint8Array(cap)
+        s2.set(rs); e2.set(re); v2.set(rv); rs = s2; re = e2; rv = v2
+      }
+      rs[nr] = x; re[nr] = e; rv[nr] = v; nr++
+      x = e
     }
-    if (fg && tail < minIsland) for (let q = 0; q < tail; q++) a[queue[q]] = 0
-    else if (!fg && !border && tail < minHole) for (let q = 0; q < tail; q++) a[queue[q]] = 255
+  }
+  rowStart[h] = nr
+  const parent = new Int32Array(nr)
+  for (let k = 0; k < nr; k++) parent[k] = k
+  const find = (k: number) => { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k] } return k }
+  for (let y = 1; y < h; y++) {
+    let p = rowStart[y - 1]
+    const pEnd = rowStart[y]
+    for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+      while (p < pEnd && re[p] <= rs[k]) p++
+      for (let q = p; q < pEnd && rs[q] < re[k]; q++) {
+        if (rv[q] !== rv[k]) continue
+        const r1 = find(q), r2 = find(k)
+        if (r1 !== r2) { if (r1 < r2) parent[r2] = r1; else parent[r1] = r2 }
+      }
+    }
+  }
+  const size = new Int32Array(nr), border = new Uint8Array(nr)
+  for (let y = 0; y < h; y++) for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+    const r = find(k)
+    size[r] += re[k] - rs[k]
+    if (y === 0 || y === h - 1 || rs[k] === 0 || re[k] === w) border[r] = 1
+  }
+  for (let y = 0; y < h; y++) for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+    const r = find(k)
+    if (rv[k]) { if (size[r] < minIsland) a.fill(0, y * w + rs[k], y * w + re[k]) }
+    else if (!border[r] && size[r] < minHole) a.fill(255, y * w + rs[k], y * w + re[k])
   }
 }
 
@@ -109,13 +220,263 @@ export function applyStage(a: Uint8Array, w: number, h: number, st: KeyParams['s
   }
 }
 
-/** Key a green screen out of `img`. Returns a new RGBA image (straight alpha). */
+/** Fill invalid cells of a small grid from their neighbours, coarse to fine ("push-pull"). planes are edited in place. */
+function pushPull(planes: Float32Array[], wt: Float32Array, gw: number, gh: number): void {
+  if (gw <= 1 && gh <= 1) return
+  const cw = Math.ceil(gw / 2), chh = Math.ceil(gh / 2)
+  const cPlanes = planes.map(() => new Float32Array(cw * chh))
+  const cWt = new Float32Array(cw * chh)
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = y * gw + x, wv = wt[i]
+    if (wv <= 0) continue
+    const c = (y >> 1) * cw + (x >> 1)
+    cWt[c] += wv
+    for (let k = 0; k < planes.length; k++) cPlanes[k][c] += planes[k][i] * wv
+  }
+  for (let c = 0; c < cWt.length; c++) if (cWt[c] > 0) for (let k = 0; k < planes.length; k++) cPlanes[k][c] /= cWt[c]
+  for (let c = 0; c < cWt.length; c++) cWt[c] = Math.min(1, cWt[c])
+  pushPull(cPlanes, cWt, cw, chh)
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = y * gw + x, wv = Math.min(1, wt[i])
+    if (wv >= 1) continue
+    const c = (y >> 1) * cw + (x >> 1)
+    for (let k = 0; k < planes.length; k++) planes[k][i] = planes[k][i] * wv + cPlanes[k][c] * (1 - wv)
+  }
+}
+
+/** [1 2 1] blur of a grid plane, in place. */
+function smoothGrid(p: Float32Array, gw: number, gh: number, passes = 2): void {
+  const t = new Float32Array(p.length)
+  for (let s = 0; s < passes; s++) {
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+      const i = y * gw + x
+      t[i] = (p[x > 0 ? i - 1 : i] + 2 * p[i] + p[x < gw - 1 ? i + 1 : i]) * 0.25
+    }
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+      const i = y * gw + x
+      p[i] = (t[y > 0 ? i - gw : i] + 2 * t[i] + t[y < gh - 1 ? i + gw : i]) * 0.25
+    }
+  }
+}
+
+/** Bilinear lookup tables mapping full-resolution columns/rows onto a grid with cells of `cs` pixels. */
+function lerpTable(len: number, cs: number, cells: number) {
+  const i0 = new Int32Array(len), i1 = new Int32Array(len), f = new Float32Array(len)
+  for (let x = 0; x < len; x++) {
+    let g = (x + 0.5) / cs - 0.5
+    if (g < 0) g = 0; else if (g > cells - 1) g = cells - 1
+    const a = Math.floor(g)
+    i0[x] = a; i1[x] = a + 1 < cells ? a + 1 : a; f[x] = g - a
+  }
+  return { i0, i1, f }
+}
+
+export interface ScreenField {
+  /** grid cell size in pixels and grid size */
+  cs: number; gw: number; gh: number
+  r: Float32Array; g: Float32Array; b: Float32Array
+  /** share of the picture that was measured as clean screen (0..1). 0 = no screen found: the key colour is used everywhere */
+  found: number
+}
+
+/**
+ * Measure the screen colour across the whole picture: a coarse grid of the screen's real colour (falloff, wrinkles and
+ * shadows included), filled in behind the guests from the screen around them.
+ */
+export function measureScreen(img: RGBAImage, key: readonly number[]): ScreenField {
+  const { data, width: w, height: h } = img
+  const cs = Math.max(2, Math.ceil(Math.max(w, h) / 240))
+  const gw = Math.ceil(w / cs), gh = Math.ceil(h / cs), gn = gw * gh
+  const sr = new Float32Array(gn), sg = new Float32Array(gn), sb = new Float32Array(gn)
+  const cnt = new Uint32Array(gn)
+  const ch = keyChannels(key)
+  const P = ch.p, A = ch.a, B = ch.b
+  const minSat = keySaturation(key, ch) * 0.6
+  const cellX = new Int32Array(w)
+  for (let x = 0; x < w; x++) cellX[x] = (x / cs) | 0
+  // cells of 4+ pixels are measured on every other pixel in both directions: still 4+ samples per cell, 4x less work
+  const step = cs >= 4 ? 2 : 1
+  const seen = new Uint32Array(gn)
+  for (let y = 0; y < h; y += step) {
+    const crow = ((y / cs) | 0) * gw
+    for (let x = 0, j = y * w * 4; x < w; x += step, j += 4 * step) {
+      const c = crow + cellX[x]
+      seen[c]++
+      const pv = data[j + P]
+      if (pv < 20) continue
+      const av = data[j + A], bv = data[j + B]
+      const d = pv - (av > bv ? av : bv)
+      if (d < 10 || d < minSat * pv) continue
+      cnt[c]++; sr[c] += data[j]; sg[c] += data[j + 1]; sb[c] += data[j + 2]
+    }
+  }
+  // a cell counts only when it is (almost) all screen, and not next to anything that is not: keeps hair and skin out
+  const full = new Uint8Array(gn)
+  for (let c = 0; c < gn; c++) full[c] = seen[c] > 0 && cnt[c] >= 0.85 * seen[c] ? 1 : 0
+  const wt = new Float32Array(gn)
+  let valid = 0
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const c = y * gw + x
+    if (!full[c]) continue
+    let ok = 1
+    for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx
+      if (yy < 0 || xx < 0 || yy >= gh || xx >= gw) continue
+      if (!full[yy * gw + xx]) { ok = 0; break }
+    }
+    if (!ok) continue
+    wt[c] = 1; valid++
+    sr[c] /= cnt[c]; sg[c] /= cnt[c]; sb[c] /= cnt[c]
+  }
+  const found = valid / gn
+  if (valid < Math.max(4, gn * 0.01)) {
+    sr.fill(key[0]); sg.fill(key[1]); sb.fill(key[2])
+    return { cs, gw, gh, r: sr, g: sg, b: sb, found: 0 }
+  }
+  for (let c = 0; c < gn; c++) if (!wt[c]) { sr[c] = 0; sg[c] = 0; sb[c] = 0 }
+  pushPull([sr, sg, sb], wt, gw, gh)
+  smoothGrid(sr, gw, gh); smoothGrid(sg, gw, gh); smoothGrid(sb, gw, gh)
+  return { cs, gw, gh, r: sr, g: sg, b: sb, found }
+}
+
+/** One full-resolution row of a grid plane, interpolated vertically (horizontal interpolation is done per pixel). */
+function gridRow(plane: Float32Array, gw: number, rows: ReturnType<typeof lerpTable>, y: number, out: Float32Array): void {
+  const r0 = rows.i0[y] * gw, r1 = rows.i1[y] * gw, fy = rows.f[y], gy = 1 - fy
+  for (let c = 0; c < gw; c++) out[c] = plane[r0 + c] * gy + plane[r1 + c] * fy
+}
+
+/** Key a green (or blue) screen out of `img`. Returns a new RGBA image (straight alpha). Never mutates the input. */
 export function chromaKey(img: RGBAImage, p: KeyParams): RGBAImage {
-  const { width: w, height: h } = img
+  const { data, width: w, height: h } = img
   const n = w * h
-  let a = rawMatte(img, p)
-  applyStage(a, w, h, p.stage)
-  const shrink = Math.max(0, Math.min(4, p.edgeShrink))
+  const key = p.keyColor
+  const ch = keyChannels(key)
+  const P = ch.p, A = ch.a, B = ch.b
+  const dKey = Math.max(20, keyDiff(key, ch))
+  const dMin = Math.max(10, dKey * 0.25)
+  const th = matteThresholds(p)
+  const field = measureScreen(img, key)
+  const { cs, gw, gh } = field
+  const gn = gw * gh
+  const cols = lerpTable(w, cs, gw), rows = lerpTable(h, cs, gh)
+  const ci0 = cols.i0, ci1 = cols.i1, cf = cols.f
+  // the screen field by role: primary channel and the other two (so the hot loops have no colour branches)
+  const fP = P === 1 ? field.g : field.b, fO1 = field.r, fO2 = P === 1 ? field.b : field.g
+  // the local screen's colour difference in both forms. The max-form (primary minus the larger other) is the safer test
+  // for "is this subject at all"; the average-form (primary minus the mean of the other two) is exactly linear in
+  // coverage, so it gives the true transparency of hair and soft edges whatever their colour.
+  const gD = new Float32Array(gn), gA = new Float32Array(gn)
+  for (let c = 0; c < gn; c++) {
+    const s1 = fO1[c], s2 = fO2[c]
+    gD[c] = Math.max(dMin, fP[c] - (s1 > s2 ? s1 : s2))
+    gA[c] = Math.max(dMin, fP[c] - (s1 + s2) * 0.5)
+  }
+  const rD = new Float32Array(gw), rA = new Float32Array(gw)
+  const scale = Math.max(w, h) / 1600
+
+  // 1) solid matte: colour difference well below the local screen's
+  const dI = new Int16Array(n) // each pixel's colour difference (max-form)
+  const hard = new Uint8Array(n)
+  const tau = th.tau
+  for (let y = 0; y < h; y++) {
+    gridRow(gD, gw, rows, y, rD)
+    for (let x = 0, i = y * w, j = i * 4; x < w; x++, i++, j += 4) {
+      const c0 = ci0[x]
+      const sd = rD[c0] + (rD[ci1[x]] - rD[c0]) * cf[x]
+      const av = data[j + A], bv = data[j + B]
+      const d = data[j + P] - (av > bv ? av : bv)
+      dI[i] = d
+      if (d < tau * sd) hard[i] = 255
+    }
+  }
+  applyStage(hard, w, h, p.stage)
+  const hardRaw = hard.slice()
+  cleanup(hard, w, h)
+
+  // 2) solid core: inside the subject AND evenly coloured (a shirt, a face). Dense hair is "inside" too, but it is strands
+  //    with screen between them (uneven), so it keeps its real transparency instead of being forced solid.
+  const rs = Math.max(1, Math.round(2 * scale))
+  const qual = new Uint8Array(n)
+  for (let y = 0; y < h; y++) {
+    const y0 = y - rs < 0 ? y : y - rs, y1 = y + rs >= h ? y : y + rs
+    let ready = false
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      if (!hard[i]) continue
+      if (!hardRaw[i]) { qual[i] = 255; continue }
+      if (!ready) { gridRow(gD, gw, rows, y, rD); ready = true }
+      const c0 = ci0[x]
+      const sd = rD[c0] + (rD[ci1[x]] - rD[c0]) * cf[x]
+      if (dI[i] < 0.15 * sd) { qual[i] = 255; continue }
+      // evenness from 9 taps spread over the window (a 3x3 grid with rs spacing): as telling as every pixel, far cheaper
+      const x0 = x - rs < 0 ? x : x - rs, x1 = x + rs >= w ? x : x + rs
+      let m1 = 0, m2 = 0
+      for (let t = 0; t < 3; t++) {
+        const r = (t === 0 ? y0 : t === 1 ? y : y1) * w
+        const v0 = dI[r + x0], v1 = dI[r + x], v2 = dI[r + x1]
+        m1 += v0 + v1 + v2; m2 += v0 * v0 + v1 * v1 + v2 * v2
+      }
+      m1 /= 9; m2 /= 9
+      const lim = 0.1 * sd
+      if (m2 - m1 * m1 < lim * lim) qual[i] = 255
+    }
+  }
+  // core = qual eroded by rc; deep core = eroded further, well away from every edge, so spill (strongest at the
+  // silhouette) does not count as the subject's own colour
+  const qd = chessDist(qual, w, h)
+  const rc = Math.max(1, Math.round(2 * scale))
+  const rDeep = rc + Math.max(1, Math.round(5 * scale))
+
+  // 3) the subject's own colour difference near each edge: how green it really is (green clothes that survived the key keep
+  //    their colour when despilling) and its average-form value (the far end of the transparency scale)
+  const fgD = new Float32Array(gn), fgN = new Float32Array(gn), fgA = new Float32Array(gn)
+  let allA = 0, allN = 0
+  for (let y = 0; y < h; y++) {
+    const crow = ((y / cs) | 0) * gw
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      if (qd[i] <= rDeep) continue
+      const c = crow + ((x / cs) | 0), j = i * 4
+      const d = dI[i], a = data[j + P] - (data[j + A] + data[j + B]) * 0.5
+      fgN[c]++; fgD[c] += d > 0 ? d : 0; fgA[c] += a
+      allA += a; allN++
+    }
+  }
+  const sumD = boxGrid(fgD, gw, gh, 3), sumN = boxGrid(fgN, gw, gh, 3), sumA = boxGrid(fgA, gw, gh, 3)
+  const fgGreen = new Float32Array(gn), fgAvg = new Float32Array(gn)
+  const typical = allN ? allA / allN : 0 // the subject's usual value, for edges with no solid subject nearby
+  for (let c = 0; c < gn; c++) {
+    fgGreen[c] = sumN[c] > 0 ? sumD[c] / sumN[c] : 0
+    fgAvg[c] = sumN[c] > 0 ? sumA[c] / sumN[c] : typical
+  }
+
+  // 4) alpha: solid core, plus soft alpha in the edge band (only pixels near the solid matte can be partly transparent:
+  //    hair, blur, soft edges)
+  const R = Math.min(254, Math.max(4, Math.round(36 * scale)))
+  const toHard = chessDist(hard, w, h, true) // distance to the nearest solid pixel
+  const alpha = new Uint8Array(n)
+  const rFA = new Float32Array(gw)
+  const lo = th.clipLo, span = th.clipHi - th.clipLo
+  for (let y = 0; y < h; y++) {
+    let ready = false
+    for (let x = 0, i = y * w, j = i * 4; x < w; x++, i++, j += 4) {
+      if (toHard[i] > R) continue
+      if (qd[i] > rc || (hard[i] && !hardRaw[i])) { alpha[i] = 255; continue } // core, or a tiny hole the cleanup filled
+      if (!ready) { gridRow(gA, gw, rows, y, rA); gridRow(fgAvg, gw, rows, y, rFA); ready = true }
+      const c0 = ci0[x], c1 = ci1[x], fx = cf[x]
+      const as = rA[c0] + (rA[c1] - rA[c0]) * fx
+      const fa = rFA[c0] + (rFA[c1] - rFA[c0]) * fx
+      const fA = fa < as * 0.6 ? fa : as * 0.6
+      const den = as - fA > as * 0.3 ? as - fA : as * 0.3
+      const ai = data[j + P] - (data[j + A] + data[j + B]) * 0.5
+      let v = ((as - ai) / den - lo) / span
+      v = v < 0 ? 0 : v > 1 ? 1 : v
+      alpha[i] = (v * 255 + 0.5) | 0
+    }
+  }
+  applyStage(alpha, w, h, p.stage)
+
+  // optional choke (admin "edge shrink")
+  let a: Uint8Array = alpha
+  const shrink = Math.max(0, Math.min(4, Number.isFinite(p.edgeShrink) ? p.edgeShrink : 0))
   const rInt = Math.floor(shrink), frac = shrink - rInt
   if (shrink > 0) {
     const e1 = erode(a, w, h, rInt)
@@ -124,24 +485,72 @@ export function chromaKey(img: RGBAImage, p: KeyParams): RGBAImage {
       const mixed = new Uint8Array(n)
       for (let i = 0; i < n; i++) mixed[i] = e1[i] + (e2[i] - e1[i]) * frac
       a = mixed
-    } else a = e1 === a ? a : e1
+    } else a = e1
   }
-  cleanup(a, w, h)
 
-  const out = new Uint8ClampedArray(img.data)
-  const k = Math.min(1, Math.max(0, p.spill) * 2)
-  for (let i = 0, j = 0; i < n; i++, j += 4) {
-    const al = a[i]
-    out[j + 3] = al
-    if (al === 0 || k === 0) continue
-    const r = out[j], g = out[j + 1], b = out[j + 2]
-    const lim = r > b ? r : b
-    if (g > lim) out[j + 1] = g - (g - lim) * k
+  // 5) colour: unmix the screen showing through semi-transparent edges, then remove spill
+  const out = new Uint8ClampedArray(data)
+  const k = th.spill
+  const rFG = new Float32Array(gw), rP = new Float32Array(gw), rO1 = new Float32Array(gw), rO2 = new Float32Array(gw)
+  const px = [0, 0, 0]
+  for (let y = 0; y < h; y++) {
+    let readyS = false, readyG = false
+    for (let x = 0, i = y * w, j = i * 4; x < w; x++, i++, j += 4) {
+      const al = a[i]
+      out[j + 3] = al
+      if (al === 0) continue
+      const c0 = ci0[x], c1 = ci1[x], fx = cf[x]
+      if (al < 255) {
+        // observed = t * subject + (1 - t) * screen  ->  subject = (observed - (1 - t) * screen) / t
+        // (t is floored so near-invisible pixels cannot blow up; their colour hardly matters)
+        if (!readyS) { gridRow(fP, gw, rows, y, rP); gridRow(fO1, gw, rows, y, rO1); gridRow(fO2, gw, rows, y, rO2); readyS = true }
+        const t = al / 255, u = 1 - t, tt = t > 0.15 ? t : 0.15
+        px[P] = (data[j + P] - u * (rP[c0] + (rP[c1] - rP[c0]) * fx)) / tt
+        px[A] = (data[j + A] - u * (rO1[c0] + (rO1[c1] - rO1[c0]) * fx)) / tt
+        px[B] = (data[j + B] - u * (rO2[c0] + (rO2[c1] - rO2[c0]) * fx)) / tt
+      } else { px[0] = data[j]; px[1] = data[j + 1]; px[2] = data[j + 2] }
+      if (k > 0) {
+        const pa = px[A], pb = px[B]
+        const dd = px[P] - (pa > pb ? pa : pb)
+        if (dd > 0) {
+          if (!readyG) { gridRow(fgGreen, gw, rows, y, rFG); gridRow(gD, gw, rows, y, rD); readyG = true }
+          // clearly green clothing (well above spill levels) keeps its own greenness; anything less is treated as spill
+          const g = rFG[c0] + (rFG[c1] - rFG[c0]) * fx
+          let allow = g <= 18 ? 0 : g >= 32 ? g : g * ((g - 18) / 14)
+          const cap = (rD[c0] + (rD[c1] - rD[c0]) * fx) * 0.6
+          if (allow > cap) allow = cap
+          const excess = dd - allow
+          if (excess > 0) {
+            const cut = excess * k
+            px[P] -= cut
+            // give back some of the light so despilled edges do not turn grey or magenta
+            px[A] += cut * 0.22; px[B] += cut * 0.22
+          }
+        }
+      }
+      out[j] = px[0]; out[j + 1] = px[1]; out[j + 2] = px[2]
+    }
   }
   return { data: out, width: w, height: h }
 }
 
-/** Estimate the screen colour by taking the median of strongly-green pixels (border first). */
+/** Box sum over a small grid (radius r cells). */
+function boxGrid(src: Float32Array, gw: number, gh: number, r: number): Float32Array {
+  const t = new Float32Array(src.length), o = new Float32Array(src.length)
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    let s = 0
+    for (let k = Math.max(0, x - r); k <= Math.min(gw - 1, x + r); k++) s += src[y * gw + k]
+    t[y * gw + x] = s
+  }
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    let s = 0
+    for (let k = Math.max(0, y - r); k <= Math.min(gh - 1, y + r); k++) s += t[k * gw + x]
+    o[y * gw + x] = s
+  }
+  return o
+}
+
+/** Estimate the screen colour: median of clearly screen-coloured pixels (border first). Brightness-free, so a dim screen works. */
 export function autoCalibrate(img: RGBAImage): [number, number, number] {
   const { data, width: w, height: h } = img
   const border: number[][] = [[], [], []]

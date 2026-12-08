@@ -4,6 +4,7 @@ import type { BackgroundScene, FrameOverlay } from '../../shared/types'
 import { assetUrl } from '../kiosk/assets'
 import { clockLabel, itemStatus, keyLabel } from './staffLogic'
 import type { Item } from './pipeline'
+import { Icon } from '../theme/Icon'
 
 export function Chip({ item }: { item: Pick<Item, 'busy' | 'status' | 'failed' | 'printed' | 'sharing'> }) {
   const s = itemStatus(item)
@@ -26,10 +27,10 @@ export function SceneStrip({ scenes, categories, category, onCategory, selectedI
   return (
     <section className="st-scenes" aria-label={title}>
       <div className="st-scenes-head">
-        <b>{title}</b>
+        <h3 className="im-eyebrow">{title}</h3>
         {categories.length > 1 && (
           <div className="st-cats" role="group" aria-label="scene categories">
-            {['all', ...categories].map(c => <button key={c} className="st-pill" aria-pressed={category === c} onClick={() => onCategory(c)}>{c}</button>)}
+            {['all', ...categories].map(c => <button key={c} aria-pressed={category === c} onClick={() => onCategory(c)}>{c}</button>)}
           </div>
         )}
       </div>
@@ -39,6 +40,7 @@ export function SceneStrip({ scenes, categories, category, onCategory, selectedI
             className={`st-scene${s.id === selectedId ? ' on' : ''}`} onClick={() => onSelect(s.id)}>
             <SceneThumb scene={s} />
             {numbered && i < 9 && <kbd>{i + 1}</kbd>}
+            {s.id === selectedId && <span className="st-scene-check" aria-hidden="true"><Icon name="check" size={14} /></span>}
             <span className="st-scene-name">{s.name}</span>
           </button>
         ))}
@@ -56,11 +58,12 @@ export function QueuePanel({ items, selectedKey, onSelect, query, onQuery, searc
   return (
     <aside className="st-queue" aria-label="today's captures">
       <div className="st-queue-head">
-        <div><b>today</b> <span className="st-dim">{total}</span></div>
-        <span className="st-dim">next <b className="st-ticket sm">{nextLabel}</b></span>
+        <div className="st-stat"><span className="im-eyebrow">today</span><b>{total}</b></div>
+        <div className="st-stat end"><span className="im-eyebrow">next ticket</span><b className="st-ticket">{nextLabel}</b></div>
       </div>
       <label className="st-search">
         <span className="sr-only">find a ticket number or name</span>
+        <Icon name="search" size={18} />
         <input ref={searchRef} type="search" inputMode="search" placeholder="find a ticket  (f)" value={query} onChange={e => onQuery(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && items[0]) { e.preventDefault(); onSelect(items[0].key) } }} />
       </label>
@@ -112,7 +115,7 @@ export function DetailPanel({ item, scenes, categories, category, onCategory, fr
       <header className="st-detail-head">
         <h2><span className="st-ticket">{ticketLabel(item.ticket)}</span> <span className="st-dim">{clockLabel(item.createdAt)}</span></h2>
         <Chip item={item} />
-        <button ref={closeRef} className="st-btn ghost" onClick={onClose} aria-label="close details (esc)">close · esc</button>
+        <button ref={closeRef} className="st-btn ghost sm" onClick={onClose} aria-label="close details (esc)"><Icon name="close" size={18} /> close <kbd>esc</kbd></button>
       </header>
       <div className="st-detail-body">
         <div className="st-sheet" aria-live="polite">
@@ -129,7 +132,7 @@ export function DetailPanel({ item, scenes, categories, category, onCategory, fr
             </div>
           )}
           <div className="st-row">
-            <button className="st-btn big" onClick={onPrint} disabled={!canPrint}>{item.printed > 0 ? 'reprint' : 'print'} · {item.copies}× <kbd>p</kbd></button>
+            <button className="st-btn big" onClick={onPrint} disabled={!canPrint}><Icon name="printer" size={24} /> {item.printed > 0 ? 'reprint' : 'print'} {item.copies > 1 ? `${item.copies} copies` : ''} <kbd>p</kbd></button>
             <div className="st-stepper" role="group" aria-label="copies">
               <button aria-label="fewer copies" onClick={() => onCopies(item.copies - 1)} disabled={item.copies <= 1}>−</button>
               <b aria-live="polite">{item.copies}</b>
@@ -137,14 +140,14 @@ export function DetailPanel({ item, scenes, categories, category, onCategory, fr
             </div>
           </div>
           <label className="st-field">
-            <span>name or note on this ticket</span>
+            <span className="im-eyebrow">name or note</span>
             <input type="text" value={label} maxLength={40} placeholder="e.g. smith family" onChange={e => setLabel(e.target.value)}
               onBlur={() => label !== item.label && onLabel(label.trim())}
               onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
           </label>
           {item.shots.length > 1 && (
             <div className="st-burst" role="group" aria-label="pick the best frame">
-              <span className="st-dim">pick the best frame — nobody blinking</span>
+              <span className="im-eyebrow">pick the best shot — nobody blinking</span>
               <div className="st-burst-row">
                 {shotThumbs.map(s => (
                   <button key={s.n} className={`st-shot${item.best === s.n ? ' on' : ''}`} aria-pressed={item.best === s.n} aria-label={`frame ${s.n + 1}${item.best === s.n ? ', chosen' : ''}`} onClick={() => onBest(s.n)}>
@@ -157,16 +160,19 @@ export function DetailPanel({ item, scenes, categories, category, onCategory, fr
           )}
           <SceneStrip scenes={scenes} categories={category === 'all' ? [] : categories} category={category} onCategory={onCategory} selectedId={item.sceneId} onSelect={onScene} title="change scene (1–9)" />
           {frames.length > 0 && (
-            <div className="st-frames" role="group" aria-label="frame">
-              <button className="st-pill" aria-pressed={!item.frameId} onClick={() => onFrame(null)}>no frame</button>
-              {frames.map(f => <button key={f.id} className="st-pill" aria-pressed={item.frameId === f.id} onClick={() => onFrame(f.id)}>{f.name}</button>)}
+            <div className="st-group">
+              <span className="im-eyebrow">frame</span>
+              <div className="st-seg" role="group" aria-label="frame">
+                <button aria-pressed={!item.frameId} onClick={() => onFrame(null)}>none</button>
+                {frames.map(f => <button key={f.id} aria-pressed={item.frameId === f.id} onClick={() => onFrame(f.id)}>{f.name}</button>)}
+              </div>
             </div>
           )}
          </div>
           <div className="st-row end st-detail-foot">
             {!confirm ? (<>
-              <button className="st-btn ghost" onClick={onRetake}>retake <kbd>r</kbd></button>
-              <button className="st-btn ghost danger" onClick={() => setConfirm(true)}>delete</button>
+              <button className="st-btn ghost" onClick={onRetake}><Icon name="retake" size={18} /> retake <kbd>r</kbd></button>
+              <button className="st-btn ghost danger" onClick={() => setConfirm(true)}><Icon name="trash" size={18} /> delete</button>
             </>) : (<>
               <span className="st-confirm" role="alert">delete {ticketLabel(item.ticket)}?</span>
               <button className="st-btn danger" onClick={onDelete}>yes, delete</button>

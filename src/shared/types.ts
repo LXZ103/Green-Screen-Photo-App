@@ -8,14 +8,14 @@ export interface KeyParams {
   similarity: number   // how far from keyColor counts as background (default 0.40)
   smoothness: number   // edge feather (default 0.10)
   spill: number        // spill suppression strength (default 0.50)
-  edgeShrink: number   // px erode of matte, 0..4 (default 1)
+  edgeShrink: number   // px choke of the matte, 0..4 (default 0: edges are unmixed instead of cut off)
   mode: 'chroma' | 'ai' | 'auto'
   /** 'Stage' / garbage matte: fraction (0..0.45) of each frame edge to discard outright. Use when the camera sees past the
    *  edges of the green screen (walls, ceiling, equipment). Undefined = whole frame is used. */
   stage?: { left: number; right: number; top: number; bottom: number }
 }
 export const DEFAULT_KEY: KeyParams = {
-  keyColor: [0, 177, 64], similarity: 0.4, smoothness: 0.1, spill: 0.5, edgeShrink: 1, mode: 'auto'
+  keyColor: [0, 177, 64], similarity: 0.4, smoothness: 0.1, spill: 0.5, edgeShrink: 0, mode: 'auto'
 }
 
 export interface BackgroundScene {

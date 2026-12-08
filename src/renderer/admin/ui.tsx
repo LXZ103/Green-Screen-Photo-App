@@ -86,4 +86,3 @@ export function LibImg({ file, className = 'ad-thumb', alt = '' }: { file?: stri
   return src ? <img className={className} src={src} alt={alt} draggable={false} /> : <div className={className} aria-hidden />
 }
 
-export function Wordmark() { return <span className="ad-word" aria-label="imagine">imagine<i /></span> }

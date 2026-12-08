@@ -1,6 +1,6 @@
 # imagine booth — project state & handoff
 
-_Last updated 2026-11-12. Read this first when resuming. Companion docs: `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`._
+_Last updated 2026-12-08. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`._
 
 ## What this is
 Green-screen photo software for museums, exhibits and events, themed for **Imagine** (theimagineteam.com: red `#B80021`,
@@ -19,12 +19,13 @@ composites onto a scene, prints (dye-sub 4x6 etc.) and optionally gives a QR/gal
 | Path | What |
 |---|---|
 | `src/shared/types.ts` | **The contract.** KeyParams (incl. `stage`), VenueSettings (`mode` staff/kiosk, `staff`, `share`), BoothAPI (IPC surface), Session. Change deliberately. |
-| `src/core/` | Pure image logic: `chromaKey` (YCbCr **chroma-only** distance), spill, `stage` garbage matte, GLSL live preview, `composeScene`, `layoutSheet` (300dpi sizes), own QR generator. |
+| `src/core/` | Pure image logic: `chromaKey` (measures the screen across the frame, brightness-free colour-difference matte, soft-edge unmixing, spill removal that keeps green clothing; green or blue), `stage` garbage matte, GLSL live preview (same thresholds), `composeScene`, `layoutSheet` (300dpi sizes), own QR generator. |
 | `src/main/` | Electron main: camera drivers (gphoto2 / digiCamControl / simulated), printing (Electron silent print + `virtual-pdf` fallback, retry queue), JSON store (settings/sessions/library), AI cutout (onnxruntime-node + bundled u2netp), ShareService/ShareQueue (offline-first upload), second-screen window. |
 | `src/preload/` | `window.booth` bridge. |
 | `src/renderer/staff/` | **Staff console** (lineup, capture, queue/tickets A001…, scene strip, burst-of-3, detail panel, `#/display` guest screen via BroadcastChannel). Keying runs in a Web Worker. |
 | `src/renderer/kiosk/` | Self-serve guest flow incl. share step (QR + on-screen-keyboard email). |
 | `src/renderer/admin/` | PIN-gated (default PIN `1234`): dashboard, green screen (+stage handles), hardware, scenes, layouts, sharing, settings, test lab. |
+| `src/renderer/theme/` | Design system: tokens + shared pieces in `imagine.css`, line icons in `Icon.tsx`, bundled Poppins (OFL) in `fonts/`. Rules: red = the one thing to press (and the wordmark dot), selection = white, status colours = small dots only; a venue `brand.accent` replaces `--im-red` and hover/pressed shades derive from it. |
 | `src/renderer/keying/` | `autoKey` decision logic (chroma / ai / hybrid), `autoStage`, matte post-processing, web-demo AI engine (onnxruntime-web). |
 | `src/renderer/mockBooth.ts` | In-browser `window.booth` for the public web demo. |
 | `cloud/` | Cloudflare Worker (R2+D1) gallery/email/opt-ins backend + node dev server; free-tier friendly; **never deployed yet**. |
@@ -53,11 +54,12 @@ onnxruntime-node; web demo = onnxruntime-web in a worker (16 MB lazy download, w
 - macOS runners: the dmg step can fail with `hdiutil … resource busy` (CI kills XProtect + retries); build each mac arch on its own runner (native `sharp`/`onnxruntime` binaries are per-arch).
 
 ## Verified vs not verified
-**Verified here:** 224 unit/integration tests, typecheck, builds on all 4 platforms, packaged Linux app launched under xvfb with real IPC (session → composite → virtual print), staff capture flow in real Electron, live web demo incl. in-browser AI cutout.
+**Verified here:** 231 unit/integration tests, typecheck, builds on all 4 platforms, packaged Linux app launched under xvfb with real IPC (session → composite → virtual print), staff capture flow in real Electron, live web demo incl. in-browser AI cutout.
 **NOT verified (no hardware / no OS access):** real DSLR tethering, real dye-sub printing, Windows/macOS installers launching, second-screen `#/display` window inside Electron (BroadcastChannel across `file://` windows), cloud Worker on real Cloudflare, real email send, ONNX model speed on real laptops.
 
 ## Known gaps / backlog (priority order)
-1. **Hardware test pass** by the owner (see `TEST-PLAN.md`); feed results back.
+Feature work vs Darkroom / Breeze / LumaBooth / PictureMe is ranked in `ROADMAP.md` (hot folder, lighting profiles, foreground layers, multi-scene, payments, GIF…).
+1. **Hardware test pass** by the owner (see `TEST-PLAN.md`); feed results back. Includes checking the new keyer on the venue's own camera files.
 2. **DSLR live preview missing** — only webcam/simulated give live lineup. Options: webcam beside the lens, HDMI capture dongle (appears as a webcam), or implement gphoto2 `--capture-preview` (`CameraDriver.liveFrame?` already exists in the contract; unverifiable without a camera).
 3. **Grey screen request** (reason not yet known — ask why: spill? green clothing? aesthetics?). The chroma keyer ignores brightness, so grey (zero chroma) would key out any neutral colour. Today grey works only via AI mode (soft hair edges, ~6 s). Proper fix = **clean-plate difference key** (capture empty backdrop, key by difference, refine with AI); moderate effort, needs fixed camera + stable light.
 4. No real `session.delete` (retake/delete only hides + marks `test`).

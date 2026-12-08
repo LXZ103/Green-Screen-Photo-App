@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { DEFAULT_SETTINGS, type VenueSettings } from '../../shared/types'
 import PinPad from '../kiosk/PinPad'
 import Wordmark from '../kiosk/Wordmark'
+import { Icon, type IconName } from '../theme/Icon'
 import { useCamera } from '../kiosk/useCamera'
 import LiveStage, { type StageHandle } from './LiveStage'
 import { DetailPanel, HelpOverlay, QueuePanel, SceneStrip } from './Panels'
@@ -211,12 +212,19 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk }: { onAdmin(): void
   return (
     <div className="st-app" style={cfg.settings.brand?.accent ? ({ '--im-red': cfg.settings.brand.accent } as React.CSSProperties) : undefined}>
       <header className="st-bar">
-        <div className="st-brand"><Wordmark size={30} /><span className="st-tag">staff</span></div>
+        <div className="st-brand">
+          <Wordmark size={28} />
+          <span className="st-venue">{cfg.settings.venueName}</span>
+          <span className="st-tag">staff</span>
+        </div>
         <div className="st-bar-actions">
-          <button className="st-bar-btn" onClick={openDisplay} aria-label="open guest display on the second screen"><span aria-hidden="true">▢</span> guest display{displayOpen && <i className="st-live" aria-label="connected" />}</button>
-          <button className="st-bar-btn" onClick={() => setHelp(true)} aria-label="keyboard shortcuts">?</button>
-          <button className="st-bar-btn" onClick={onSwitchToKiosk}>self-serve</button>
-          <button className="st-bar-btn" onClick={() => setPin(true)}>admin</button>
+          <button className={`st-bar-btn${displayOpen ? ' live' : ''}`} onClick={openDisplay} aria-label={`open guest display on the second screen${displayOpen ? ' (connected)' : ''}`}>
+            <Icon name="monitor" /> guest display{displayOpen && <i className="st-live" aria-hidden="true" />}
+          </button>
+          <button className="st-bar-btn icon" onClick={() => setHelp(true)} aria-label="keyboard shortcuts" title="keyboard shortcuts (?)"><Icon name="keyboard" /></button>
+          <span className="st-bar-sep" aria-hidden="true" />
+          <button className="st-bar-btn" onClick={onSwitchToKiosk}><Icon name="tablet" /> self-serve</button>
+          <button className="st-bar-btn" onClick={() => setPin(true)}><Icon name="lock" /> admin</button>
         </div>
       </header>
 
@@ -228,39 +236,46 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk }: { onAdmin(): void
           <LiveStage ref={stage} stream={camera.stream} useVideo={useVideo} keyParams={cfg.settings.key} scene={scene} frame={frame}
             guides={guides} count={count} flashId={flashId} note={note} getEngine={() => pipe.engineReady()} publisher={publisher} onHealth={setHealth} />
 
-          <div className="st-side">
+          <aside className="st-side" aria-label="capture controls">
             <button className={`st-capture${phase !== 'idle' ? ' busy' : ''}`} onClick={() => void capture()} disabled={capDisabled} aria-keyshortcuts={staff.captureKey === ' ' ? 'Space' : staff.captureKey}>
               <span className="st-cap-main">{phase === 'counting' ? `get ready… ${count}` : phase === 'shooting' ? (burst ? 'hold still…' : 'got it') : 'capture'}</span>
-              <span className="st-cap-sub">{canCapture ? <>press <kbd>{keyLabel(staff.captureKey)}</kbd> · {staff.countdownSec > 0 ? `${staff.countdownSec}s countdown` : 'instant'}{burst ? ' · burst of 3' : ''}</> : 'add a scene in admin first'}</span>
+              <span className="st-cap-sub">{canCapture ? <><kbd>{keyLabel(staff.captureKey)}</kbd> {staff.countdownSec > 0 ? `${staff.countdownSec}s countdown` : 'instant'}{burst ? ' · burst of 3' : ''}</> : 'add a scene in admin first'}</span>
             </button>
             <p className="st-status" role="status" aria-live="polite">{status}</p>
-            {undo && <button className="st-btn ghost st-undo" onClick={undo.run}>{undo.label}</button>}
+            {undo && <button className="st-btn ghost st-undo" onClick={undo.run}><Icon name="retake" size={18} /> {undo.label}</button>}
 
             <div className={`st-health lvl-${health?.level ?? 'idle'}`} role="status" aria-live="polite">
               <i aria-hidden="true" />
               <span>{health ? health.text : 'checking the green screen…'}</span>
             </div>
 
-            <div className="st-toggles" role="group" aria-label="lineup options">
-              <Toggle label="guides" hint="framing lines" on={guides} onChange={toggle(setGuides, 'imagine-staff-guides')} />
-              <Toggle label="burst of 3" hint="pick best later" on={burst} onChange={toggle(setBurst, 'imagine-staff-burst')} />
-              <Toggle label="auto-print" hint="when ready" on={staff.autoPrint} onChange={v => void saveStaff({ autoPrint: v })} />
-              <div className="st-toggle st-count-row">
-                <span>countdown<small>{staff.countdownSec === 0 ? 'instant' : `${staff.countdownSec} seconds`}</small></span>
-                <div className="st-stepper" role="group" aria-label="countdown seconds">
-                  <button aria-label="shorter countdown" onClick={() => void saveStaff({ countdownSec: Math.max(0, staff.countdownSec - 1) })} disabled={staff.countdownSec <= 0}>−</button>
-                  <b>{staff.countdownSec}</b>
-                  <button aria-label="longer countdown" onClick={() => void saveStaff({ countdownSec: Math.min(10, staff.countdownSec + 1) })} disabled={staff.countdownSec >= 10}>+</button>
+            <section className="st-group" aria-labelledby="st-g-shot">
+              <h3 className="im-eyebrow" id="st-g-shot">next shot</h3>
+              <div className="st-list">
+                <div className="st-li">
+                  <Icon name="timer" />
+                  <span className="st-li-text">countdown<small>{staff.countdownSec === 0 ? 'instant' : `${staff.countdownSec} seconds`}</small></span>
+                  <div className="st-stepper sm" role="group" aria-label="countdown seconds">
+                    <button aria-label="shorter countdown" onClick={() => void saveStaff({ countdownSec: Math.max(0, staff.countdownSec - 1) })} disabled={staff.countdownSec <= 0}>−</button>
+                    <b>{staff.countdownSec}</b>
+                    <button aria-label="longer countdown" onClick={() => void saveStaff({ countdownSec: Math.min(10, staff.countdownSec + 1) })} disabled={staff.countdownSec >= 10}>+</button>
+                  </div>
                 </div>
+                <Toggle icon="burst" label="burst of 3" hint="pick the best one later" on={burst} onChange={toggle(setBurst, 'imagine-staff-burst')} />
+                <Toggle icon="guides" label="guides" hint="framing lines on the preview" on={guides} onChange={toggle(setGuides, 'imagine-staff-guides')} />
+                <Toggle icon="printer" label="auto-print" hint="print as soon as it is ready" on={staff.autoPrint} onChange={v => void saveStaff({ autoPrint: v })} />
               </div>
-            </div>
+            </section>
             {cfg.frames.length > 0 && (
-              <div className="st-frames" role="group" aria-label="frame for the next capture">
-                <button className="st-pill" aria-pressed={!frameId} onClick={() => chooseFrame(undefined)}>no frame</button>
-                {cfg.frames.map(f => <button key={f.id} className="st-pill" aria-pressed={frameId === f.id} onClick={() => chooseFrame(f.id)}>{f.name}</button>)}
-              </div>
+              <section className="st-group" aria-labelledby="st-g-frame">
+                <h3 className="im-eyebrow" id="st-g-frame">frame</h3>
+                <div className="st-seg" role="group" aria-label="frame for the next capture">
+                  <button aria-pressed={!frameId} onClick={() => chooseFrame(undefined)}>none</button>
+                  {cfg.frames.map(f => <button key={f.id} aria-pressed={frameId === f.id} onClick={() => chooseFrame(f.id)}>{f.name}</button>)}
+                </div>
+              </section>
             )}
-          </div>
+          </aside>
 
           {selected && (
             <DetailPanel item={selected} scenes={shown} categories={categories} category={category} onCategory={setCategory} frames={cfg.frames}
@@ -282,11 +297,12 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk }: { onAdmin(): void
   )
 }
 
-function Toggle({ label, hint, on, onChange }: { label: string; hint?: string; on: boolean; onChange(v: boolean): void }) {
+function Toggle({ label, hint, on, onChange, icon }: { label: string; hint?: string; on: boolean; onChange(v: boolean): void; icon?: IconName }) {
   return (
-    <button className={`st-toggle${on ? ' on' : ''}`} role="switch" aria-checked={on} onClick={() => onChange(!on)}>
-      <span>{label}{hint && <small>{hint}</small>}</span>
-      <i aria-hidden="true" />
+    <button className={`st-li st-toggle${on ? ' on' : ''}`} role="switch" aria-checked={on} onClick={() => onChange(!on)}>
+      {icon && <Icon name={icon} />}
+      <span className="st-li-text">{label}{hint && <small>{hint}</small>}</span>
+      <i className="st-switch" aria-hidden="true" />
     </button>
   )
 }

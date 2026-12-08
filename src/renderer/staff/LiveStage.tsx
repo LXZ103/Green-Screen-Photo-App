@@ -152,10 +152,11 @@ const LiveStage = forwardRef<StageHandle, Props>(function LiveStage(p, ref) {
             <i className="g-safe" /><i className="g-centre" /><i className="g-head"><b>heads here</b></i>
           </div>
         )}
+        {p.scene && <div className="st-stage-chip" aria-hidden="true"><i className="st-rec" />{p.scene.name}</div>}
         {!p.stream && <Spinner label="warming up the camera" />}
-        {p.count > 0 && <div className="st-count" key={p.count} aria-hidden="true">{p.count}</div>}
+        {p.count > 0 && <div className="st-count" key={`count-${p.count}`} aria-hidden="true">{p.count}</div>}
         {p.note && <div className="st-note">{p.note}</div>}
-        {p.flashId > 0 && <div className="st-flash" key={p.flashId} />}
+        {p.flashId > 0 && <div className="st-flash" key={`flash-${p.flashId}`} />}
       </div>
     </div>
   )

@@ -11,12 +11,12 @@ function BarChart({ data }: { data: { day: string; label: string; count: number 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`sessions per day, last ${data.length} days, ${total} total`}>
       <title>sessions per day</title>
-      {[0, 0.5, 1].map(f => { const y = T + (H - B - T) * (1 - f); return <g key={f}><line x1={L} x2={W} y1={y} y2={y} stroke="#3a3a3a" /><text x={L - 8} y={y + 4} textAnchor="end" fill="#a8a8a8" fontSize="11">{Math.round(max * f)}</text></g> })}
+      {[0, 0.5, 1].map(f => { const y = T + (H - B - T) * (1 - f); return <g key={f}><line x1={L} x2={W} y1={y} y2={y} stroke="rgba(255,255,255,.1)" /><text x={L - 8} y={y + 4} textAnchor="end" fill="#a8a8a8" fontSize="11">{Math.round(max * f)}</text></g> })}
       {data.map((d, i) => {
         const h = (H - B - T) * d.count / max, x = L + i * bw + bw * 0.18, y = H - B - h, last = i === data.length - 1
         return (
           <g key={d.day}>
-            <rect x={x} y={y} width={bw * 0.64} height={Math.max(h, d.count ? 2 : 0)} rx={6} fill={last ? '#e0153b' : '#B80021'}><title>{`${d.day}: ${d.count} sessions`}</title></rect>
+            <rect x={x} y={y} width={bw * 0.64} height={Math.max(h, d.count ? 2 : 0)} rx={6} fill={last ? '#fff' : 'rgba(255,255,255,.28)'}><title>{`${d.day}: ${d.count} sessions`}</title></rect>
             {d.count > 0 && <text x={x + bw * 0.32} y={y - 4} textAnchor="middle" fill="#fff" fontSize="11" fontWeight="700">{d.count}</text>}
             {(i % 2 === (data.length - 1) % 2) && <text x={x + bw * 0.32} y={H - 10} textAnchor="middle" fill="#a8a8a8" fontSize="11">{d.label}</text>}
           </g>

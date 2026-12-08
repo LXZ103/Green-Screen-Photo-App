@@ -1,5 +1,5 @@
-export { chromaKey, autoCalibrate, keyQuality, rgbToCbCr, matteThresholds } from './keying/chromaKey'
-export type { RGBAImage, KeyQuality } from './keying/chromaKey'
+export { chromaKey, autoCalibrate, keyQuality, rgbToCbCr, matteThresholds, measureScreen, screenTest, keyChannels } from './keying/chromaKey'
+export type { RGBAImage, KeyQuality, ScreenField, KeyThresholds } from './keying/chromaKey'
 export { createKeyPreview } from './keying/webgl'
 export type { KeyPreview } from './keying/webgl'
 export { composeScene } from './compose/compose'

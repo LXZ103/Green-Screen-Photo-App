@@ -1,22 +1,69 @@
-/* imagine theme — derived from theimagineteam.com: red header, white type, near-black, rounded, lowercase */
-@font-face { font-family: 'Axiforma'; src: local('Axiforma'), local('Poppins'); }
+/* imagine theme — brand tokens + shared building blocks for the kiosk, the staff console and admin.
+   Brand: imagine red, near-black, white; rounded geometric type; lowercase voice (theimagineteam.com).
+   Rules of thumb: red means "the one thing to press" (capture, print, start) and the dot of the wordmark — nothing else.
+   Selection is white. Status colours (green / amber / red-pink) are only ever small dots and thin borders. */
+
+/* Poppins (SIL OFL 1.1, see fonts/OFL.txt) is bundled so an offline booth looks the same as the demo.
+   A machine with Axiforma (imagine's brand face) installed uses that instead. */
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 400; font-display: swap; src: url('./fonts/poppins-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 500; font-display: swap; src: url('./fonts/poppins-500-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 600; font-display: swap; src: url('./fonts/poppins-600-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 700; font-display: swap; src: url('./fonts/poppins-700-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 800; font-display: swap; src: url('./fonts/poppins-800-latin.woff2') format('woff2'); }
+
 :root {
+  /* brand */
   --im-red: #B80021;
-  --im-red-deep: #8f001a;
-  --im-red-glow: #e0153b;
+  --im-red-deep: #8f001a;    /* pressed */
+  --im-red-hi: #cc0727;      /* hover */
+  --im-red-glow: #e0153b;    /* glows on dark */
   --im-ink: #181818;
   --im-black: #000;
   --im-white: #fff;
   --im-fog: #e3e3e3;
   --im-grey: #999;
+  /* surfaces on ink, darkest to lightest */
+  --im-sunk: #101010;        /* wells: inputs, the camera stage */
+  --im-s1: #1e1e1e;          /* side panels */
+  --im-s2: #262626;          /* cards, quiet buttons */
+  --im-s3: #303030;          /* hover */
+  --im-line: rgba(255, 255, 255, .08);
+  --im-line-2: rgba(255, 255, 255, .16);
+  /* text on ink */
+  --im-t1: #fff;
+  --im-t2: rgba(255, 255, 255, .74);
+  --im-t3: rgba(255, 255, 255, .5);
+  /* status */
+  --im-ok: #34c77b;
+  --im-warn: #f5b83d;
+  --im-bad: #ff5470;
+  /* shape */
   --im-radius: 28px;
   --im-radius-sm: 14px;
+  --im-r1: 10px;
+  --im-r2: 14px;
+  --im-r3: 20px;
+  --im-shadow: 0 24px 60px -24px rgba(0, 0, 0, .8);
   --im-font: 'Axiforma', 'Poppins', 'Helvetica Neue', Arial, sans-serif;
 }
 html, body, #root { height: 100%; margin: 0; }
-body { background: var(--im-ink); color: var(--im-white); font-family: var(--im-font); text-transform: lowercase; -webkit-user-select: none; user-select: none; overflow: hidden; }
-.im-btn { background: var(--im-red); color: #fff; border: 0; border-radius: 999px; padding: 22px 48px; font: 700 28px var(--im-font); text-transform: lowercase; cursor: pointer; transition: transform .12s, background .12s; min-height: 72px; }
-.im-btn:active { transform: scale(.96); background: var(--im-red-deep); }
-.im-btn.ghost { background: transparent; border: 2px solid #fff; }
+body { background: var(--im-ink); color: var(--im-white); font-family: var(--im-font); text-transform: lowercase; -webkit-user-select: none; user-select: none; overflow: hidden; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+
+/* buttons: primary (red), ghost (outlined), quiet (dark fill). Every button is a pill and at least 72px tall in the kiosk. */
+.im-btn { background: var(--im-red); color: #fff; border: 0; border-radius: 999px; padding: 22px 48px; font: 700 28px var(--im-font); text-transform: lowercase; letter-spacing: -.005em; cursor: pointer; transition: transform .12s, background .12s, box-shadow .12s; min-height: 72px; box-shadow: 0 14px 34px -14px rgba(224, 21, 59, .75), inset 0 1px 0 rgba(255, 255, 255, .14); }
+@media (hover: hover) { .im-btn:hover { background: var(--im-red-hi); } }
+.im-btn:active { transform: scale(.97); background: var(--im-red-deep); }
+.im-btn.ghost { background: transparent; border: 2px solid rgba(255, 255, 255, .34); box-shadow: none; }
+@media (hover: hover) { .im-btn.ghost:hover { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .6); } }
+.im-btn.ghost:active { background: rgba(255, 255, 255, .1); }
+.im-btn.quiet { background: var(--im-s2); box-shadow: none; }
 .im-card { background: #000; border-radius: var(--im-radius); overflow: hidden; }
 .im-dot { color: var(--im-red); } /* the red dot in the wordmark — use sparingly */
+
+/* the imagine wordmark (Wordmark.tsx): lowercase type, red dot over the i */
+.wordmark { font-weight: 700; letter-spacing: -.03em; line-height: 1; display: inline-flex; align-items: baseline; color: #fff; }
+.wm-i { position: relative; display: inline-block; }
+.wm-dot { position: absolute; left: calc(50% + .02em); top: .05em; width: .17em; height: .17em; margin-left: -.085em; border-radius: 50%; background: var(--im-red); box-shadow: 0 0 .35em var(--im-red-glow); }
+
+/* small-caps section label, used by every surface */
+.im-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .12em; color: var(--im-t3); text-transform: uppercase; }

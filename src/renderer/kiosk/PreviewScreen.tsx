@@ -6,6 +6,7 @@ import { composeShot } from './assets'
 import { dataUrlToImageData, imageDataToDataUrl, toImageData, type Pixels } from './imaging'
 import { Spinner } from './Chrome'
 import type { Cfg, Shot } from './types'
+import { Icon } from '../theme/Icon'
 
 /** the shipped logo is white-on-transparent; tint it near-black so it shows on the white print footer */
 async function darkLogo(): Promise<ImageData> {
@@ -61,15 +62,15 @@ export default function PreviewScreen({ cfg, shots, sceneId, frameId, copies, ma
         <div className="copies">
           <span className="label">copies</span>
           <div className="stepper">
-            <button aria-label="fewer copies" onClick={() => onCopies(copies - 1)} disabled={copies <= 1}>-</button>
+            <button aria-label="fewer copies" onClick={() => onCopies(copies - 1)} disabled={copies <= 1}>−</button>
             <b>{copies}</b>
             <button aria-label="more copies" onClick={() => onCopies(copies + 1)} disabled={copies >= maxCopies}>+</button>
           </div>
           <span className="note">{maxCopies > 1 ? `up to ${maxCopies} per visit` : 'one print per visit'}</span>
         </div>
         <div className="row">
-          <button className="im-btn ghost" onClick={onBack}>change scene</button>
-          <button className="im-btn big" onClick={onPrint} disabled={!sheet}>print it</button>
+          <button className="im-btn ghost" onClick={onBack}><Icon name="back" />change scene</button>
+          <button className="im-btn big" onClick={onPrint} disabled={!sheet}><Icon name="printer" />print it</button>
         </div>
       </div>
     </main>

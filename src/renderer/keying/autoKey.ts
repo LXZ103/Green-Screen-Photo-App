@@ -4,7 +4,7 @@
 //   'auto'   -> green key first, with the stage (the part of the picture that is really green screen) found automatically.
 //               no green screen at all, or a poor key -> ai.  Clutter left at the frame edges (camera sees past the screen
 //               and autoStage can't trim it, e.g. a wall patch in one corner) -> hybrid: chroma alpha x ai garbage matte.
-import { chromaKey, keyQuality } from '@core/index'
+import { chromaKey, keyQuality, screenTest } from '@core/index'
 import type { KeyParams } from '../../shared/types'
 
 export interface Px { data: Uint8ClampedArray; width: number; height: number }
@@ -48,19 +48,13 @@ export function cropToStage(img: Px, st?: Stage): Px {
 }
 
 type Params = Pick<KeyParams, 'keyColor' | 'similarity'>
-/** per-pixel "this looks like the green screen" test: close to keyColor in chroma AND clearly green (lighting falls off at screen edges, so a bit forgiving) */
+/**
+ * per-pixel "this looks like the green screen" test. Brightness-free (how green, not how bright), the same test the keyer
+ * uses to measure the screen, so a dimly lit edge of the screen still counts as screen. Similarity widens it a little.
+ */
 function greenTest(p: Params) {
-  const [kr, kg, kb] = p.keyColor
-  const kcb = 128 - 0.168736 * kr - 0.331264 * kg + 0.5 * kb
-  const kcr = 128 + 0.5 * kr - 0.418688 * kg - 0.081312 * kb
-  const lim = (Math.max(0.1, p.similarity) * 0.4 + 0.06) * 255
-  return (data: Uint8ClampedArray, j: number) => {
-    const r = data[j], g = data[j + 1], b = data[j + 2]
-    if (g - (r > b ? r : b) < 12) return false
-    const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
-    const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
-    return Math.hypot(cb - kcb, cr - kcr) <= lim
-  }
+  const sim = Number.isFinite(p.similarity) ? p.similarity : 0.4
+  return screenTest(p.keyColor, clamp(0.76 - sim * 0.4, 0.45, 0.75))
 }
 
 /** Share of border pixels (8% band on all four sides) that look like the green screen. */

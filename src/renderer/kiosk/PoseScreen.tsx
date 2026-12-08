@@ -5,6 +5,7 @@ import { newCanvas, grabFrame, toImageData } from './imaging'
 import { Spinner } from './Chrome'
 import { isWebDemo, useBackdropWatch, warmUpAi } from '../keying/aiBridge'
 import type { Cfg } from './types'
+import { Icon } from '../theme/Icon'
 
 interface Props {
   cfg: Cfg
@@ -97,14 +98,15 @@ export default function PoseScreen({ cfg, stream, shotIndex, onCapture, onBack, 
         {total > 1 && <div className="pose-badge">photo {shotIndex + 1} of {total}</div>}
       </div>
       <div className="pose-bar">
+        <h2>{phase === 'counting' ? 'hold that pose!' : phase === 'shooting' ? 'got it!' : 'strike a pose'}</h2>
         <p className="pose-hint">
-          {camErr || (phase === 'counting' ? 'hold that pose!' : phase === 'shooting' ? 'got it!' : raw && isWebDemo() ? 'no green screen needed in the demo — just pose, we’ll cut you out' : 'step onto the green and strike your best pose')}
+          {camErr || (phase !== 'ready' ? 'look at the camera' : raw && isWebDemo() ? 'no green screen needed in the demo — just pose, we’ll cut you out' : 'step onto the green and strike your best pose')}
         </p>
         {live.hint && phase === 'ready' && !camErr && <p className="pose-warn" role="status">{live.hint}</p>}
         <div className="row">
-          <button className="im-btn ghost" onClick={onBack} disabled={phase !== 'ready'}>back</button>
+          <button className="im-btn ghost" onClick={onBack} disabled={phase !== 'ready'}><Icon name="back" />back</button>
           <button className="im-btn big" onClick={start} disabled={phase !== 'ready' || !stream}>
-            {phase === 'ready' ? "i'm ready" : '...'}
+            {phase === 'ready' ? <><Icon name="camera" />i'm ready</> : '...'}
           </button>
         </div>
       </div>
