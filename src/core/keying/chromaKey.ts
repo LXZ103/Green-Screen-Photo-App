@@ -31,7 +31,7 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 export interface KeyChannels { p: number; a: number; b: number }
 export function keyChannels(key: readonly number[]): KeyChannels {
   const [r, g, b] = key
-  if (b > g && b - Math.max(r, g) >= 25) return { p: 2, a: 0, b: 1 } // blue screen
+  if (b > g && b - Math.max(r, g) >= 12) return { p: 2, a: 0, b: 1 } // blue screen
   return { p: 1, a: 0, b: 2 }                                            // green screen (default)
 }
 
@@ -453,14 +453,14 @@ export function chromaKey(img: RGBAImage, p: KeyParams): RGBAImage {
   const R = Math.min(254, Math.max(4, Math.round(36 * scale)))
   const toHard = chessDist(hard, w, h, true) // distance to the nearest solid pixel
   const alpha = new Uint8Array(n)
-  const rFA = new Float32Array(gw)
+  const rFA = new Float32Array(gw), aO1 = new Float32Array(gw), aO2 = new Float32Array(gw)
   const lo = th.clipLo, span = th.clipHi - th.clipLo
   for (let y = 0; y < h; y++) {
-    let ready = false
+    let ready = false, readyO = false
     for (let x = 0, i = y * w, j = i * 4; x < w; x++, i++, j += 4) {
       if (toHard[i] > R) continue
       if (qd[i] > rc || (hard[i] && !hardRaw[i])) { alpha[i] = 255; continue } // core, or a tiny hole the cleanup filled
-      if (!ready) { gridRow(gA, gw, rows, y, rA); gridRow(fgAvg, gw, rows, y, rFA); ready = true }
+      if (!ready) { gridRow(gA, gw, rows, y, rA); gridRow(fgAvg, gw, rows, y, rFA); gridRow(gD, gw, rows, y, rD); ready = true }
       const c0 = ci0[x], c1 = ci1[x], fx = cf[x]
       const as = rA[c0] + (rA[c1] - rA[c0]) * fx
       const fa = rFA[c0] + (rFA[c1] - rFA[c0]) * fx
@@ -468,6 +468,21 @@ export function chromaKey(img: RGBAImage, p: KeyParams): RGBAImage {
       const den = as - fA > as * 0.3 ? as - fA : as * 0.3
       const ai = data[j + P] - (data[j + A] + data[j + B]) * 0.5
       let v = ((as - ai) / den - lo) / span
+      // the max-form difference says the same for neutral subjects (hair, skin, dark clothes) but sees through less on
+      // yellow-green and cyan ones (a lime lanyard, a hi-vis vest, a teal top), which the average form half keys out
+      // (only where the two other channels are far apart compared with the screen's: a mix of the screen with a neutral
+      // or warm subject keeps them close, so hair edges are untouched)
+      if (v < 1) {
+        if (!readyO) { gridRow(fO1, gw, rows, y, aO1); gridRow(fO2, gw, rows, y, aO2); readyO = true }
+        const so = (aO1[c0] + (aO1[c1] - aO1[c0]) * fx) - (aO2[c0] + (aO2[c1] - aO2[c0]) * fx)
+        const po = data[j + A] - data[j + B]
+        const asym = (po > 0 ? po : -po) - (so > 0 ? so : -so)
+        if (asym > 25) {
+          const sd = rD[c0] + (rD[c1] - rD[c0]) * fx
+          const vm = (1 - dI[i] / sd - lo) / span
+          if (vm > v) { const wv = asym >= 60 ? 1 : (asym - 25) / 35; v += (vm - v) * wv }
+        }
+      }
       v = v < 0 ? 0 : v > 1 ? 1 : v
       alpha[i] = (v * 255 + 0.5) | 0
     }
@@ -550,27 +565,73 @@ function boxGrid(src: Float32Array, gw: number, gh: number, r: number): Float32A
   return o
 }
 
-/** Estimate the screen colour: median of clearly screen-coloured pixels (border first). Brightness-free, so a dim screen works. */
-export function autoCalibrate(img: RGBAImage): [number, number, number] {
+export interface ScreenColor {
+  /** the screen's typical colour (median of clean screen pixels) */
+  color: [number, number, number]
+  kind: 'green' | 'blue'
+  /** share of the picture's outer border that is this screen (0..1) */
+  share: number
+}
+
+/**
+ * Find the backdrop in a picture: green or blue, bright or dull, whatever the camera's white balance did to it. Votes on
+ * the outer border (where the screen is), then takes the median of the pixels that match the winner's hue, so clothing or
+ * a plant at the edge does not drag the colour. undefined = no credible screen in this picture.
+ */
+export function detectScreen(img: RGBAImage): ScreenColor | undefined {
   const { data, width: w, height: h } = img
-  const border: number[][] = [[], [], []]
-  const all: number[][] = [[], [], []]
-  const bx = Math.max(1, Math.round(w * 0.06)), by = Math.max(1, Math.round(h * 0.06))
+  if (w < 4 || h < 4) return undefined
+  const bx = Math.max(1, Math.round(w * 0.08)), by = Math.max(1, Math.round(h * 0.08))
   const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 40000)))
+  const cand: number[][][] = [[[], [], []], [[], [], []]] // [green|blue][r|g|b][]
+  const border = [0, 0], all = [0, 0]
+  const isB: number[][] = [[], []]
+  let nBorder = 0, nAll = 0
   for (let y = 0; y < h; y += step) {
     for (let x = 0; x < w; x += step) {
       const j = (y * w + x) * 4
       const r = data[j], g = data[j + 1], b = data[j + 2]
-      if (g - (r > b ? r : b) < 25) continue
-      const isBorder = x < bx || y < by || x >= w - bx || y >= h - by
-      all[0].push(r); all[1].push(g); all[2].push(b)
-      if (isBorder) { border[0].push(r); border[1].push(g); border[2].push(b) }
+      const onBorder = x < bx || y < by || x >= w - bx || y >= h - by
+      nAll++; if (onBorder) nBorder++
+      for (let k = 0; k < 2; k++) {
+        const pv = k === 0 ? g : b, o = k === 0 ? (r > b ? r : b) : (r > g ? r : g)
+        const d = pv - o
+        if (pv < 25 || d < 12 || d < 0.12 * pv) continue
+        all[k]++; if (onBorder) border[k]++
+        cand[k][0].push(r); cand[k][1].push(g); cand[k][2].push(b); isB[k].push(onBorder ? 1 : 0)
+      }
     }
   }
-  const src = border[0].length >= 30 ? border : all
-  if (src[0].length === 0) return [0, 177, 64]
-  const med = (arr: number[]) => { arr.sort((x, y) => x - y); return arr[arr.length >> 1] }
-  return [med(src[0]), med(src[1]), med(src[2])]
+  const useBorder = border[0] + border[1] >= 30
+  const k = useBorder ? (border[1] > border[0] ? 1 : 0) : (all[1] > all[0] ? 1 : 0)
+  const n = cand[k][0].length
+  if (n < 12) return undefined
+  const med = (arr: number[]) => { const a = arr.slice().sort((x, y) => x - y); return a[a.length >> 1] }
+  const pick = (keep: (i: number) => boolean): [number, number, number] | undefined => {
+    const cs: number[][] = [[], [], []]
+    for (let i = 0; i < n; i++) if (keep(i)) for (let c = 0; c < 3; c++) cs[c].push(cand[k][c][i])
+    return cs[0].length ? [med(cs[0]), med(cs[1]), med(cs[2])] : undefined
+  }
+  const first = pick(i => !useBorder || isB[k][i] === 1)
+  if (!first) return undefined
+  // keep only pixels of the same hue (brightness-free ratios of the other two channels to the screen's channel)
+  const P = k === 0 ? 1 : 2, O1 = 0, O2 = k === 0 ? 2 : 1
+  const m1 = first[O1] / Math.max(1, first[P]), m2 = first[O2] / Math.max(1, first[P])
+  const same = (i: number) => {
+    const pv = Math.max(1, cand[k][P][i])
+    return Math.abs(cand[k][O1][i] / pv - m1) < 0.15 && Math.abs(cand[k][O2][i] / pv - m2) < 0.15
+  }
+  let bSame = 0, aSame = 0
+  for (let i = 0; i < n; i++) if (same(i)) { aSame++; if (isB[k][i]) bSame++ }
+  const share = useBorder ? bSame / Math.max(1, nBorder) : aSame / Math.max(1, nAll)
+  if (share < 0.08) return undefined
+  const color = pick(i => same(i) && (!useBorder || isB[k][i] === 1)) ?? first
+  return { color, kind: k === 0 ? 'green' : 'blue', share }
+}
+
+/** Estimate the screen colour (green or blue). Brightness-free, so a dim or washed-out screen works. Default chroma green when none is found. */
+export function autoCalibrate(img: RGBAImage): [number, number, number] {
+  return detectScreen(img)?.color ?? [0, 177, 64]
 }
 
 export interface KeyQuality { coverage: number; edgeNoise: number; ok: boolean; tips: string[] }

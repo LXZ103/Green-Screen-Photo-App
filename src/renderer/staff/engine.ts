@@ -1,7 +1,7 @@
 // Heavy image work for staff mode: decode -> chroma key -> compose -> print sheet -> JPEG.
 // Runs inside a Web Worker (engine.worker.ts) so the operator UI never stalls; the same code is the
 // main-thread fallback (engineClient.ts) if workers are unavailable. DOM-free: OffscreenCanvas + createImageBitmap only.
-import { chromaKey, composeScene, layoutSheet, keyQuality } from '@core/index'
+import { aiAssist, chromaKey, composeScene, layoutSheet, keyQuality } from '@core/index'
 import type { BackgroundScene, KeyParams, PrintLayout } from '../../shared/types'
 import { analyzeBackdrop, combineGarbage, effectiveKey, type BackdropReport } from '../keying/autoKey'
 
@@ -23,6 +23,8 @@ export const NEEDRAW = 'NEEDRAW:'
 const KEYED_MAX = 10
 const keyed = new Map<string, Img>()
 const held = new Map<string, ImageBitmap>()
+/** the picture and key settings each recent frame was keyed with (the ai safety net needs both) */
+const sources = new Map<string, { px: Img; key: KeyParams }>()
 const scenes = new Map<string, Img>()
 let logo: Img | undefined
 
@@ -78,8 +80,10 @@ const ops: Record<string, Op> = {
     const t0 = performance.now()
     const px = pixelsOf(bmp, m.maxDim)
     const t1 = performance.now()
-    // auto mode: find the stage (what the camera sees past the green screen) first; the key then runs on that
-    touch(keyed, m.cacheKey, chromaKey(px, effectiveKey(px, m.key)) as Img, KEYED_MAX)
+    // the screen colour is measured on this picture; auto mode also finds the stage (what the camera sees past the screen)
+    const eff = effectiveKey(px, m.key)
+    touch(keyed, m.cacheKey, chromaKey(px, eff) as Img, KEYED_MAX)
+    if (m.hold) touch(sources, m.cacheKey, { px, key: eff }, 4)
     const r: IngestResult = { width: bmp.width, height: bmp.height, readMs: t1 - t0, keyMs: performance.now() - t1 }
     // is ai needed? (cheap: analysed on a ~320px copy; only for auto mode, so the green-screen path pays almost nothing)
     if (m.key.mode === 'auto') { try { r.report = analyzeBackdrop(px, m.key) } catch { /* decide on green */ } }
@@ -96,21 +100,35 @@ const ops: Record<string, Op> = {
     return { url: await jpeg(oc, 0.9) }
   },
 
-  /** take the person's alpha from an ai cutout PNG: replace the matte, or (hybrid) use it as a garbage matte over the green key */
-  async applyMatte(m: { cacheKey: string; matteUrl: string; hybrid: boolean }): Promise<true> {
+  /**
+   * take the person's alpha from an ai cutout PNG:
+   *  - 'ai'     : replace the matte (no green screen in the picture)
+   *  - 'assist' : green key stays, the ai only brings back what the key wrongly removed (clothing the screen's colour, a head
+   *               reaching past the screen)
+   *  - 'hybrid' : assist, then the ai also removes clutter the key kept at the frame edges
+   */
+  async applyMatte(m: { cacheKey: string; matteUrl: string; mode: 'ai' | 'assist' | 'hybrid' }): Promise<{ filled: number; restored: number }> {
     const cur = keyed.get(m.cacheKey); if (!cur) throw new Error('frame is gone')
     const bmp = await decodeUrl(m.matteUrl)
     const oc = new OffscreenCanvas(cur.width, cur.height)
     const ctx = oc.getContext('2d', { willReadFrequently: true })!
     ctx.drawImage(bmp, 0, 0, cur.width, cur.height); bmp.close()
     const ai = ctx.getImageData(0, 0, cur.width, cur.height)
-    if (m.hybrid) touch(keyed, m.cacheKey, combineGarbage(cur, ai), KEYED_MAX)
-    else {
+    if (m.mode === 'ai') {
       const out = new Uint8ClampedArray(cur.data)
       for (let i = 3; i < out.length; i += 4) out[i] = ai.data[i]
       touch(keyed, m.cacheKey, { data: out, width: cur.width, height: cur.height }, KEYED_MAX)
+      return { filled: 0, restored: 0 }
     }
-    return true
+    const src = sources.get(m.cacheKey)
+    let img: Img = cur, filled = 0, restored = 0
+    if (src && src.px.width === cur.width && src.px.height === cur.height) {
+      const r = aiAssist(src.px, cur, ai.data, src.key)
+      img = r.image as Img; filled = r.filled; restored = r.restored
+    }
+    if (m.mode === 'hybrid') img = combineGarbage(img, ai)
+    touch(keyed, m.cacheKey, img, KEYED_MAX)
+    return { filled, restored }
   },
 
   /** full-resolution JPEG of a held frame (for saving the raw shot); releases the bitmap */
@@ -148,7 +166,7 @@ const ops: Record<string, Op> = {
   /** green-screen quality of a small live frame */
   async health(m: { bitmap: ImageBitmap; key: KeyParams }): Promise<HealthResult> {
     const px = pixelsOf(m.bitmap, 320); m.bitmap.close()
-    const q = keyQuality(px, m.key)
+    const q = keyQuality(px, effectiveKey(px, m.key))
     return { coverage: q.coverage, edgeNoise: q.edgeNoise, greenFrac: q.tips.some(t => /green is left/i.test(t)) ? 0.02 : 0 }
   },
 
@@ -162,6 +180,7 @@ const ops: Record<string, Op> = {
 
   async forget(m: { prefix: string }) {
     for (const k of [...keyed.keys()]) if (k.startsWith(m.prefix)) keyed.delete(k)
+    for (const k of [...sources.keys()]) if (k.startsWith(m.prefix)) sources.delete(k)
     for (const [k, b] of [...held]) if (k.startsWith(m.prefix)) { b.close(); held.delete(k) }
     return true
   }

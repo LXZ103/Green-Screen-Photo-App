@@ -2,7 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { KeyParams } from '../../shared/types'
 import { AI_TIMEOUT_MS, analyzeBackdrop, liveHint, type BackdropReport, type KeyEngines, type Px, type Stage } from './autoKey'
-import { measureScreen } from '@core/index'
+import { detectScreen, measureScreen } from '@core/index'
 
 // ─── status the UIs can show ('getting ready…' the first time the web model loads, 'cutting you out…') ───
 export type AiPhase = 'idle' | 'loading' | 'cutting'
@@ -52,11 +52,13 @@ export async function boothCutoutPx(px: Px): Promise<Px> {
 export const AI_TIMEOUT = AI_TIMEOUT_MS
 /** first web-model load needs longer than a warm cutout */
 export const aiTimeoutMs = () => (isWebDemo() ? 40000 : AI_TIMEOUT_MS)
+/** the safety-net check on a good green key: never hold a photo up for a first model download */
+export const assistTimeoutMs = () => (isWebDemo() ? 6000 : AI_TIMEOUT_MS)
 export const isWebDemo = () => !!(window as unknown as { __BOOTH_MOCK__?: boolean }).__BOOTH_MOCK__
 export const aiAvailable = () => typeof window !== 'undefined' && !!window.booth?.ai?.cutout
 
 export function kioskEngines(): KeyEngines {
-  return { ai: aiAvailable() ? boothCutoutPx : undefined, aiTimeoutMs: aiTimeoutMs() }
+  return { ai: aiAvailable() ? boothCutoutPx : undefined, aiTimeoutMs: aiTimeoutMs(), assistTimeoutMs: assistTimeoutMs() }
 }
 
 /** start loading the model early (web demo) so the first real cutout is not the slow one */
@@ -71,7 +73,7 @@ export interface LiveBackdrop {
 
 /** Average colour of the measured screen, or undefined when too little clean screen is visible. */
 export function measuredScreenColor(img: { data: Uint8ClampedArray; width: number; height: number }, key: readonly number[]): [number, number, number] | undefined {
-  const f = measureScreen(img, key)
+  const f = measureScreen(img, detectScreen(img)?.color ?? key)
   if (f.found < 0.1) return undefined
   let r = 0, g = 0, b = 0
   const n = f.r.length

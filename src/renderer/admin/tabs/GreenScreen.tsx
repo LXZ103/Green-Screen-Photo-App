@@ -60,7 +60,7 @@ export default function GreenScreen() {
     if (!withQuality) return
     const r = tipsFromStats(analyzeFrame(f.data, f.width, f.height, k.keyColor, alpha))
     let coreTips: string[] = []
-    try { coreTips = coreKeyQuality(f, k).tips.filter(t => !r.tips.includes(t)) } catch { /* optional */ }
+    try { coreTips = coreKeyQuality(f, effectiveKey(f, k)).tips.filter(t => !r.tips.includes(t)) } catch { /* optional */ }
     setReport({ ...r, coreTips })
   }, [])
 

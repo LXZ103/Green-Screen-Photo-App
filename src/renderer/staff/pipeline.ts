@@ -7,7 +7,7 @@ import type { BackgroundScene, BoothAPI, Exhibit, FrameOverlay, PrintLayout, Ses
 import { getEngine, type Engine } from './engineClient'
 import { NEEDRAW, type ComposeResult, type IngestResult, type RawResult, type Img } from './engine'
 import { chooseKeyer } from '../keying/autoKey'
-import { aiAvailable, aiTimeoutMs } from '../keying/aiBridge'
+import { aiAvailable, aiTimeoutMs, assistTimeoutMs } from '../keying/aiBridge'
 import { formatTicket, isToday, localDay, nextTicketNumber, normalizeStaff, todaysSessions, type Busy } from './staffLogic'
 
 export const KEY_MAX_DIM = 1600
@@ -263,27 +263,35 @@ export class Pipeline {
     const r = await eng.call<IngestResult>('ingest', { cacheKey: ck, bitmap: f.bitmap, url: f.url, key: cfg.settings.key, maxDim: KEY_MAX_DIM, hold: true }, f.bitmap ? [f.bitmap] : [])
     const d = chooseKeyer(cfg.settings.key.mode, r.report ?? undefined)
     if (n === 0 || !silent) this.patch(itemKey, { engine: 'chroma', keyNote: d.reason })
-    if (d.engine === 'chroma') return
-    if (!aiAvailable()) { this.patch(itemKey, { keyNote: `${d.reason}, but ai cutout is not available here` }); return }
-    if (!silent) this.patch(itemKey, { status: 'cutting you out…' })
+    // auto mode with a good green key: the ai still checks the photo, but only to bring back what the key wrongly removed
+    // (clothing the screen's colour, a head reaching past the screen). It never changes a good edge.
+    const assist = d.engine === 'chroma' && cfg.settings.key.mode === 'auto'
+    if (d.engine === 'chroma' && !assist) return
+    if (!aiAvailable()) { if (!assist) this.patch(itemKey, { keyNote: `${d.reason}, but ai cutout is not available here` }); return }
+    if (!silent && !assist) this.patch(itemKey, { status: 'cutting you out…' })
+    const mode = assist ? 'assist' : d.engine === 'hybrid' ? 'hybrid' : 'ai'
     // one ai cutout at a time: it is the heavy step, and the next guest's capture must not queue behind several at once
     const run = this.aiChain.then(async () => {
       const raw = await eng.call<{ url: string }>('rawForAi', { cacheKey: ck, maxDim: 1280 })
       const png = await Promise.race([
         booth().ai.cutout(raw.url),
-        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('took too long')), aiTimeoutMs()))
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('took too long')), assist ? assistTimeoutMs() : aiTimeoutMs()))
       ])
-      await eng.call('applyMatte', { cacheKey: ck, matteUrl: png, hybrid: d.engine === 'hybrid' })
+      return eng.call<{ filled: number; restored: number }>('applyMatte', { cacheKey: ck, matteUrl: png, mode })
     })
     this.aiChain = run.catch(() => undefined)
     try {
       const t = performance.now()
-      await run
-      this.patch(itemKey, { engine: d.engine, keyNote: d.reason })
+      const res = await run
+      if (assist) {
+        const note = assistNote(res)
+        if (note && (n === 0 || !silent)) this.patch(itemKey, { keyNote: note })
+      } else this.patch(itemKey, { engine: d.engine, keyNote: d.reason })
       const w = window as unknown as { __staffAi?: { ms: number; engine: string }[] }
-      ;(w.__staffAi ??= []).push({ ms: performance.now() - t, engine: d.engine })
+      ;(w.__staffAi ??= []).push({ ms: performance.now() - t, engine: mode })
     } catch (e) {
-      this.patch(itemKey, { engine: 'chroma', keyNote: `${d.reason}, but ai cutout failed (${e instanceof Error ? e.message : 'unknown'}), so the green screen key was used` })
+      // the safety net is optional: the green key result stands
+      if (!assist) this.patch(itemKey, { engine: 'chroma', keyNote: `${d.reason}, but ai cutout failed (${e instanceof Error ? e.message : 'unknown'}), so the green screen key was used` })
     }
   }
 
@@ -429,4 +437,12 @@ export class Pipeline {
     this.shareTimer = window.setInterval(tick, 2000)
   }
   dispose() { window.clearInterval(this.shareTimer); this.shareTimer = 0 }
+}
+
+/** plain words for what the ai safety net fixed, or '' when it changed (almost) nothing */
+export function assistNote(r: { filled: number; restored: number }): string {
+  const parts: string[] = []
+  if (r.filled >= 0.002) parts.push('kept clothing that matched the screen')
+  if (r.restored >= 0.002) parts.push('kept the part of you outside the green screen')
+  return parts.length ? `green screen key; ai ${parts.join(' and ')}` : ''
 }

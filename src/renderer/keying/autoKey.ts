@@ -4,7 +4,7 @@
 //   'auto'   -> green key first, with the stage (the part of the picture that is really green screen) found automatically.
 //               no green screen at all, or a poor key -> ai.  Clutter left at the frame edges (camera sees past the screen
 //               and autoStage can't trim it, e.g. a wall patch in one corner) -> hybrid: chroma alpha x ai garbage matte.
-import { chromaKey, keyQuality, screenTest } from '@core/index'
+import { aiAssist, chromaKey, detectScreen, keyQuality, screenTest } from '@core/index'
 import type { KeyParams } from '../../shared/types'
 
 export interface Px { data: Uint8ClampedArray; width: number; height: number }
@@ -119,18 +119,30 @@ export function stageGapSides(st?: Stage, min = 0.04): string[] {
 }
 export const join = (a: string[]) => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1])
 
-/** the settings' stage wins; otherwise (auto mode only) the detected one */
+/**
+ * The key settings for this picture:
+ *  - the screen colour is measured on the picture itself (green or blue, dim or washed out, any white balance), so the
+ *    booth keys correctly without anyone pressing "calibrate", and a blue screen works with the default settings;
+ *  - the settings' stage wins; otherwise (auto mode only) the detected one.
+ */
 export function effectiveKey(frame: Px, p: KeyParams): KeyParams {
-  if (p.mode !== 'auto' || p.stage) return p
-  const stage = autoStage(frame, p)
-  return stage ? { ...p, stage } : p
+  if (p.mode === 'ai') return p
+  let q = p
+  const scr = detectScreen(frame)
+  if (scr) q = { ...q, keyColor: scr.color }
+  if (q.mode === 'auto' && !q.stage) {
+    const stage = autoStage(frame, q)
+    if (stage) q = { ...q, stage }
+  }
+  return q
 }
 
 /**
- * Opaque, non-subject blobs that touch the frame edge, as a share of the frame. The subject = the biggest blob (plus other big
- * blobs standing on the bottom edge: more people). What's left over is wall / ceiling / dark corner that the green key kept.
+ * Opaque, non-subject blobs that touch the frame edge. The subject = the biggest blob (plus other big blobs standing on the
+ * bottom edge: more people). What's left over is wall / ceiling / dark corner that the green key kept. Returns a per-pixel
+ * mask of those blobs and their total size.
  */
-export function leftoverShare(alpha: Uint8ClampedArray | Uint8Array, w: number, h: number, stride = 4, off = 3): number {
+export function leftoverBlobs(alpha: Uint8ClampedArray | Uint8Array, w: number, h: number, stride = 4, off = 3, bottomToo = false): { mask: Uint8Array; size: number } {
   const lab = new Int32Array(w * h)
   const sizes: number[] = [0]
   const touches: boolean[] = [false]
@@ -154,13 +166,23 @@ export function leftoverShare(alpha: Uint8ClampedArray | Uint8Array, w: number, 
     sizes.push(size); touches.push(edge); onBottom.push(bottom)
   }
   const biggest = Math.max(0, ...sizes)
-  let left = 0
+  // mask value: 1 = leftover, 2+ = a big blob on the bottom edge (maybe another person: only with bottomToo,
+  // each with its own value so the caller can judge it whole)
+  const isLeft = new Uint8Array(sizes.length)
+  let left = 0, next = 2
   for (let id = 1; id < sizes.length; id++) {
     if (sizes[id] === biggest || !touches[id]) continue
-    if (onBottom[id] && sizes[id] > biggest * 0.25) continue // another person
-    left += sizes[id]
+    if (onBottom[id] && sizes[id] > biggest * 0.25) { if (bottomToo && next < 255) isLeft[id] = next++; continue }
+    isLeft[id] = 1; left += sizes[id]
   }
-  return left / (w * h)
+  const mask = new Uint8Array(w * h)
+  if (left || next > 2) for (let i = 0; i < w * h; i++) mask[i] = isLeft[lab[i]]
+  return { mask, size: left }
+}
+
+/** Share of the frame taken by leftover blobs (see leftoverBlobs). */
+export function leftoverShare(alpha: Uint8ClampedArray | Uint8Array, w: number, h: number, stride = 4, off = 3): number {
+  return leftoverBlobs(alpha, w, h, stride, off).size / (w * h)
 }
 
 /** Cheap look at a frame: where is the green backdrop, how well does the key work, what is left over at the edges. */
@@ -185,10 +207,12 @@ export function analyzeBackdrop(img: Px, p: KeyParams): BackdropReport {
   const eff = effectiveKey(small, p)
   const q = keyQuality(small, eff)
   const keyed = chromaKey(small, eff)
-  const poor = q.coverage < 0.08 || q.coverage > 0.92 || q.edgeNoise > 0.45
+  // almost everything removed = nobody there or a guest dressed head to toe in screen colour. A small person in a wide
+  // shot (a child, a full-length photo) removes 90-97% and is a perfectly good key, so only ~all counts as poor.
+  const poor = q.coverage < 0.08 || q.coverage > 0.99 || q.edgeNoise > 0.45
   const detected = p.mode === 'auto' && !p.stage ? eff.stage : undefined
   return {
-    greenBorderFrac: greenBorderFraction(cropToStage(small, eff.stage), p),
+    greenBorderFrac: greenBorderFraction(cropToStage(small, eff.stage), eff),
     coverage: q.coverage, edgeNoise: q.edgeNoise, poor,
     leftover: leftoverShare(keyed.data, keyed.width, keyed.height),
     stage: eff.stage, gaps: stageGapSides(detected)
@@ -217,26 +241,47 @@ export function opaqueShare(img: Px): number {
   return total ? n / total : 0
 }
 
-/** chroma alpha x dilated ai alpha (ai = garbage matte; the green key keeps its clean edges around the subject). Same-size inputs. */
+/**
+ * Clutter cleanup: the leftover blobs the green key kept at the frame edges (wall, ceiling, a dark corner) are multiplied by
+ * the dilated ai alpha. ONLY those blobs: the person (and anyone else standing on the bottom edge) keeps the green key's
+ * matte untouched even where the ai missed them (a jacket the ai did not see as part of the person). Same-size inputs.
+ */
 export function combineGarbage(chroma: Px, ai: Px, radius?: number): Px {
   const { width: w, height: h } = chroma
   const r = radius ?? Math.max(2, Math.round(Math.max(w, h) * 0.012))
-  // separable max filter (dilate) then a 3-tap blur, on the ai alpha
-  let a = new Uint8Array(w * h)
+  const blobs = leftoverBlobs(chroma.data, w, h, 4, 3, true)
+  const m = blobs.mask
+  // separable max filter (dilate) on the ai alpha
+  const a = new Uint8Array(w * h)
   for (let i = 0; i < w * h; i++) a[i] = ai.data[i * 4 + 3]
+  const t2 = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let mx = 0; const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r)
+    for (let k = x0; k <= x1; k++) { const v = a[y * w + k]; if (v > mx) mx = v }
+    t2[y * w + x] = mx
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let mx = 0; const y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r)
+    for (let k = y0; k <= y1; k++) { const v = t2[k * w + x]; if (v > mx) mx = v }
+    a[y * w + x] = mx
+  }
+  // big blobs on the bottom edge may be a second person: only clear one the ai says is (almost) all background
+  const sum = new Float64Array(256), cnt = new Float64Array(256)
+  for (let i = 0; i < w * h; i++) if (m[i] >= 2) { sum[m[i]] += a[i]; cnt[m[i]]++ }
+  const target = new Uint8Array(w * h)
+  let any = false
+  for (let i = 0; i < w * h; i++) {
+    const v = m[i]
+    if (v === 1 || (v >= 2 && sum[v] < cnt[v] * 40)) { target[i] = 1; any = true }
+  }
+  if (!any) return chroma
+  // the target blobs plus their soft edges
+  const near = new Uint8Array(w * h), rr = Math.max(2, Math.round(r / 2))
   const tmp = new Uint8Array(w * h)
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let m = 0; const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r)
-    for (let k = x0; k <= x1; k++) { const v = a[y * w + k]; if (v > m) m = v }
-    tmp[y * w + x] = m
-  }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let m = 0; const y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r)
-    for (let k = y0; k <= y1; k++) { const v = tmp[k * w + x]; if (v > m) m = v }
-    a[y * w + x] = m
-  }
+  for (let y = 0; y < h; y++) { let last = -1e9; for (let x = 0; x < w; x++) { if (target[y * w + x]) last = x; if (x - last <= rr) tmp[y * w + x] = 1 } last = 1e9; for (let x = w - 1; x >= 0; x--) { if (target[y * w + x]) last = x; if (last - x <= rr) tmp[y * w + x] = 1 } }
+  for (let x = 0; x < w; x++) { let last = -1e9; for (let y = 0; y < h; y++) { if (tmp[y * w + x]) last = y; if (y - last <= rr) near[y * w + x] = 1 } last = 1e9; for (let y = h - 1; y >= 0; y--) { if (tmp[y * w + x]) last = y; if (last - y <= rr) near[y * w + x] = 1 } }
   const out = new Uint8ClampedArray(chroma.data)
-  for (let i = 0; i < w * h; i++) out[i * 4 + 3] = (chroma.data[i * 4 + 3] * a[i] + 127) / 255
+  for (let i = 0; i < w * h; i++) if (near[i]) out[i * 4 + 3] = (chroma.data[i * 4 + 3] * a[i] + 127) / 255
   return { data: out, width: w, height: h }
 }
 
@@ -248,8 +293,14 @@ export interface KeyEngines {
   /** only needed when keyFrame is handed a data url */
   decode?: (url: string) => Promise<Px>
   aiTimeoutMs?: number
+  /** time box for the safety-net check on a good green key (it must never hold a photo up for long) */
+  assistTimeoutMs?: number
 }
-export interface KeyResult { image: Px; engineUsed: Engine; reason: string; report?: BackdropReport; aiMs?: number }
+export interface KeyResult {
+  image: Px; engineUsed: Engine; reason: string; report?: BackdropReport; aiMs?: number
+  /** what the ai safety net brought back on a green key (shares of the picture) */
+  assist?: { filled: number; restored: number }
+}
 
 function timeBox<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -299,11 +350,23 @@ export async function keyFrame(input: Px | string, params: KeyParams, engines: K
   let report: BackdropReport | undefined
   try { report = analyzeBackdrop(img, params) } catch { report = undefined }
   const d = chooseKeyer('auto', report)
-  if (d.engine === 'chroma') return { image: keyed, engineUsed: 'chroma', reason: d.reason, report }
+  if (d.engine === 'chroma') {
+    // a good green key: the ai still checks the photo, but only brings back what the key wrongly removed
+    if (!engines.ai) return { image: keyed, engineUsed: 'chroma', reason: d.reason, report }
+    try {
+      const t = performance.now()
+      const ai = await runAi(img, { ...engines, aiTimeoutMs: engines.assistTimeoutMs ?? engines.aiTimeoutMs })
+      const r = aiAssist(img, keyed, ai.data, eff)
+      return { image: r.image, engineUsed: 'chroma', reason: d.reason, report, aiMs: performance.now() - t, assist: { filled: r.filled, restored: r.restored } }
+    } catch {
+      return { image: keyed, engineUsed: 'chroma', reason: d.reason, report }
+    }
+  }
   try {
     const t = performance.now()
     const ai = await runAi(img, engines)
-    const image = d.engine === 'hybrid' ? combineGarbage(keyed, ai) : ai
+    let image: Px = ai
+    if (d.engine === 'hybrid') image = combineGarbage(aiAssist(img, keyed, ai.data, eff).image, ai)
     return { image, engineUsed: d.engine, reason: d.reason, report, aiMs: performance.now() - t }
   } catch (e) {
     return { image: keyed, engineUsed: 'chroma', reason: `${d.reason}, but ai cutout failed (${msg(e)}), so we used the green screen key`, report }

@@ -4,6 +4,7 @@ import { CHECKLIST, buildReportJson, buildReportMarkdown, checklistProgress, SIZ
 import type { CheckState, StageTiming } from '../helpers'
 import { chromaKey, compose, markTestSession, sheet } from '../coreAdapter'
 import { scenesForExhibit } from '../../../shared/exhibits'
+import { effectiveKey } from '../../keying/autoKey'
 import type { RGBAImage } from '../coreAdapter'
 import { download, loadImg, makeCanvas, rgbaToDataUrl, sampleCanvas, toRGBA } from '../imgutil'
 
@@ -25,7 +26,7 @@ export async function runSelfTest(onStage?: (t: StageTiming[]) => void): Promise
   frameUrl = await timed('capture', out, () => window.booth.camera.capture(), () => 'camera frame'); push()
   if (!frameUrl) { out[out.length - 1].note += ' · using synthetic frame for the remaining stages'; frameUrl = sampleCanvas(1280, 720).toDataURL('image/jpeg') }
   const frame = await timed('decode', out, async () => toRGBA(await loadImg(frameUrl!), 960), f => `${f.width}x${f.height}`); push()
-  const keyed = frame && await timed('key', out, () => chromaKey(frame, s.key), () => `mode ${s.key.mode}`); push()
+  const keyed = frame && await timed('key', out, () => chromaKey(frame, effectiveKey(frame, s.key)), () => `mode ${s.key.mode}`); push()
   const scenes = await window.booth.library.scenes().catch(() => [])
   const scene = scenesForExhibit(scenes, s.activeExhibitId)[0] ?? scenes[0]
   const [w, h] = scene?.orientation === 'landscape' ? [SIZE_PX['4x6'][1], SIZE_PX['4x6'][0]] : SIZE_PX['4x6']
