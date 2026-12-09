@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import '../theme/imagine.css'
 import './admin.css'
-import { Wordmark } from './ui'
+import Wordmark from '../kiosk/Wordmark'
+import { Icon } from '../theme/Icon'
 import Dashboard from './tabs/Dashboard'
 import GreenScreen from './tabs/GreenScreen'
 import Hardware from './tabs/Hardware'
@@ -35,8 +36,8 @@ export default function AdminApp({ onExit }: { onExit(): void }) {
   return (
     <div className="ad">
       <header className="ad-top">
-        <Wordmark /><span className="ad-sub">admin</span><span className="sp" />
-        <button className="ad-btn sm" style={{ background: '#fff', color: '#B80021' }} onClick={onExit}>exit to booth</button>
+        <Wordmark size={28} /><span className="ad-sub">admin</span><span className="sp" />
+        <button className="ad-btn ghost sm" onClick={onExit}><Icon name="back" />exit to booth</button>
       </header>
       <nav className="ad-tabs" role="tablist" aria-label="admin sections" onKeyDown={onKey}>
         {TABS.map(t => <button key={t.id} id={`tab-${t.id}`} role="tab" className="ad-tab" aria-selected={t.id === cur.id} aria-controls="ad-panel" tabIndex={t.id === cur.id ? 0 : -1} onClick={() => setTab(t.id)}>{t.label}</button>)}

@@ -2,6 +2,7 @@ import { Spinner } from './Chrome'
 import { aiLabel, useAiPhase } from '../keying/aiBridge'
 import SceneCanvas from './SceneCanvas'
 import type { Cfg, Shot } from './types'
+import { Icon } from '../theme/Icon'
 
 export default function ReviewScreen({ cfg, shot, index, onRetake, onContinue }: {
   cfg: Cfg; shot?: Shot; index: number; onRetake: () => void; onContinue: () => void
@@ -21,12 +22,13 @@ export default function ReviewScreen({ cfg, shot, index, onRetake, onContinue }:
       </div>
       <div className="review-bar">
         <h2>{shot?.keyed ? 'looking good!' : 'one moment...'}</h2>
+        {shot?.keyed && <p className="k-sub">{last ? 'next, pick the world you want to step into' : `now get ready for photo ${index + 2} of ${total}`}</p>}
         {shot?.keyed && shot.note && shot.engine !== 'chroma' && <p className="pose-hint">{shot.engine === 'ai' || shot.engine === 'hybrid' ? 'cut out with ai' : shot.note}</p>}
         {shot?.keyed && shot.engine === 'chroma' && /failed|longer than|not available/.test(shot.note ?? '') && <p className="pose-warn">ai cutout unavailable, so this uses the green screen key</p>}
         <div className="row">
-          <button className="im-btn ghost" onClick={onRetake}>retake</button>
+          <button className="im-btn ghost" onClick={onRetake}><Icon name="retake" />retake</button>
           <button className="im-btn big" onClick={onContinue} disabled={!shot?.keyed}>
-            {last ? 'choose your world' : 'next photo'}
+            {last ? 'choose your world' : 'next photo'}<Icon name="next" />
           </button>
         </div>
       </div>

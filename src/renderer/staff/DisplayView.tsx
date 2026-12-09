@@ -45,15 +45,15 @@ export default function DisplayView() {
       <canvas ref={main} className="gd-main" aria-label="live preview of you in the scene" />
       {!live && (
         <div className="gd-wait" role="status">
-          <Wordmark size={84} />
+          <Wordmark size={96} />
           <p>step onto the green</p>
-          <small>waiting for the operator · double-click for fullscreen</small>
+          <small><span className="gd-pulse" aria-hidden="true" />waiting for the operator · double-click for fullscreen</small>
         </div>
       )}
-      {live && scene && <div className="gd-scene">{scene}</div>}
-      {count > 0 && <div className="gd-count" key={count} aria-live="assertive">{count}</div>}
+      {live && scene && <div className="gd-scene"><i aria-hidden="true" />{scene}</div>}
+      {count > 0 && <div className="gd-count" key={`count-${count}`} aria-live="assertive">{count}</div>}
       {next && <div className="gd-next" role="status">{next}</div>}
-      {flash > 0 && <div className="gd-flash" key={flash} />}
+      {flash > 0 && <div className="gd-flash" key={`flash-${flash}`} />}
     </div>
   )
 }

@@ -3,9 +3,11 @@ import { layoutSheet, qrMatrix } from '@core/index'
 // @ts-ignore vite asset import (url string); no ambient types for relative paths
 import logoUrl from '../../../resources/logos/imagine-white.png?url'
 import { composeShot } from './assets'
+import { photoSize } from '../../shared/exhibits'
 import { dataUrlToImageData, imageDataToDataUrl, toImageData, type Pixels } from './imaging'
 import { Spinner } from './Chrome'
 import type { Cfg, Shot } from './types'
+import { Icon } from '../theme/Icon'
 
 /** the shipped logo is white-on-transparent; tint it near-black so it shows on the white print footer */
 async function darkLogo(): Promise<ImageData> {
@@ -31,7 +33,7 @@ export default function PreviewScreen({ cfg, shots, sceneId, frameId, copies, ma
       try {
         const scene = cfg.scenes.find(s => s.id === sceneId)!
         const frame = cfg.frames.find(f => f.id === frameId)
-        const [outW, outH] = cfg.layout.photosPerSheet === 1 ? [1200, 1800] : [800, 1200]
+        const [outW, outH] = photoSize(scene, cfg.layout.photosPerSheet)
         const comps = await Promise.all(shots.map(s => composeShot({ keyed: s.keyed!, scene, frameFile: frame?.file, outW, outH })))
         const logo = cfg.layout.showLogo ? await darkLogo().catch(() => undefined) : undefined
         await new Promise(r => setTimeout(r, 30))
@@ -40,7 +42,7 @@ export default function PreviewScreen({ cfg, shots, sceneId, frameId, copies, ma
         if (shareEnabled && reserve) {
           try { const r = await reserve(); if (r && cfg.layout.qrCode) qr = qrMatrix(r.guestUrl) } catch { qr = undefined }
         }
-        const out = layoutSheet(cfg.layout, comps as never[], { logo, qr, footerText: cfg.layout.footerText ?? cfg.settings.venueName } as never) as unknown as Pixels
+        const out = layoutSheet(cfg.layout, comps as never[], { logo, qr, footerText: cfg.layout.footerText ?? cfg.settings.venueName, landscape: outW > outH } as never) as unknown as Pixels
         const url = imageDataToDataUrl(toImageData(out), 'image/jpeg', 0.92)
         if (!dead) { setSheet(url); onSheet(url) }
       } catch { if (!dead) setErr(true) }
@@ -61,15 +63,15 @@ export default function PreviewScreen({ cfg, shots, sceneId, frameId, copies, ma
         <div className="copies">
           <span className="label">copies</span>
           <div className="stepper">
-            <button aria-label="fewer copies" onClick={() => onCopies(copies - 1)} disabled={copies <= 1}>-</button>
+            <button aria-label="fewer copies" onClick={() => onCopies(copies - 1)} disabled={copies <= 1}>−</button>
             <b>{copies}</b>
             <button aria-label="more copies" onClick={() => onCopies(copies + 1)} disabled={copies >= maxCopies}>+</button>
           </div>
           <span className="note">{maxCopies > 1 ? `up to ${maxCopies} per visit` : 'one print per visit'}</span>
         </div>
         <div className="row">
-          <button className="im-btn ghost" onClick={onBack}>change scene</button>
-          <button className="im-btn big" onClick={onPrint} disabled={!sheet}>print it</button>
+          <button className="im-btn ghost" onClick={onBack}><Icon name="back" />change scene</button>
+          <button className="im-btn big" onClick={onPrint} disabled={!sheet}><Icon name="printer" />print it</button>
         </div>
       </div>
     </main>

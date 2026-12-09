@@ -8,6 +8,10 @@ export interface ComposeOpts {
   anchor: { x: number; y: number; scale: number }
   /** optional overlay with straight alpha, stretched to the canvas */
   frame?: RGBAImage
+  /** fraction trimmed off each edge of the scene first (print borders, crop marks) */
+  crop?: { left: number; right: number; top: number; bottom: number }
+  /** point of the trimmed scene (0..1) kept in shot when it is cropped to the canvas shape; default centre */
+  focus?: { x: number; y: number }
   outW: number
   outH: number
 }
@@ -33,15 +37,27 @@ function sampleBilinear(src: RGBAImage, fx: number, fy: number, out: number[]): 
   out[3] = a
 }
 
-/** Resample src (cover-fit) into a w*h opaque-ish image. */
-function coverFit(src: RGBAImage, w: number, h: number): Uint8ClampedArray {
+const c01 = (v: number | undefined, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d)
+
+/** Source rectangle (in scene pixels) that fills a w*h canvas: trim, then cover-fit, panned toward `focus`. */
+export function sceneSourceRect(sw: number, sh: number, w: number, h: number, crop?: ComposeOpts['crop'], focus?: ComposeOpts['focus']) {
+  const cl = Math.min(0.45, c01(crop?.left, 0)), cr = Math.min(0.45, c01(crop?.right, 0))
+  const ct = Math.min(0.45, c01(crop?.top, 0)), cb = Math.min(0.45, c01(crop?.bottom, 0))
+  const tx = sw * cl, ty = sh * ct, tw = sw * (1 - cl - cr), th = sh * (1 - ct - cb)
+  const s = Math.max(w / tw, h / th) // out px per source px
+  const vw = w / s, vh = h / s       // visible source size
+  const fx = c01(focus?.x, 0.5), fy = c01(focus?.y, 0.5)
+  return { x: tx + (tw - vw) * fx, y: ty + (th - vh) * fy, w: vw, h: vh, s }
+}
+
+/** Resample src (trim + cover-fit) into a w*h opaque image. */
+function coverFit(src: RGBAImage, w: number, h: number, crop?: ComposeOpts['crop'], focus?: ComposeOpts['focus']): Uint8ClampedArray {
   const out = new Uint8ClampedArray(w * h * 4)
-  const s = Math.max(w / src.width, h / src.height)
-  const ox = (src.width * s - w) / 2, oy = (src.height * s - h) / 2
+  const r = sceneSourceRect(src.width, src.height, w, h, crop, focus)
   const px = [0, 0, 0, 0]
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      sampleBilinear(src, (x + ox + 0.5) / s, (y + oy + 0.5) / s, px)
+      sampleBilinear(src, r.x + (x + 0.5) / r.s, r.y + (y + 0.5) / r.s, px)
       const j = (y * w + x) * 4
       out[j] = px[0]; out[j + 1] = px[1]; out[j + 2] = px[2]; out[j + 3] = 255
     }
@@ -81,7 +97,7 @@ function blurPlane(src: Float32Array, w: number, h: number, r: number): Float32A
 
 export function composeScene(o: ComposeOpts): RGBAImage {
   const { subject, scene, anchor, frame, outW: W, outH: H } = o
-  const out = coverFit(scene, W, H)
+  const out = coverFit(scene, W, H, o.crop, o.focus)
   const bg = new Uint8ClampedArray(out) // untouched scene copy for light wrap
 
   // Subject geometry: height = scale*H, width from aspect; bottom edge at y*H, centred on x*W.

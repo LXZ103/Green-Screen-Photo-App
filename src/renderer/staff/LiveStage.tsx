@@ -1,6 +1,6 @@
 // Live lineup: webcam -> GPU key -> composited over the selected scene at the exact print geometry, plus countdown/flash/guides.
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react'
-import { createKeyPreview } from '@core/index'
+import { createKeyPreview, sceneSourceRect } from '@core/index'
 import type { BackgroundScene, FrameOverlay, KeyParams } from '../../shared/types'
 import { assetUrl } from '../kiosk/assets'
 import { loadImage } from '../kiosk/imaging'
@@ -13,6 +13,8 @@ import { healthFromQuality, subjectRect, type Health } from './staffLogic'
 
 export const STAGE_W = 640
 export const STAGE_H = 960
+/** Live stage canvas size for a backdrop: the photo's shape (landscape backdrops make landscape photos). */
+export const stageSize = (sc?: Pick<BackgroundScene, 'orientation'>): [number, number] => (sc?.orientation === 'landscape' ? [STAGE_H, STAGE_W] : [STAGE_W, STAGE_H])
 
 export interface StageHandle { grab(): Promise<Frame>; videoSize(): { w: number; h: number } }
 
@@ -40,10 +42,11 @@ const LiveStage = forwardRef<StageHandle, Props>(function LiveStage(p, ref) {
     try { c.getContext('webgl', { preserveDrawingBuffer: true, premultipliedAlpha: true, alpha: true, antialias: false }) } catch { /* keyer falls back below */ }
     return c
   }, [])
-  const st = useRef({ bg: null as HTMLCanvasElement | null, frameImg: null as HTMLImageElement | null, scene: p.scene, key: p.keyParams, health: p.onHealth, keyer: false, hint: '', raw: false })
+  const [SW, SH] = stageSize(p.scene)
+  const st = useRef({ sw: SW, sh: SH, bg: null as HTMLCanvasElement | null, frameImg: null as HTMLImageElement | null, scene: p.scene, key: p.keyParams, health: p.onHealth, keyer: false, hint: '', raw: false })
   // no green backdrop / screen doesn't fill the picture: checked ~2x per second on a tiny frame (not per video frame)
   const live = useBackdropWatch(videoRef, !!p.stream, p.keyParams)
-  st.current.scene = p.scene; st.current.key = live.stage ? { ...p.keyParams, stage: live.stage } : p.keyParams; st.current.health = p.onHealth
+  st.current.scene = p.scene; st.current.sw = SW; st.current.sh = SH; st.current.key = { ...p.keyParams, ...(live.stage ? { stage: live.stage } : {}), ...(live.keyColor ? { keyColor: live.keyColor } : {}) }; st.current.health = p.onHealth
   st.current.hint = live.hint; st.current.raw = live.noGreen
   useEffect(() => { if (live.hint) p.onHealth({ level: 'warn', text: live.hint }) }, [live.hint])  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -72,12 +75,13 @@ const LiveStage = forwardRef<StageHandle, Props>(function LiveStage(p, ref) {
     let dead = false
     st.current.bg = null
     if (!p.scene) return
-    assetUrl(p.scene.file).then(loadImage).then(img => {
+    const sc = p.scene, [w, h] = stageSize(sc)
+    assetUrl(sc.file).then(loadImage).then(img => {
       if (dead) return
-      const c = document.createElement('canvas'); c.width = STAGE_W; c.height = STAGE_H
-      const k = Math.max(STAGE_W / img.naturalWidth, STAGE_H / img.naturalHeight)
-      const w = img.naturalWidth * k, h = img.naturalHeight * k
-      c.getContext('2d')!.drawImage(img, (STAGE_W - w) / 2, (STAGE_H - h) / 2, w, h)
+      // same trim + framing as the printed photo
+      const c = document.createElement('canvas'); c.width = w; c.height = h
+      const r = sceneSourceRect(img.naturalWidth, img.naturalHeight, w, h, sc.crop, sc.focus)
+      c.getContext('2d')!.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, w, h)
       st.current.bg = c
     }).catch(() => { /* backdrop stays plain */ })
     return () => { dead = true }
@@ -100,8 +104,10 @@ const LiveStage = forwardRef<StageHandle, Props>(function LiveStage(p, ref) {
       raf = requestAnimationFrame(loop)
       const s = st.current
       const v = videoRef.current
+      const STAGE_W = s.sw, STAGE_H = s.sh
+      if (out.width !== STAGE_W || out.height !== STAGE_H) { out.width = STAGE_W; out.height = STAGE_H }
       ctx.fillStyle = '#101010'; ctx.fillRect(0, 0, STAGE_W, STAGE_H)
-      if (s.bg) ctx.drawImage(s.bg, 0, 0)
+      if (s.bg && s.bg.width === STAGE_W) ctx.drawImage(s.bg, 0, 0)
       if (v && v.videoWidth && v.readyState >= 2) {
         const sc = s.scene
         const r = subjectRect(sc?.anchor ?? { x: 0.5, y: 1, scale: 0.78 }, v.videoWidth, v.videoHeight, STAGE_W, STAGE_H)
@@ -144,18 +150,19 @@ const LiveStage = forwardRef<StageHandle, Props>(function LiveStage(p, ref) {
 
   return (
     <div className="st-stage" data-testid="stage">
-      <div className="st-frame" style={{ aspectRatio: `${STAGE_W} / ${STAGE_H}` }}>
+      <div className={`st-frame${SW > SH ? ' wide' : ''}`} style={{ aspectRatio: `${SW} / ${SH}` }}>
         <video ref={videoRef} muted playsInline className="st-video" />
-        <canvas ref={outRef} width={STAGE_W} height={STAGE_H} className="st-out" aria-label="live preview: the group in the selected scene" />
+        <canvas ref={outRef} width={SW} height={SH} className="st-out" aria-label="live preview: the group in the selected scene" />
         {p.guides && (
           <div className="st-guides" aria-hidden="true">
             <i className="g-safe" /><i className="g-centre" /><i className="g-head"><b>heads here</b></i>
           </div>
         )}
+        {p.scene && <div className="st-stage-chip" aria-hidden="true"><i className="st-rec" />{p.scene.name}</div>}
         {!p.stream && <Spinner label="warming up the camera" />}
-        {p.count > 0 && <div className="st-count" key={p.count} aria-hidden="true">{p.count}</div>}
+        {p.count > 0 && <div className="st-count" key={`count-${p.count}`} aria-hidden="true">{p.count}</div>}
         {p.note && <div className="st-note">{p.note}</div>}
-        {p.flashId > 0 && <div className="st-flash" key={p.flashId} />}
+        {p.flashId > 0 && <div className="st-flash" key={`flash-${p.flashId}`} />}
       </div>
     </div>
   )

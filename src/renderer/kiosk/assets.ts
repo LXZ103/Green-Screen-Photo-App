@@ -27,6 +27,6 @@ export interface ComposeInput { keyed: Pixels; scene: BackgroundScene; frameFile
 
 export async function composeShot({ keyed, scene, frameFile, outW, outH }: ComposeInput): Promise<ImageData> {
   const [bg, frame] = await Promise.all([assetPixels(scene.file), frameFile ? assetPixels(frameFile) : Promise.resolve(undefined)])
-  const out = composeScene({ subject: keyed, scene: bg, anchor: scene.anchor, frame, outW, outH } as never) as unknown as Pixels
+  const out = composeScene({ subject: keyed, scene: bg, anchor: scene.anchor, crop: scene.crop, focus: scene.focus, frame, outW, outH } as never) as unknown as Pixels
   return toImageData(out)
 }

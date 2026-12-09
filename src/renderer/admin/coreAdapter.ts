@@ -11,8 +11,8 @@ export const autoCalibrate = (img: RGBAImage): [number, number, number] => core.
 export const coreKeyQuality = (img: RGBAImage, p: KeyParams) => core.keyQuality(img, p)
 export const qrMatrix = (t: string): boolean[][] => core.qrMatrix(t)
 
-export function compose(subject: RGBAImage, scene: RGBAImage, anchor: BackgroundScene['anchor'], width: number, height: number, frame?: RGBAImage): RGBAImage {
-  return core.composeScene({ subject, scene, anchor, frame, outW: width, outH: height })
+export function compose(subject: RGBAImage, scene: RGBAImage, anchor: BackgroundScene['anchor'], width: number, height: number, frame?: RGBAImage, framing?: Pick<BackgroundScene, 'crop' | 'focus'>): RGBAImage {
+  return core.composeScene({ subject, scene, anchor, frame, outW: width, outH: height, crop: framing?.crop, focus: framing?.focus })
 }
 export function sheet(layout: PrintLayout, shots: RGBAImage[], extra: core.LayoutOpts = {}): RGBAImage {
   return core.layoutSheet(layout, shots, {

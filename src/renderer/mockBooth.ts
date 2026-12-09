@@ -1,7 +1,8 @@
 // In-memory BoothAPI for plain-browser use (dev + the public web demo). No Electron, no backend.
 // Webcam is handled by the kiosk (getUserMedia, falling back to a canvas-drawn green-screen person);
 // camera.capture() here returns a synthetic still for DSLR-style flows.
-import type { BoothAPI, BackgroundScene, FrameOverlay, PrintLayout, Session, VenueSettings, ImageData64 } from '../shared/types'
+import type { BoothAPI, BackgroundScene, Exhibit, FrameOverlay, PrintLayout, Session, VenueSettings, ImageData64 } from '../shared/types'
+import { GENERAL_EXHIBIT, exhibitOf } from '../shared/exhibits'
 import { DEFAULT_SETTINGS } from '../shared/types'
 import { syntheticStillDataUrl } from './kiosk/syntheticCamera'
 
@@ -128,6 +129,18 @@ const LAYOUTS: PrintLayout[] = [
   { id: 'grid-4up', name: 'four-up', size: '4x6', photosPerSheet: 4, showLogo: true, footerText: 'your venue', qrCode: false }
 ]
 
+/** 360x240 cover thumbnail of the trimmed image */
+async function framedThumb(url: string, crop?: BackgroundScene['crop']): Promise<string> {
+  const img = new Image(); img.src = url; await img.decode()
+  const W = img.naturalWidth, H = img.naturalHeight
+  const sx = W * (crop?.left ?? 0), sy = H * (crop?.top ?? 0)
+  const sw = W * (1 - (crop?.left ?? 0) - (crop?.right ?? 0)), sh = H * (1 - (crop?.top ?? 0) - (crop?.bottom ?? 0))
+  const c = document.createElement('canvas'); c.width = 360; c.height = 240
+  const k = Math.max(360 / sw, 240 / sh), vw = 360 / k, vh = 240 / k
+  c.getContext('2d')!.drawImage(img, sx + (sw - vw) / 2, sy + (sh - vh) / 2, vw, vh, 0, 0, 360, 240)
+  return c.toDataURL('image/jpeg', 0.8)
+}
+
 // ─── virtual print: pops the finished sheet out of a pretend printer ───
 function showVirtualPrint(dataUrl: string, label: string) {
   document.getElementById('virtual-print')?.remove()
@@ -149,6 +162,10 @@ export function createMockBooth(): BoothAPI {
   let fileSeq = 0
   const shareIds = new Map<string, string>()
   const frames: FrameOverlay[] = FRAMES.map(f => ({ ...f }))
+  // demo library lives in memory for the tab's lifetime (images are too big for localStorage)
+  let scenes: BackgroundScene[] | null = null
+  const allScenes = () => (scenes ??= SCENE_LIST())
+  const exhibits: Exhibit[] = []
   const layouts: PrintLayout[] = LAYOUTS.map(l => ({ ...l }))
   const newShareId = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)
   const stats = { sessions: 0, prints: 0, byScene: {} as Record<string, number>, byDay: {} as Record<string, number> }
@@ -200,9 +217,33 @@ export function createMockBooth(): BoothAPI {
       list: async (limit = 50) => [...sessions.values()].slice(-limit).reverse()
     } as BoothAPI['session'],
     library: {
-      scenes: async () => SCENE_LIST(),
-      saveScene: async () => {},
-      deleteScene: async () => {},
+      scenes: async () => structuredClone(allScenes()),
+      async saveScene(s, img) {
+        if (s.exhibitId && s.exhibitId !== GENERAL_EXHIBIT.id && !exhibits.some(e => e.id === s.exhibitId)) throw new Error('unknown exhibit')
+        const next = structuredClone(s)
+        if (next.exhibitId === GENERAL_EXHIBIT.id) delete next.exhibitId
+        if (img) { next.file = `mem:bg:${s.id}:${++fileSeq}`; files.set(next.file, img); delete next.thumb }
+        const list = allScenes(), i = list.findIndex(x => x.id === s.id)
+        // like the desktop library: a small thumbnail of the trimmed artwork (what guests will actually see)
+        const src = files.get(next.file)
+        if (src && (img || !next.thumb || JSON.stringify(list[i]?.crop) !== JSON.stringify(next.crop))) {
+          try { next.thumb = `mem:thumb:${s.id}:${++fileSeq}`; files.set(next.thumb, await framedThumb(src, next.crop)) } catch { delete next.thumb }
+        }
+        if (i >= 0) list[i] = next; else list.push(next)
+      },
+      async deleteScene(id) { scenes = allScenes().filter(s => s.id !== id) },
+      exhibits: async () => [{ ...GENERAL_EXHIBIT }, ...structuredClone(exhibits)],
+      async saveExhibit(e) {
+        if (!/^[A-Za-z0-9_-]+$/.test(e.id) || e.id === GENERAL_EXHIBIT.id) throw new Error('invalid exhibit id')
+        if (!e.name?.trim()) throw new Error('exhibit needs a name')
+        const i = exhibits.findIndex(x => x.id === e.id)
+        if (i >= 0) exhibits[i] = { ...e }; else exhibits.push({ ...e })
+      },
+      async deleteExhibit(id) {
+        if (id === GENERAL_EXHIBIT.id) throw new Error('the general set cannot be removed')
+        const i = exhibits.findIndex(x => x.id === id); if (i >= 0) exhibits.splice(i, 1)
+        scenes = allScenes().filter(s => exhibitOf(s) !== id)
+      },
       frames: async () => frames.map(f => ({ ...f })),
       saveFrame: async f => { const i = frames.findIndex(x => x.id === f.id); if (i >= 0) frames[i] = { ...f }; else frames.push({ ...f }) },
       layouts: async () => layouts.map(l => ({ ...l, footerText: settings.venueName })),

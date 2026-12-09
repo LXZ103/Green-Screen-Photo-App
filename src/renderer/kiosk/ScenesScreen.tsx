@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { assetUrl } from './assets'
 import SceneCanvas from './SceneCanvas'
 import type { Cfg, Shot } from './types'
+import { Icon } from '../theme/Icon'
 
 function Thumb({ file, name }: { file: string; name: string }) {
   const [u, setU] = useState('')
@@ -22,20 +23,23 @@ export default function ScenesScreen({ cfg, shots, sceneId, frameId, onPickScene
 
   return (
     <main className="k-screen k-scenes">
-      <div className="scenes-stage im-card" data-count={n}>
+      <div className="scenes-stage im-card" data-count={n} data-wide={scene?.orientation === 'landscape' || undefined}>
         {shots.map((s, i) => (
           <SceneCanvas key={i} keyed={s.keyed} scene={scene} frameFile={frame?.file} className="scenes-canvas" />
         ))}
       </div>
       <div className="scenes-panel">
         <h2>pick your world</h2>
-        <div className="chips" role="tablist">
-          {cats.map(c => <button key={c} className={`chip ${c === cat ? 'on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}
-        </div>
+        {cats.length > 2 && (
+          <div className="chips" role="tablist">
+            {cats.map(c => <button key={c} role="tab" aria-selected={c === cat} className={`chip ${c === cat ? 'on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}
+          </div>
+        )}
         <div className="scene-grid">
           {list.map(s => (
-            <button key={s.id} className={`scene-btn ${s.id === sceneId ? 'on' : ''}`} onClick={() => onPickScene(s.id)} aria-label={s.name}>
-              <Thumb file={s.file} name={s.name} />
+            <button key={s.id} className={`scene-btn ${s.id === sceneId ? 'on' : ''}`} onClick={() => onPickScene(s.id)} aria-label={s.name} aria-pressed={s.id === sceneId}>
+              <Thumb file={s.thumb ?? s.file} name={s.name} />
+              {s.id === sceneId && <i className="scene-check"><Icon name="check" size={18} /></i>}
             </button>
           ))}
         </div>
@@ -49,8 +53,8 @@ export default function ScenesScreen({ cfg, shots, sceneId, frameId, onPickScene
           </div>
         )}
         <div className="row">
-          <button className="im-btn ghost" onClick={onBack}>back</button>
-          <button className="im-btn big" onClick={onNext} disabled={!sceneId}>see my print</button>
+          <button className="im-btn ghost" onClick={onBack}><Icon name="back" />back</button>
+          <button className="im-btn big" onClick={onNext} disabled={!sceneId}>see my print<Icon name="next" /></button>
         </div>
       </div>
     </main>
