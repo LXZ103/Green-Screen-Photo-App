@@ -10,7 +10,11 @@ export const PRINT_PX: Record<PrintSize, { w: number; h: number }> = {
   '2x6-strip': { w: 1200, h: 1800 },
 }
 
-export interface LayoutOpts { logo?: RGBAImage; footerText?: string; qr?: boolean[][] }
+export interface LayoutOpts {
+  logo?: RGBAImage; footerText?: string; qr?: boolean[][]
+  /** landscape photos: the sheet is laid out sideways (the print path rotates it onto the paper). Strips stay upright. */
+  landscape?: boolean
+}
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -138,9 +142,12 @@ function renderPanel(
 /**
  * Lay composites out on a print sheet of exactly PRINT_PX[layout.size] pixels, white background.
  * For '2x6-strip' the sheet holds two identical 600x1800 strips side by side.
+ * With opts.landscape (not strips) the sheet is the same paper turned sideways: h x w.
  */
 export function layoutSheet(layout: PrintLayout, composites: RGBAImage[], opts: LayoutOpts = {}): RGBAImage {
-  const { w, h } = PRINT_PX[layout.size]
+  const px = PRINT_PX[layout.size]
+  const turn = !!opts.landscape && layout.size !== '2x6-strip'
+  const w = turn ? px.h : px.w, h = turn ? px.w : px.h
   const data = new Uint8ClampedArray(w * h * 4).fill(255)
   if (layout.size === '2x6-strip') {
     const half = w / 2

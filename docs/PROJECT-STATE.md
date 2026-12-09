@@ -54,7 +54,7 @@ onnxruntime-node; web demo = onnxruntime-web in a worker (16 MB lazy download, w
 - macOS runners: the dmg step can fail with `hdiutil … resource busy` (CI kills XProtect + retries); build each mac arch on its own runner (native `sharp`/`onnxruntime` binaries are per-arch).
 
 ## Verified vs not verified
-**Verified here:** 231 unit/integration tests, typecheck, builds on all 4 platforms, packaged Linux app launched under xvfb with real IPC (session → composite → virtual print), staff capture flow in real Electron, live web demo incl. in-browser AI cutout.
+**Verified here:** 247 unit/integration tests, typecheck, builds on all 4 platforms, packaged Linux app launched under xvfb with real IPC (session → composite → virtual print), staff capture flow in real Electron, live web demo incl. in-browser AI cutout.
 **NOT verified (no hardware / no OS access):** real DSLR tethering, real dye-sub printing, Windows/macOS installers launching, second-screen `#/display` window inside Electron (BroadcastChannel across `file://` windows), cloud Worker on real Cloudflare, real email send, ONNX model speed on real laptops.
 
 ## Known gaps / backlog (priority order)
@@ -63,7 +63,7 @@ Feature work vs Darkroom / Breeze / LumaBooth / PictureMe is ranked in `ROADMAP.
 2. **DSLR live preview missing** — only webcam/simulated give live lineup. Options: webcam beside the lens, HDMI capture dongle (appears as a webcam), or implement gphoto2 `--capture-preview` (`CameraDriver.liveFrame?` already exists in the contract; unverifiable without a camera).
 3. **Grey screen request** (reason not yet known — ask why: spill? green clothing? aesthetics?). The chroma keyer ignores brightness, so grey (zero chroma) would key out any neutral colour. Today grey works only via AI mode (soft hair edges, ~6 s). Proper fix = **clean-plate difference key** (capture empty backdrop, key by difference, refine with AI); moderate effort, needs fixed camera + stable light.
 4. No real `session.delete` (retake/delete only hides + marks `test`).
-5. Scenes are generated placeholders — replace with Imagine exhibit artwork.
+5. ~~Scenes are generated placeholders~~ → **exhibit packs** (`docs/EXHIBITS.md`): per-exhibit backdrops, switchable in admin and the staff console, folder import or drop-in `<userData>/exhibits/<name>/`, auto-trim of crop marks/bleed/margins, landscape photos, `exhibit.json` placement. Banksy pack settings in `docs/exhibits/banksy/` (artwork is NOT in the repo). Next: export a whole pack (images + json) as one zip; per-exhibit frames/branding.
 6. Legal review of `PRIVACY.md` / consent wording (COPPA/GDPR; kids at museums); deploy `cloud/` + create a venue key when digital delivery goes live.
 7. Code signing (optional, paid): Windows cert / Apple developer account.
 8. Polish: action versions (Node 20 deprecation warnings), admin keyed preview doesn't show hybrid/AI result, `electron-builder` icons are a placeholder.

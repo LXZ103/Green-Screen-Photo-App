@@ -27,6 +27,27 @@ export interface BackgroundScene {
   /** where the subject is anchored: 0..1 of canvas */
   anchor: { x: number; y: number; scale: number }
   enabled: boolean
+  /** Which exhibit pack this backdrop belongs to. Undefined = the built-in 'general' set. */
+  exhibitId?: string
+  /** Fraction (0..0.45) trimmed off each edge of the image before use: removes print borders and crop marks. */
+  crop?: SceneCrop
+  /** Which point of the (trimmed) image stays in shot when it is cropped to the photo's shape. 0..1, default centre. */
+  focus?: { x: number; y: number }
+  /** Shape of the guest's photo on this backdrop. Default portrait (2:3); landscape = 3:2 for wide artwork. */
+  orientation?: 'portrait' | 'landscape'
+  /** original file name of the image (exhibit.json entries are matched by it) */
+  source?: string
+}
+export interface SceneCrop { left: number; right: number; top: number; bottom: number }
+
+/** A set of backdrops for one exhibit (e.g. 'Banksy'). The booth shows one exhibit at a time (VenueSettings.activeExhibitId). */
+export interface Exhibit {
+  id: string
+  name: string
+  /** optional note shown to staff, e.g. city or run dates */
+  location?: string
+  /** folder under <data>/exhibits/ this pack was installed from (drop-in packs); undefined for packs built in the admin */
+  folder?: string
 }
 
 export interface FrameOverlay { id: string; name: string; file: string; enabled: boolean } // transparent PNG overlay
@@ -78,6 +99,8 @@ export interface VenueSettings {
   /** 'staff' = an attendant runs the booth from an operator console (default). 'kiosk' = guests self-serve. */
   mode?: 'staff' | 'kiosk'
   staff?: StaffSettings
+  /** The exhibit whose backdrops guests see. Undefined = 'general'. */
+  activeExhibitId?: string
 }
 export interface StaffSettings {
   autoPrint: boolean          // print immediately after capture on the default scene (fast line mode)
@@ -141,6 +164,11 @@ export interface BoothAPI {
     scenes(): Promise<BackgroundScene[]>
     saveScene(s: BackgroundScene, imageDataUrl?: ImageData64): Promise<void>
     deleteScene(id: string): Promise<void>
+    /** All exhibits, 'general' first. Also picks up new folders dropped into <data>/exhibits/. */
+    exhibits(): Promise<Exhibit[]>
+    saveExhibit(e: Exhibit): Promise<void>
+    /** Removes the exhibit and its backdrops ('general' cannot be removed). */
+    deleteExhibit(id: string): Promise<void>
     frames(): Promise<FrameOverlay[]>
     saveFrame(f: FrameOverlay, imageDataUrl?: ImageData64): Promise<void>
     layouts(): Promise<PrintLayout[]>

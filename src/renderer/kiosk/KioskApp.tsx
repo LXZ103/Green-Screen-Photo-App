@@ -15,6 +15,7 @@ import { PrintingScreen, ThanksScreen } from './PrintScreens'
 import { useCamera } from './useCamera'
 import { dataUrlToImageData, toImageData, type Pixels } from './imaging'
 import type { Cfg, Shot } from './types'
+import { scenesForExhibit } from '../../shared/exhibits'
 import './kiosk.css'
 
 const THANKS_SECONDS = 8
@@ -30,7 +31,7 @@ async function loadCfg(): Promise<Cfg> {
     ?? { id: 'fallback', name: 'classic', size: '4x6' as const, photosPerSheet: 1 as const, showLogo: true, qrCode: false }
   return {
     settings, layout,
-    scenes: scenes.filter(s => s.enabled),
+    scenes: scenesForExhibit(scenes, settings.activeExhibitId), // guests only ever see the active exhibit
     frames: frames.filter(f => f.enabled),
     camera: cams.find(c => c.id === settings.cameraId) ?? cams[0]
   }

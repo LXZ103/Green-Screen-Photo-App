@@ -2,7 +2,8 @@
 //   session.start -> (ticket) -> worker: key -> compose -> sheet(+footer ticket, +qr) -> saveComposite -> [auto print]
 // The UI subscribes with useSyncExternalStore and only ever sees small thumbnails.
 import { qrMatrix } from '@core/index'
-import type { BackgroundScene, BoothAPI, FrameOverlay, PrintLayout, Session, VenueSettings, StaffSettings } from '../../shared/types'
+import { photoSize } from '../../shared/exhibits'
+import type { BackgroundScene, BoothAPI, Exhibit, FrameOverlay, PrintLayout, Session, VenueSettings, StaffSettings } from '../../shared/types'
 import { getEngine, type Engine } from './engineClient'
 import { NEEDRAW, type ComposeResult, type IngestResult, type RawResult, type Img } from './engine'
 import { chooseKeyer } from '../keying/autoKey'
@@ -38,7 +39,11 @@ export interface Item {
 }
 export interface Config {
   settings: VenueSettings; staff: StaffSettings
+  /** backdrops staff can pick now (the active exhibit's) */
   scenes: BackgroundScene[]; frames: FrameOverlay[]; layout: PrintLayout; shareEnabled: boolean
+  /** every backdrop in the library: earlier captures keep theirs after the exhibit is switched */
+  allScenes?: BackgroundScene[]
+  exhibits?: Exhibit[]
 }
 export interface Frame { bitmap?: ImageBitmap; url?: string }
 export interface PerfRecord { ticket?: number; frames: number; captureToReadyMs: number; workerMs?: ComposeResult['ms']; workerMode: string }
@@ -305,15 +310,15 @@ export class Pipeline {
   private async composeFor(it: Item, shotIdx: number[], extra: { qr?: boolean[][] }, onSent?: () => void): Promise<ComposeResult> {
     const cfg = this.cfg!
     const eng = await this.eng()
-    const scene = cfg.scenes.find(s => s.id === it.sceneId) ?? cfg.scenes[0]
+    const scene = (cfg.allScenes ?? cfg.scenes).find(s => s.id === it.sceneId) ?? cfg.scenes[0]
     if (!scene) throw new Error('no scenes are set up')
     const frame = cfg.frames.find(f => f.id === it.frameId)
     const [sceneUrl, frameUrl] = await Promise.all([booth().library.imageUrl(scene.file), frame ? booth().library.imageUrl(frame.file) : Promise.resolve('')])
-    const [outW, outH] = cfg.layout.photosPerSheet === 1 ? [1200, 1800] : [800, 1200]
+    const [outW, outH] = photoSize(scene, cfg.layout.photosPerSheet)
     const footerText = `${this.ticketLabel(it.ticket)} · ${cfg.layout.footerText ?? cfg.settings.venueName}`
     const order = shotIdx.length > 1 ? [shotIdx.includes(it.best) ? it.best : shotIdx[0], ...shotIdx.filter(n => n !== it.best)] : [shotIdx[0] ?? it.best]
     const base = {
-      key: cfg.settings.key, keyMaxDim: KEY_MAX_DIM, scene: { file: scene.file, url: sceneUrl, anchor: scene.anchor },
+      key: cfg.settings.key, keyMaxDim: KEY_MAX_DIM, scene: { file: scene.file, url: sceneUrl, anchor: scene.anchor, crop: scene.crop, focus: scene.focus },
       frame: frame && frameUrl ? { file: frame.file, url: frameUrl } : undefined,
       layout: cfg.layout, footerText, qr: extra.qr, outW, outH
     }

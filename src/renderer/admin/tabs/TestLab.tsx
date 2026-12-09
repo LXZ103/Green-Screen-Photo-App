@@ -3,6 +3,7 @@ import { Chip, libImage, useToast } from '../ui'
 import { CHECKLIST, buildReportJson, buildReportMarkdown, checklistProgress, SIZE_PX } from '../helpers'
 import type { CheckState, StageTiming } from '../helpers'
 import { chromaKey, compose, markTestSession, sheet } from '../coreAdapter'
+import { scenesForExhibit } from '../../../shared/exhibits'
 import type { RGBAImage } from '../coreAdapter'
 import { download, loadImg, makeCanvas, rgbaToDataUrl, sampleCanvas, toRGBA } from '../imgutil'
 
@@ -26,17 +27,17 @@ export async function runSelfTest(onStage?: (t: StageTiming[]) => void): Promise
   const frame = await timed('decode', out, async () => toRGBA(await loadImg(frameUrl!), 960), f => `${f.width}x${f.height}`); push()
   const keyed = frame && await timed('key', out, () => chromaKey(frame, s.key), () => `mode ${s.key.mode}`); push()
   const scenes = await window.booth.library.scenes().catch(() => [])
-  const scene = scenes.find(x => x.enabled) ?? scenes[0]
-  const [w, h] = SIZE_PX['4x6']
+  const scene = scenesForExhibit(scenes, s.activeExhibitId)[0] ?? scenes[0]
+  const [w, h] = scene?.orientation === 'landscape' ? [SIZE_PX['4x6'][1], SIZE_PX['4x6'][0]] : SIZE_PX['4x6']
   const comp = keyed && await timed('compose', out, async () => {
     let bg: RGBAImage
-    if (scene) bg = toRGBA(await loadImg(await libImage(scene.file)), w)
+    if (scene) bg = toRGBA(await loadImg(await libImage(scene.file)), 2000)
     else { const c = makeCanvas(w, h); const g = c.getContext('2d')!; g.fillStyle = '#333'; g.fillRect(0, 0, w, h); bg = toRGBA(c, w) }
-    return compose(keyed, bg, scene?.anchor ?? { x: 0.5, y: 0.97, scale: 0.8 }, w, h)
+    return compose(keyed, bg, scene?.anchor ?? { x: 0.5, y: 0.97, scale: 0.8 }, w, h, undefined, scene)
   }, c => `${c.width}x${c.height}${scene ? ' · ' + scene.name : ''}`); push()
   const layouts = await window.booth.library.layouts().catch(() => [])
   const layout = layouts.find(l => l.id === s.defaultLayoutId) ?? layouts[0]
-  const sheetImg = comp && layout && await timed('layout', out, () => sheet(layout, Array.from({ length: layout.photosPerSheet }, () => comp)), r => `${layout.name} → ${r.width}x${r.height}`)
+  const sheetImg = comp && layout && await timed('layout', out, () => sheet(layout, Array.from({ length: layout.photosPerSheet }, () => comp), { landscape: comp.width > comp.height }), r => `${layout.name} → ${r.width}x${r.height}`)
   if (comp && !layout) out.push({ stage: 'layout', ms: 0, ok: false, note: 'no layouts available' })
   push()
   const finalImg = sheetImg || undefined

@@ -5,3 +5,9 @@ dist
 data/
 release
 dist-web
+# exhibit artwork is licensed per exhibit: never commit it (only exhibit.json templates live in docs/exhibits)
+docs/exhibits/**/*.jpg
+docs/exhibits/**/*.jpeg
+docs/exhibits/**/*.png
+docs/exhibits/**/*.webp
+/exhibits/

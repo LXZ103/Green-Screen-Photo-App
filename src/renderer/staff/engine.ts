@@ -6,7 +6,7 @@ import type { BackgroundScene, KeyParams, PrintLayout } from '../../shared/types
 import { analyzeBackdrop, combineGarbage, effectiveKey, type BackdropReport } from '../keying/autoKey'
 
 export interface Img { data: Uint8ClampedArray; width: number; height: number }
-export interface SceneRef { file: string; url: string; anchor: BackgroundScene['anchor'] }
+export interface SceneRef { file: string; url: string; anchor: BackgroundScene['anchor']; crop?: BackgroundScene['crop']; focus?: BackgroundScene['focus'] }
 export interface ShotRef { cacheKey: string; url?: string }
 export interface ComposeMsg {
   shots: ShotRef[]; key: KeyParams; keyMaxDim: number
@@ -134,9 +134,9 @@ const ops: Record<string, Op> = {
     }
     const t1 = performance.now()
     const [bg, frame] = await Promise.all([scenePixels(m.scene.file, m.scene.url), m.frame ? scenePixels(m.frame.file, m.frame.url) : Promise.resolve(undefined)])
-    const comps = m.shots.map(s => composeScene({ subject: keyed.get(s.cacheKey)!, scene: bg, anchor: m.scene.anchor, frame, outW: m.outW, outH: m.outH }))
+    const comps = m.shots.map(s => composeScene({ subject: keyed.get(s.cacheKey)!, scene: bg, anchor: m.scene.anchor, crop: m.scene.crop, focus: m.scene.focus, frame, outW: m.outW, outH: m.outH }))
     const t2 = performance.now()
-    const sheet = layoutSheet(m.layout, comps, { logo: m.layout.showLogo ? logo : undefined, qr: m.qr, footerText: m.footerText })
+    const sheet = layoutSheet(m.layout, comps, { logo: m.layout.showLogo ? logo : undefined, qr: m.qr, footerText: m.footerText, landscape: m.outW > m.outH })
     const t3 = performance.now()
     const oc = new OffscreenCanvas(sheet.width, sheet.height)
     oc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(sheet.data), sheet.width, sheet.height), 0, 0)

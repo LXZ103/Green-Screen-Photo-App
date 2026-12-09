@@ -1,0 +1,10 @@
+{
+  "name": "Banksy",
+  "scenes": {
+    "1.jpg": { "name": "laugh now", "anchor": { "x": 0.8, "y": 0.98, "scale": 0.8 } },
+    "2.jpg": { "name": "crisis as usual", "anchor": { "x": 0.85, "y": 0.98, "scale": 0.78 } },
+    "3.jpg": { "name": "flower thrower", "anchor": { "x": 0.75, "y": 0.96, "scale": 0.88 } },
+    "4.jpg": { "name": "girl with balloon", "anchor": { "x": 0.66, "y": 0.97, "scale": 0.8 } },
+    "5.jpg": { "name": "not a photo opportunity", "anchor": { "x": 0.5, "y": 0.995, "scale": 0.42 } }
+  }
+}

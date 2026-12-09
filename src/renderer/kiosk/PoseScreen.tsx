@@ -28,7 +28,7 @@ export default function PoseScreen({ cfg, stream, shotIndex, onCapture, onBack, 
   const keyRef = useRef(cfg.settings.key)
   const live = useBackdropWatch(videoRef, !!stream, cfg.settings.key)
   // auto mode: the live preview also trims what the camera sees past the screen
-  keyRef.current = live.stage ? { ...cfg.settings.key, stage: live.stage } : cfg.settings.key
+  keyRef.current = { ...cfg.settings.key, ...(live.stage ? { stage: live.stage } : {}), ...(live.keyColor ? { keyColor: live.keyColor } : {}) }
   const raw = live.noGreen   // no green backdrop: show the camera as is (an un-keyed rectangle would look like a broken result)
   useEffect(() => { if (raw) warmUpAi() }, [raw])
   const useVideo = (cfg.camera?.kind ?? 'webcam') === 'webcam'

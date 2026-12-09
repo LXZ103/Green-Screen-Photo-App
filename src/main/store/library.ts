@@ -1,12 +1,38 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
-import type { BackgroundScene, FrameOverlay, ImageData64, PrintLayout } from '@shared/types'
+import type { BackgroundScene, Exhibit, FrameOverlay, ImageData64, PrintLayout, SceneCrop } from '@shared/types'
+import { GENERAL_EXHIBIT, IMAGE_EXT, MANIFEST_FILE, exhibitOf, parseManifest, sceneForImage, slugify } from '@shared/exhibits'
+import { detectTrim } from '@core/compose/trim'
 import { Mutex, parseDataUrl, readJson, toDataUrl, writeJsonAtomic } from '../util'
 import { SEED_FRAMES, SEED_LAYOUTS, renderSeedFrame, renderSeedScene, seedSceneMeta } from './seed'
 import sharp from 'sharp'
 
-interface LibraryFile { scenes: BackgroundScene[]; frames: FrameOverlay[]; layouts: PrintLayout[] }
+interface LibraryFile { scenes: BackgroundScene[]; frames: FrameOverlay[]; layouts: PrintLayout[]; exhibits: Exhibit[]
+  /** pack folders the staff removed: not re-imported on the next scan */
+  removedFolders?: string[]
+  /** pack images (exhibits/<folder>/<file>) the staff deleted: not re-imported */
+  removedFiles?: string[] }
+const ID = /^[A-Za-z0-9_-]+$/
+/** Drop-in exhibit packs live here: <data>/exhibits/<folder>/{*.jpg,*.png,exhibit.json} */
+export const EXHIBITS_DIR = 'exhibits'
+
+/** Trim (crop marks / plain margin) detected on a downscaled copy: fractions are scale-free and this keeps it fast. */
+export async function detectImageTrim(buf: Buffer): Promise<SceneCrop | null> {
+  const { data, info } = await sharp(buf).rotate().resize(1400, 1400, { fit: 'inside', withoutEnlargement: true }).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  return detectTrim({ data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.length), width: info.width, height: info.height })
+}
+/** 360x240 thumbnail of the part of the image guests will see (after trim). */
+async function thumbOf(buf: Buffer, crop?: SceneCrop): Promise<Buffer> {
+  let img = sharp(buf).rotate()
+  if (crop) {
+    const m = await sharp(buf).rotate().toBuffer({ resolveWithObject: true })
+    const W = m.info.width, H = m.info.height
+    const left = Math.round(W * crop.left), top = Math.round(H * crop.top)
+    img = sharp(m.data).extract({ left, top, width: Math.max(1, Math.round(W * (1 - crop.left - crop.right))), height: Math.max(1, Math.round(H * (1 - crop.top - crop.bottom))) })
+  }
+  return img.resize(360, 240, { fit: 'cover' }).jpeg({ quality: 78 }).toBuffer()
+}
 const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
 
 export class LibraryStore {
@@ -21,8 +47,8 @@ export class LibraryStore {
     return this.mutex.run(async () => {
       if (this.cache) return this.cache
       const existing = await readJson<LibraryFile | undefined>(this.file, undefined)
-      if (existing) { this.cache = { scenes: existing.scenes ?? [], frames: existing.frames ?? [], layouts: existing.layouts ?? [] }; return this.cache }
-      const lib: LibraryFile = { scenes: seedSceneMeta(), frames: SEED_FRAMES.map(f => ({ ...f })), layouts: SEED_LAYOUTS.map(l => ({ ...l })) }
+      if (existing) { this.cache = { scenes: existing.scenes ?? [], frames: existing.frames ?? [], layouts: existing.layouts ?? [], exhibits: existing.exhibits ?? [], removedFolders: existing.removedFolders, removedFiles: existing.removedFiles }; return this.cache }
+      const lib: LibraryFile = { scenes: seedSceneMeta(), frames: SEED_FRAMES.map(f => ({ ...f })), layouts: SEED_LAYOUTS.map(l => ({ ...l })), exhibits: [] }
       for (const s of lib.scenes) {
         const { full, thumb } = await renderSeedScene(s.id)
         await this.writeRel(s.file, full)
@@ -54,14 +80,23 @@ export class LibraryStore {
 
   async saveScene(s: BackgroundScene, imageDataUrl?: ImageData64): Promise<void> {
     const lib = await this.load()
-    if (!/^[A-Za-z0-9_-]+$/.test(s.id)) throw new Error('invalid scene id')
+    if (!ID.test(s.id)) throw new Error('invalid scene id')
+    if (s.exhibitId && s.exhibitId !== GENERAL_EXHIBIT.id && !lib.exhibits.some(e => e.id === s.exhibitId)) throw new Error('unknown exhibit')
     const scene = { ...s }
+    if (scene.exhibitId === GENERAL_EXHIBIT.id) delete scene.exhibitId
+    const prev = lib.scenes.find(x => x.id === s.id)
     if (imageDataUrl) {
       const { buf } = parseDataUrl(imageDataUrl)
       scene.file = `backgrounds/${s.id}.jpg`
-      scene.thumb = `backgrounds/${s.id}.thumb.jpg`
-      await this.writeRel(scene.file, await sharp(buf).rotate().jpeg({ quality: 90 }).toBuffer())
-      await this.writeRel(scene.thumb, await sharp(buf).rotate().resize(360, 240, { fit: 'cover' }).jpeg({ quality: 78 }).toBuffer())
+      await this.writeRel(scene.file, await sharp(buf).rotate().jpeg({ quality: 92 }).toBuffer())
+    }
+    // keep the thumbnail in step with the image and its trim
+    if (imageDataUrl || JSON.stringify(prev?.crop) !== JSON.stringify(scene.crop) || !scene.thumb) {
+      try {
+        const src = imageDataUrl ? parseDataUrl(imageDataUrl).buf : await readFile(this.safePath(scene.file))
+        scene.thumb = `backgrounds/${s.id}.thumb.jpg`
+        await this.writeRel(scene.thumb, await thumbOf(src, scene.crop))
+      } catch { /* image missing (e.g. bundled resource): leave the thumb as it was */ }
     }
     await this.mutex.run(async () => {
       const i = lib.scenes.findIndex(x => x.id === s.id)
@@ -97,14 +132,96 @@ export class LibraryStore {
     })
   }
 
+  /** All exhibits ('general' first). Picks up packs dropped into <data>/exhibits/ since the last call. */
+  async exhibits(): Promise<Exhibit[]> {
+    const lib = await this.load()
+    await this.syncFolders(lib)
+    return [{ ...GENERAL_EXHIBIT }, ...structuredClone(lib.exhibits)]
+  }
+
+  async saveExhibit(e: Exhibit): Promise<void> {
+    const lib = await this.load()
+    if (!ID.test(e.id) || e.id === GENERAL_EXHIBIT.id) throw new Error('invalid exhibit id')
+    const name = String(e.name ?? '').trim()
+    if (!name) throw new Error('exhibit needs a name')
+    await this.mutex.run(async () => {
+      const i = lib.exhibits.findIndex(x => x.id === e.id)
+      const next: Exhibit = { id: e.id, name: name.slice(0, 80), ...(e.location?.trim() ? { location: e.location.trim().slice(0, 120) } : {}), ...(i >= 0 && lib.exhibits[i].folder ? { folder: lib.exhibits[i].folder } : {}) }
+      if (i >= 0) lib.exhibits[i] = next; else lib.exhibits.push(next)
+      await this.persist(lib)
+    })
+  }
+
+  /** Remove an exhibit and its backdrops. A drop-in pack's own folder is left on disk but will not be re-imported. */
+  async deleteExhibit(id: string): Promise<void> {
+    const lib = await this.load()
+    if (id === GENERAL_EXHIBIT.id) throw new Error('the general set cannot be removed')
+    await this.mutex.run(async () => {
+      const i = lib.exhibits.findIndex(x => x.id === id)
+      if (i < 0) return
+      const [gone] = lib.exhibits.splice(i, 1)
+      const scenes = lib.scenes.filter(s => exhibitOf(s) === id)
+      lib.scenes = lib.scenes.filter(s => exhibitOf(s) !== id)
+      if (gone.folder) lib.removedFolders = [...new Set([...(lib.removedFolders ?? []), gone.folder])]
+      await this.persist(lib)
+      // files we made (uploads, thumbnails) go; images inside a pack folder belong to the pack
+      for (const s of scenes) for (const f of [s.file, s.thumb]) if (f?.startsWith('backgrounds/')) await rm(this.safePath(f), { force: true }).catch(() => undefined)
+    })
+  }
+
+  /** Register exhibit folders and any new images in them. Pack images are used in place (not copied). */
+  private async syncFolders(lib: LibraryFile): Promise<void> {
+    const root = join(this.dataDir, EXHIBITS_DIR)
+    if (!existsSync(root)) return
+    const removed = new Set(lib.removedFolders ?? [])
+    const dirs = (await readdir(root, { withFileTypes: true })).filter(d => d.isDirectory() && !d.name.startsWith('.') && !removed.has(d.name))
+    if (!dirs.length) return
+    await this.mutex.run(async () => {
+      let changed = false
+      for (const d of dirs.sort((a, b) => a.name.localeCompare(b.name))) {
+        const folder = d.name
+        let ex = lib.exhibits.find(e => e.folder === folder)
+        let manifest = parseManifest(undefined)
+        try { manifest = parseManifest(JSON.parse(await readFile(join(root, folder, MANIFEST_FILE), 'utf8'))) } catch { /* no or bad manifest: defaults */ }
+        const files = (await readdir(join(root, folder))).filter(f => IMAGE_EXT.test(f) && !f.startsWith('.')).sort()
+        if (!files.length) continue
+        if (!ex) {
+          let id = slugify(manifest.name ?? folder), n = 2
+          while (id === GENERAL_EXHIBIT.id || lib.exhibits.some(e => e.id === id)) id = `${slugify(manifest.name ?? folder)}-${n++}`
+          ex = { id, name: manifest.name ?? folder, ...(manifest.location ? { location: manifest.location } : {}), folder }
+          lib.exhibits.push(ex); changed = true
+        }
+        for (const f of files) {
+          const rel = `${EXHIBITS_DIR}/${folder}/${f}`
+          if (lib.scenes.some(s => s.file === rel) || lib.removedFiles?.includes(rel)) continue
+          try {
+            const buf = await readFile(this.safePath(rel))
+            const meta = await sharp(buf).metadata()
+            const entry = manifest.scenes[f]
+            const detected = entry?.crop ? null : await detectImageTrim(buf)
+            let id = `${ex.id}-${slugify(f.replace(IMAGE_EXT, ''))}`, n = 2
+            while (lib.scenes.some(s => s.id === id)) id = `${ex.id}-${slugify(f.replace(IMAGE_EXT, ''))}-${n++}`
+            const swap = (meta.orientation ?? 1) >= 5 // EXIF rotated 90deg
+            const w = (swap ? meta.height : meta.width) ?? 1, h = (swap ? meta.width : meta.height) ?? 1
+            const scene = sceneForImage({ id, exhibitId: ex.id, fileName: f, file: rel, thumb: `backgrounds/${id}.thumb.jpg`, width: w, height: h, detectedCrop: detected, entry })
+            await this.writeRel(scene.thumb!, await thumbOf(buf, scene.crop))
+            lib.scenes.push(scene); changed = true
+          } catch { /* unreadable image: skip it, try again next time */ }
+        }
+      }
+      if (changed) await this.persist(lib)
+    })
+  }
+
   async deleteScene(id: string): Promise<void> {
     const lib = await this.load()
     await this.mutex.run(async () => {
       const i = lib.scenes.findIndex(x => x.id === id)
       if (i < 0) return
       const [gone] = lib.scenes.splice(i, 1)
+      if (gone.file.startsWith(EXHIBITS_DIR + '/')) lib.removedFiles = [...new Set([...(lib.removedFiles ?? []), gone.file])]
       await this.persist(lib)
-      for (const f of [gone.file, gone.thumb]) if (f) await rm(this.safePath(f), { force: true }).catch(() => undefined)
+      for (const f of [gone.file, gone.thumb]) if (f && !f.startsWith(EXHIBITS_DIR + '/')) await rm(this.safePath(f), { force: true }).catch(() => undefined)
     })
   }
 

@@ -1,4 +1,4 @@
-import type { BoothAPI, BackgroundScene, FrameOverlay, ImageData64, PrintLayout, VenueSettings } from '@shared/types'
+import type { BoothAPI, BackgroundScene, Exhibit, FrameOverlay, ImageData64, PrintLayout, VenueSettings } from '@shared/types'
 import { CH } from './channels'
 import type { Services } from './services'
 import { toDataUrl } from './util'
@@ -28,6 +28,9 @@ export function buildHandlers(sv: Services): Record<string, Handler> {
     [CH.libraryScenes]: () => sv.library.scenes(),
     [CH.librarySaveScene]: (s: BackgroundScene, img?: ImageData64) => sv.library.saveScene(s, img),
     [CH.libraryDeleteScene]: (id: string) => sv.library.deleteScene(id),
+    [CH.libraryExhibits]: () => sv.library.exhibits(),
+    [CH.librarySaveExhibit]: (e: Exhibit) => sv.library.saveExhibit(e),
+    [CH.libraryDeleteExhibit]: (id: string) => sv.library.deleteExhibit(id),
     [CH.libraryFrames]: () => sv.library.frames(),
     [CH.libraryLayouts]: () => sv.library.layouts(),
     [CH.libraryImageUrl]: (file: string) => sv.library.imageUrl(file),

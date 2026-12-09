@@ -18,6 +18,7 @@ quality claims as marketing. None of them publishes how its keyer handles spill,
 | AI background removal (no green screen) | Breeze, LumaBooth, PictureMe | **yes** (u2netp on device; "hybrid" mode cleans up chroma leftovers) |
 | Live composite on screen while posing | Darkroom, Breeze | webcam only; **no DSLR live view** |
 | Guest picks the background | Breeze, LumaBooth | **yes** (kiosk picker; staff scene strip; change after capture) |
+| Event / exhibit profiles (switch the whole backdrop set) | Darkroom, Breeze | **yes** — exhibit packs: switch in admin or the staff console, folder import or drop-in folder, auto-trim of crop marks, landscape photos, `exhibit.json` placement (`EXHIBITS.md`) |
 | Burst with keying | Darkroom | **yes** (burst of 3, pick the best) |
 | PNG overlays / foreground layers | Breeze, PictureMe | whole-sheet frames only; **no per-scene foreground** |
 | Auto placement/scale by face | PictureMe | manual per scene (feet position + size) |

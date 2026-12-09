@@ -109,6 +109,8 @@
 .scenes-canvas { height: 100%; min-width: 0; flex: 0 1 auto; aspect-ratio: 2/3; object-fit: cover; max-width: 100%; }
 .scenes-stage[data-count="1"] { width: auto; aspect-ratio: 2/3; max-width: 100%; }
 .scenes-stage[data-count="1"] .scenes-canvas { width: 100%; }
+.scenes-stage[data-count="1"][data-wide] { aspect-ratio: 3/2; width: 100%; height: auto; max-height: 100%; }
+.scenes-canvas.wide { aspect-ratio: 3/2; height: auto; width: 100%; max-height: 100%; } /* landscape backdrops make landscape photos */
 .scenes-stage:not([data-count="1"]) .scenes-canvas { flex: 1 1 0; aspect-ratio: auto; }
 .scenes-panel, .preview-panel { flex: none; max-height: 100%; display: flex; flex-direction: column; gap: calc(var(--u) * 2); align-items: center; min-width: 0; }
 /* category and frame pickers: pills that wrap cleanly however many there are; the chosen one is white */

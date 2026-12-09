@@ -1,6 +1,6 @@
 // Staff console panels: scene strip, queue, detail drawer, help overlay.
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import type { BackgroundScene, FrameOverlay } from '../../shared/types'
+import type { BackgroundScene, Exhibit, FrameOverlay } from '../../shared/types'
 import { assetUrl } from '../kiosk/assets'
 import { clockLabel, itemStatus, keyLabel } from './staffLogic'
 import type { Item } from './pipeline'
@@ -18,9 +18,11 @@ function SceneThumb({ scene }: { scene: BackgroundScene }) {
   return src ? <img src={src} alt="" draggable={false} /> : <span className="st-ph" />
 }
 
-export function SceneStrip({ scenes, categories, category, onCategory, selectedId, onSelect, numbered = true, title }: {
+export function SceneStrip({ scenes, categories, category, onCategory, selectedId, onSelect, numbered = true, title, exhibit }: {
   scenes: BackgroundScene[]; categories: string[]; category: string; onCategory(c: string): void
   selectedId?: string; onSelect(id: string): void; numbered?: boolean; title: string
+  /** exhibit switcher (only when the booth has more than one exhibit) */
+  exhibit?: { list: Exhibit[]; activeId: string; onChange(id: string): void }
 }) {
   const sel = useRef<HTMLButtonElement>(null)
   useEffect(() => { sel.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [selectedId])
@@ -28,6 +30,14 @@ export function SceneStrip({ scenes, categories, category, onCategory, selectedI
     <section className="st-scenes" aria-label={title}>
       <div className="st-scenes-head">
         <h3 className="im-eyebrow">{title}</h3>
+        {exhibit && (
+          <label className="st-exhibit">
+            <span className="im-eyebrow">exhibit</span>
+            <select value={exhibit.activeId} onChange={e => exhibit.onChange(e.target.value)} aria-label="exhibit">
+              {exhibit.list.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </label>
+        )}
         {categories.length > 1 && (
           <div className="st-cats" role="group" aria-label="scene categories">
             {['all', ...categories].map(c => <button key={c} aria-pressed={category === c} onClick={() => onCategory(c)}>{c}</button>)}

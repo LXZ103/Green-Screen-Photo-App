@@ -1,6 +1,7 @@
 // Staff operator console: line a group up, capture, move on. Processing runs in the background pipeline.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_SETTINGS, type VenueSettings } from '../../shared/types'
+import { GENERAL_EXHIBIT, scenesForExhibit } from '../../shared/exhibits'
 import PinPad from '../kiosk/PinPad'
 import Wordmark from '../kiosk/Wordmark'
 import { Icon, type IconName } from '../theme/Icon'
@@ -24,14 +25,15 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 async function loadConfig(): Promise<Config> {
   const b = window.booth
-  const [settings, scenes, frames, layouts, cams, shareEnabled] = await Promise.all([
+  const [settings, scenes, frames, layouts, cams, shareEnabled, exhibits] = await Promise.all([
     b.settings.get().catch(() => DEFAULT_SETTINGS), b.library.scenes().catch(() => []), b.library.frames().catch(() => []),
-    b.library.layouts().catch(() => []), b.camera.list().catch(() => []), Promise.resolve(b.share?.enabled?.()).then(v => !!v).catch(() => false)
+    b.library.layouts().catch(() => []), b.camera.list().catch(() => []), Promise.resolve(b.share?.enabled?.()).then(v => !!v).catch(() => false),
+    Promise.resolve(b.library.exhibits?.()).then(v => v ?? [GENERAL_EXHIBIT]).catch(() => [GENERAL_EXHIBIT])
   ])
   const layout = layouts.find(l => l.id === settings.defaultLayoutId) ?? layouts[0]
     ?? { id: 'fallback', name: 'classic', size: '4x6' as const, photosPerSheet: 1 as const, showLogo: true, qrCode: false }
   const cam = cams.find(c => c.id === settings.cameraId) ?? cams[0]
-  return { settings: { ...settings, cameraId: cam?.id ?? settings.cameraId }, staff: normalizeStaff(settings.staff), scenes: scenes.filter(s => s.enabled), frames: frames.filter(f => f.enabled), layout, shareEnabled, camera: cam } as Config & { camera?: unknown }
+  return { settings: { ...settings, cameraId: cam?.id ?? settings.cameraId }, staff: normalizeStaff(settings.staff), scenes: scenesForExhibit(scenes, settings.activeExhibitId), allScenes: scenes, exhibits, frames: frames.filter(f => f.enabled), layout, shareEnabled, camera: cam } as Config & { camera?: unknown }
 }
 
 export default function StaffApp({ onAdmin, onSwitchToKiosk }: { onAdmin(): void; onSwitchToKiosk(): void }) {
@@ -100,6 +102,17 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk }: { onAdmin(): void
     void saveStaff({ defaultSceneId: id })
     const s = scenes.find(x => x.id === id); if (s) publisher.send({ type: 'scene', name: s.name })
   }, [saveStaff, scenes, publisher])
+  // switch the whole booth to another exhibit's backdrops (saved, so the kiosk and a restart follow)
+  const chooseExhibit = useCallback(async (id: string) => {
+    try {
+      await window.booth.settings.set({ activeExhibitId: id === GENERAL_EXHIBIT.id ? undefined : id })
+      const c = await loadConfig()
+      setCfg(c); setCategory('all')
+      const first = c.scenes.find(s => s.id === c.staff.defaultSceneId) ?? c.scenes[0]
+      if (first) { setSceneId(first.id); void saveStaff({ defaultSceneId: first.id }); publisher.send({ type: 'scene', name: first.name }) }
+      setStatus(`now showing the ${c.exhibits?.find(e => e.id === id)?.name ?? id} backdrops`)
+    } catch { setStatus('could not switch exhibit') }
+  }, [saveStaff, publisher])
   const chooseFrame = (id: string | undefined) => { setFrameId(id); pref.setStr('imagine-staff-frame', id) }
 
   // second screen: tell it the scene whenever it (re)connects
@@ -289,7 +302,8 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk }: { onAdmin(): void
         </div>
       </main>
 
-      {!selected && <SceneStrip scenes={shown} categories={categories} category={category} onCategory={setCategory} selectedId={sceneId} onSelect={chooseScene} title="scene for the next group" />}
+      {!selected && <SceneStrip scenes={shown} categories={categories} category={category} onCategory={setCategory} selectedId={sceneId} onSelect={chooseScene} title="scene for the next group"
+        exhibit={cfg?.exhibits && cfg.exhibits.length > 1 ? { list: cfg.exhibits, activeId: cfg.settings.activeExhibitId || GENERAL_EXHIBIT.id, onChange: id => void chooseExhibit(id) } : undefined} />}
 
       {help && <HelpOverlay captureKey={staff.captureKey} onClose={() => setHelp(false)} />}
       {pin && <PinPad onCancel={() => setPin(false)} onOk={() => { setPin(false); onAdmin() }} />}

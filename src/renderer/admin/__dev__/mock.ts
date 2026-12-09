@@ -27,6 +27,7 @@ export function installMock() {
     { id: 'gallery', name: 'art gallery', category: 'art', file: 'backgrounds/gallery.jpg', anchor: { x: 0.5, y: 0.97, scale: 0.8 }, enabled: false },
     { id: 'ocean', name: 'ocean floor', category: 'nature', file: 'backgrounds/ocean.jpg', anchor: { x: 0.5, y: 0.97, scale: 0.8 }, enabled: true }
   ]
+  const exhibits: { id: string; name: string; location?: string }[] = []
   const pal: Record<string, [string, string, number]> = { dino: ['#2e7d32', '#a5d6a7', 1], space: ['#0b0b2b', '#6a1b9a', 0], egypt: ['#c9a227', '#7b3f00', 1], gallery: ['#444', '#bbb', 1], ocean: ['#006994', '#00bcd4', 0] }
   const files = new Map<string, string>()
   scenes.forEach(s => { const p = pal[s.id]; files.set(s.file, art(600, 900, p[0], p[1], p[2])) })
@@ -74,6 +75,9 @@ export function installMock() {
       scenes: async () => structuredClone(scenes),
       saveScene: async (s, img) => { const i = scenes.findIndex(x => x.id === s.id); if (i >= 0) scenes[i] = structuredClone(s); else scenes.push(structuredClone(s)); if (img) files.set(s.file, img) },
       deleteScene: async id => { const i = scenes.findIndex(x => x.id === id); if (i >= 0) scenes.splice(i, 1) },
+      exhibits: async () => [{ id: 'general', name: 'General' }, ...structuredClone(exhibits)],
+      saveExhibit: async e => { const i = exhibits.findIndex(x => x.id === e.id); if (i >= 0) exhibits[i] = { ...e }; else exhibits.push({ ...e }) },
+      deleteExhibit: async id => { const i = exhibits.findIndex(x => x.id === id); if (i >= 0) exhibits.splice(i, 1); for (let j = scenes.length - 1; j >= 0; j--) if (scenes[j].exhibitId === id) scenes.splice(j, 1) },
       frames: async () => structuredClone(frames),
       layouts: async () => structuredClone(layouts),
       saveFrame: async f => { const i = frames.findIndex(x => x.id === f.id); if (i >= 0) frames[i] = structuredClone(f); else frames.push(structuredClone(f)) },

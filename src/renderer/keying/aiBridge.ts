@@ -2,6 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { KeyParams } from '../../shared/types'
 import { AI_TIMEOUT_MS, analyzeBackdrop, liveHint, type BackdropReport, type KeyEngines, type Px, type Stage } from './autoKey'
+import { measureScreen } from '@core/index'
 
 // ─── status the UIs can show ('getting ready…' the first time the web model loads, 'cutting you out…') ───
 export type AiPhase = 'idle' | 'loading' | 'cutting'
@@ -62,7 +63,21 @@ export function kioskEngines(): KeyEngines {
 export function warmUpAi() { try { (window.booth as unknown as { ai: { warm?: () => void } }).ai.warm?.() } catch { /* optional */ } }
 
 // ─── live backdrop watch: ~2x per second, on a tiny frame, never per video frame ───
-export interface LiveBackdrop { report?: BackdropReport; hint: string; stage?: Stage; noGreen: boolean }
+export interface LiveBackdrop {
+  report?: BackdropReport; hint: string; stage?: Stage; noGreen: boolean
+  /** the screen's real colour, measured on the live picture (the GPU preview keys against this, like stills do) */
+  keyColor?: [number, number, number]
+}
+
+/** Average colour of the measured screen, or undefined when too little clean screen is visible. */
+export function measuredScreenColor(img: { data: Uint8ClampedArray; width: number; height: number }, key: readonly number[]): [number, number, number] | undefined {
+  const f = measureScreen(img, key)
+  if (f.found < 0.1) return undefined
+  let r = 0, g = 0, b = 0
+  const n = f.r.length
+  for (let i = 0; i < n; i++) { r += f.r[i]; g += f.g[i]; b += f.b[i] }
+  return [Math.round(r / n), Math.round(g / n), Math.round(b / n)]
+}
 
 export function useBackdropWatch(video: React.RefObject<HTMLVideoElement>, on: boolean, key: KeyParams, intervalMs = 500): LiveBackdrop {
   const [state, setState] = useState<LiveBackdrop>({ hint: '', noGreen: false })
@@ -83,12 +98,17 @@ export function useBackdropWatch(video: React.RefObject<HTMLVideoElement>, on: b
       const p = keyRef.current
       let report: BackdropReport
       try { report = analyzeBackdrop(d, p) } catch { return }
+      const kc = p.mode === 'ai' ? undefined : measuredScreenColor(d, p.keyColor)
+      setState(s => {
+        const same = (!kc && !s.keyColor) || (!!kc && !!s.keyColor && kc.every((v, i) => Math.abs(v - s.keyColor![i]) <= 3))
+        return same ? s : { ...s, keyColor: kc }
+      })
       const hint = liveHint(p.mode, report)
       // debounce: a hint must hold for 2 readings before it appears or changes (no flicker while someone walks in)
       if (hint === last) streak++; else { last = hint; streak = 1 }
       if (streak < 2) return
       const noGreen = p.mode !== 'chroma' && report.greenBorderFrac < 0.15
-      setState(s => (s.hint === hint && s.noGreen === noGreen && sameStage(s.stage, report.stage)) ? s : { report, hint, stage: p.mode === 'auto' && !p.stage ? report.stage : undefined, noGreen })
+      setState(s => (s.hint === hint && s.noGreen === noGreen && sameStage(s.stage, report.stage)) ? s : { ...s, report, hint, stage: p.mode === 'auto' && !p.stage ? report.stage : undefined, noGreen })
     }
     const t = window.setInterval(tick, intervalMs)
     return () => { dead = true; window.clearInterval(t) }
