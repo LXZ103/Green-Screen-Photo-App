@@ -1,0 +1,24 @@
+{
+  "name": "Steampunk",
+  "location": "discover steampunk: a fantastical hands-on adventure",
+  "scenes": {
+    "workshop.jpg": {
+      "name": "steam workshop",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "airship-dock.jpg": {
+      "name": "airship dock",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.42,
+        "y": 0.96,
+        "scale": 0.63
+      }
+    }
+  }
+}

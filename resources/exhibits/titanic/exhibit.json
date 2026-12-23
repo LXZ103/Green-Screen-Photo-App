@@ -1,0 +1,113 @@
+{
+  "name": "Titanic",
+  "location": "titanic the exhibition",
+  "scenes": {
+    "grand-staircase.jpg": {
+      "name": "grand staircase",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.69
+      }
+    },
+    "bow-at-sunset.jpg": {
+      "name": "bow at sunset",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.88
+      }
+    },
+    "southampton-dock.jpg": {
+      "name": "southampton dock",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.4,
+        "y": 0.96,
+        "scale": 0.59
+      }
+    },
+    "dining-saloon.jpg": {
+      "name": "dining saloon",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "cafe-parisien.jpg": {
+      "name": "café parisien",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "the-bridge.jpg": {
+      "name": "the bridge",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.28,
+        "y": 0.96,
+        "scale": 0.8
+      }
+    },
+    "promenade-deck.jpg": {
+      "name": "promenade deck",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.47,
+        "y": 0.96,
+        "scale": 0.72
+      },
+      "look": {
+        "match": 0.5
+      }
+    },
+    "first-class-suite.jpg": {
+      "name": "first-class suite",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "grand-staircase-tall.jpg": {
+      "name": "staircase, tall",
+      "orientation": "portrait",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.67
+      }
+    },
+    "bow-at-sunset-tall.jpg": {
+      "name": "bow, tall",
+      "orientation": "portrait",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "the-wreck.jpg": {
+      "name": "the wreck",
+      "enabled": false,
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.32,
+        "y": 0.96,
+        "scale": 0.53
+      },
+      "look": {
+        "match": 0.8,
+        "shadow": 0.35
+      }
+    }
+  }
+}

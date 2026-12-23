@@ -1,0 +1,24 @@
+{
+  "name": "Da Vinci",
+  "location": "davinci the exhibition",
+  "scenes": {
+    "workshop.jpg": {
+      "name": "the workshop",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "flying-machine.jpg": {
+      "name": "flying machine",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.33,
+        "y": 0.96,
+        "scale": 0.78
+      }
+    }
+  }
+}

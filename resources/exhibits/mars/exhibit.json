@@ -1,0 +1,24 @@
+{
+  "name": "Mars",
+  "location": "destination mars",
+  "scenes": {
+    "surface-base.jpg": {
+      "name": "surface base",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "habitat.jpg": {
+      "name": "the habitat",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}

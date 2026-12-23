@@ -1,0 +1,23 @@
+{
+  "name": "Earth Matters",
+  "scenes": {
+    "rainforest.jpg": {
+      "name": "rainforest",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.67
+      }
+    },
+    "wind-and-wildflowers.jpg": {
+      "name": "wildflowers",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.77
+      }
+    }
+  }
+}

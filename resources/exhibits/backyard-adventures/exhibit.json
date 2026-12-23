@@ -1,0 +1,23 @@
+{
+  "name": "Backyard Adventures",
+  "scenes": {
+    "treehouse.jpg": {
+      "name": "treehouse garden",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.52,
+        "y": 0.96,
+        "scale": 0.69
+      }
+    },
+    "bugs-eye-view.jpg": {
+      "name": "bug's-eye view",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.46,
+        "y": 0.96,
+        "scale": 0.59
+      }
+    }
+  }
+}

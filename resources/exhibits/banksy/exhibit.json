@@ -1,0 +1,95 @@
+{
+  "name": "Banksy",
+  "scenes": {
+    "balloon-wall.jpg": {
+      "name": "balloon wall",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.55,
+        "y": 0.96,
+        "scale": 0.64
+      }
+    },
+    "graffiti-tunnel.jpg": {
+      "name": "graffiti tunnel",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "east-london-street.jpg": {
+      "name": "east london",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.7
+      }
+    },
+    "you-are-the-art.jpg": {
+      "name": "you are the art",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.69
+      }
+    },
+    "abandoned-fairground.jpg": {
+      "name": "the fairground",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.67
+      }
+    },
+    "skate-undercroft.jpg": {
+      "name": "skate undercroft",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.69
+      }
+    },
+    "rooftop-at-dusk.jpg": {
+      "name": "rooftop at dusk",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.55,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "the-lock-up.jpg": {
+      "name": "the lock-up",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.52,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "balloon-wall-tall.jpg": {
+      "name": "balloon, tall",
+      "orientation": "portrait",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "graffiti-tunnel-tall.jpg": {
+      "name": "tunnel, tall",
+      "orientation": "portrait",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}

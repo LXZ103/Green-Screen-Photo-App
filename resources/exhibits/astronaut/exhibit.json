@@ -1,0 +1,32 @@
+{
+  "name": "Astronaut",
+  "scenes": {
+    "launch-pad.jpg": {
+      "name": "launch pad",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.38,
+        "y": 0.96,
+        "scale": 0.67
+      }
+    },
+    "space-station.jpg": {
+      "name": "space station",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "on-the-moon.jpg": {
+      "name": "on the moon",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.55,
+        "y": 0.96,
+        "scale": 0.74
+      }
+    }
+  }
+}

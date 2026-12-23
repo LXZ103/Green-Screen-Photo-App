@@ -1,0 +1,23 @@
+{
+  "name": "Gardening",
+  "scenes": {
+    "glasshouse.jpg": {
+      "name": "the glasshouse",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "walled-garden.jpg": {
+      "name": "walled garden",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.46,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}
