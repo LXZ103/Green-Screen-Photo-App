@@ -62,6 +62,10 @@ export class ShareClient {
   uploadImage(id: string, bytes: Uint8Array, contentType: string = sniffImageType(bytes) ?? 'image/jpeg', kind: 'image' | 'thumb' = 'image') {
     return this.call<{ ok: boolean }>(`/api/v1/sessions/${id}/${kind}`, { method: 'PUT', headers: { 'content-type': contentType }, body: bytes })
   }
+  /** Take a photo off the internet (the booth deleted it). Fine to call for one that never arrived. */
+  deleteSession(id: string) {
+    return this.call<{ ok: boolean; deleted: boolean }>(`/api/v1/sessions/${id}?venue=${encodeURIComponent(this.config.venueId)}`, { method: 'DELETE' })
+  }
   uploadThumb(id: string, bytes: Uint8Array, contentType?: string) { return this.uploadImage(id, bytes, contentType, 'thumb') }
   /** Public endpoint (the session id is the capability); consent must be true. */
   sendEmail(id: string, p: { email: string; consent: boolean; marketingOptIn: boolean }) {

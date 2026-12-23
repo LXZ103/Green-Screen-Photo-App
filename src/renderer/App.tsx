@@ -131,10 +131,7 @@ export default function App({ demo = false }: { demo?: boolean }) {
 
   if (which === 'staff') {
     return (
-      <>
-        <StaffApp onAdmin={() => setScreen('admin')} onSwitchToKiosk={() => pick('kiosk')} />
-        {demo && <DemoSwitch which="staff" onPick={pick} />}
-      </>
+      <StaffApp onAdmin={() => setScreen('admin')} onSwitchToKiosk={() => pick('kiosk')} demoSwitch={demo ? <DemoSwitch which="staff" onPick={pick} /> : undefined} />
     )
   }
   return (

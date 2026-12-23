@@ -1,0 +1,27 @@
+{
+  "name": "Science Fiction",
+  "location": "science fiction, science future",
+  "scenes": {
+    "future-city.jpg": {
+      "name": "future city",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.69
+      },
+      "look": {
+        "match": 0.5
+      }
+    },
+    "starship-bridge.jpg": {
+      "name": "starship bridge",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}

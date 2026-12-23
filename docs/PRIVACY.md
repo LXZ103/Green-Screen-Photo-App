@@ -22,6 +22,17 @@ Emails are sent by the configured provider (Resend, or your own SMTP); that prov
 - **Unsubscribe**: link in every email (also `List-Unsubscribe` one-click). Deletes the stored address.
 - **Expiry**: shown on the page ("available until ...").
 - **Staff**: `POST /api/v1/venues/:id/purge` (admin key) for erasure requests; `optins.csv` export contains marketing opt-ins only.
+- **Delete at the booth**: when an attendant deletes a photo (a guest asks at the counter, or it was a bad shot), the booth also
+  takes its online copy down (`DELETE /api/v1/sessions/:id`, venue key): picture, session row and every email record tied to it.
+  - Nothing about a deleted photo is sent afterwards. An upload or email still waiting (no wifi) is dropped. One that was on its
+    way at that moment is not tried again, and if it did arrive it is taken down straight away.
+  - The delete is kept in the booth's queue and retried until the server has confirmed it, across restarts and wifi outages.
+  - It also happens after sharing has been switched off, as long as the booth still has the address and key of the place the
+    copy went to. If those were erased or changed first, the booth cannot reach the old copy: use the purge request above, or
+    wait for the photo's expiry. The booth's log notes each such photo.
+  - With sharing switched off nothing new goes up: photos and emails already waiting stay on the booth computer until sharing is
+    switched on again or the photo is deleted.
+  - One venue's key cannot delete, or learn anything about, another venue's photos.
 
 ## Consent design
 - Sending the photo link requires a ticked consent box (`consent:true`, server-enforced). Consent text version is stored (`consentVersion`, currently `v1`). Bump `consentVersion` in config when wording changes.

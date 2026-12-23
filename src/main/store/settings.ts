@@ -33,6 +33,19 @@ export class SettingsStore {
     return structuredClone(this.cache)
   }
 
+  /** Serialized read-modify-write, for values the booth itself changes (paper counter). */
+  update(fn: (s: StoredSettings) => Partial<StoredSettings> | undefined): Promise<StoredSettings> {
+    return this.mutex.run(async () => {
+      const cur = await this.get()
+      const patch = fn(cur)
+      if (!patch) return cur
+      const next = mergeSettings(cur, patch)
+      await writeJsonAtomic(this.file, next)
+      this.cache = next
+      return structuredClone(next)
+    })
+  }
+
   set(patch: Partial<StoredSettings>): Promise<StoredSettings> {
     return this.mutex.run(async () => {
       const next = mergeSettings(await this.get(), patch)

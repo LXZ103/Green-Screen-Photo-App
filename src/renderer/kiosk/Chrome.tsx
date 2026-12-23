@@ -1,21 +1,33 @@
 import type { ReactNode } from 'react'
 import Wordmark from './Wordmark'
+import { Icon } from '../theme/Icon'
 import type { Screen } from './flow'
 
-const STEPS: Screen[] = ['pose', 'review', 'scenes', 'preview', 'printing']
-const stepIndex = (s: Screen) => (s === 'welcome' ? -1 : s === 'thanks' ? STEPS.length : s === 'share' ? STEPS.indexOf('printing') : STEPS.indexOf(s))
+/** the four things a guest does, in order; printing and sharing both count as the last step */
+const STEPS: { label: string; screens: Screen[] }[] = [
+  { label: 'pose', screens: ['pose'] },
+  { label: 'check', screens: ['review'] },
+  { label: 'world', screens: ['scenes'] },
+  { label: 'print', screens: ['preview', 'printing', 'share'] }
+]
+const stepIndex = (s: Screen) => (s === 'welcome' ? -1 : s === 'thanks' ? STEPS.length : STEPS.findIndex(x => x.screens.includes(s)))
 
-/** Small header: wordmark, progress dots, start over. */
+/** Header: wordmark, the step the guest is on, start over. */
 export function Header({ screen, onStartOver }: { screen: Screen; onStartOver: () => void }) {
   const cur = stepIndex(screen)
   return (
     <header className="k-header">
       <Wordmark size={34} />
-      <div className="k-dots" aria-hidden="true">
-        {STEPS.map((_, i) => <i key={i} className={i < cur ? 'done' : i === cur ? 'on' : ''} />)}
-      </div>
+      <ol className="k-steps" aria-label="your progress">
+        {STEPS.map((st, i) => (
+          <li key={st.label} className={i < cur ? 'done' : i === cur ? 'on' : ''} aria-current={i === cur ? 'step' : undefined}>
+            <i>{i < cur ? <Icon name="check" size={16} /> : i + 1}</i>
+            <span>{st.label}</span>
+          </li>
+        ))}
+      </ol>
       {screen !== 'thanks' && screen !== 'printing' && screen !== 'share'
-        ? <button className="k-link" onClick={onStartOver}>start over</button>
+        ? <button className="k-link" onClick={onStartOver}><Icon name="retake" size={20} />start over</button>
         : <span className="k-link-spacer" />}
     </header>
   )

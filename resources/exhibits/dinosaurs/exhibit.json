@@ -1,0 +1,51 @@
+{
+  "name": "Dinosaurs",
+  "location": "dino safari · dinosaur explorer · dinosaurs around the world · dinosaurs in motion",
+  "scenes": {
+    "t-rex-clearing.jpg": {
+      "name": "t. rex clearing",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.3,
+        "y": 0.96,
+        "scale": 0.7
+      }
+    },
+    "sauropod-valley.jpg": {
+      "name": "sauropod valley",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "triceratops-family.jpg": {
+      "name": "triceratops",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.55,
+        "y": 0.96,
+        "scale": 0.63
+      }
+    },
+    "fossil-dig.jpg": {
+      "name": "fossil dig",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.24,
+        "y": 0.96,
+        "scale": 0.81
+      }
+    },
+    "t-rex-tall.jpg": {
+      "name": "t. rex, tall",
+      "orientation": "portrait",
+      "anchor": {
+        "x": 0.7,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}

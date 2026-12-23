@@ -1,38 +1,63 @@
-import { app, BrowserWindow, ipcMain, screen, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, screen, session, shell, type BrowserWindowConstructorOptions, type Display } from 'electron'
 import { join } from 'node:path'
 import { initLogger, log } from './logger'
-import { createServices } from './services'
+import { createServices, type DesktopHost, type Services } from './services'
 import { registerIpc } from './ipc'
 import { ElectronPrinter, createElectronPrintHost } from './printer/electron'
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL
 const kioskFlag = process.argv.includes('--kiosk')
 let win: BrowserWindow | undefined
-let stopCleanup: (() => void) | undefined
+let guestWin: BrowserWindow | undefined
+let services: Services | undefined
+let quitAnyway = false
 
 initLogger(join(app.getPath('userData'), 'logs'))
 process.on('uncaughtException', e => log.error('uncaughtException', e))
 process.on('unhandledRejection', e => log.error('unhandledRejection', e))
 
 if (!app.requestSingleInstanceLock()) { app.quit() } else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
+  app.on('second-instance', () => { if (!win) return; if (win.isMinimized()) win.restore(); win.focus() })
   app.whenReady().then(start).catch(e => { log.error('startup failed', e); app.quit() })
-  app.on('window-all-closed', () => { stopCleanup?.(); app.quit() })
+  app.on('window-all-closed', () => { services?.stopCleanup(); void services?.share.stop(); app.quit() })
+}
+
+const host: DesktopHost = {
+  async saveDialog({ title, defaultName, ext }) {
+    const r = await dialog.showSaveDialog(win!, { title, defaultPath: join(app.getPath('downloads'), defaultName), filters: [{ name: ext, extensions: [ext] }] })
+    return r.canceled || !r.filePath ? null : r.filePath
+  },
+  async openDialog({ title, ext, folder }) {
+    const r = await dialog.showOpenDialog(win!, { title, properties: folder ? ['openDirectory', 'createDirectory'] : ['openFile'], ...(ext ? { filters: [{ name: ext.join(', '), extensions: ext }] } : {}) })
+    return r.canceled ? null : r.filePaths[0] ?? null
+  },
+  async openPath(path) { const problem = await shell.openPath(path); if (problem) throw new Error(`could not open the folder: ${problem}`) },
+  autoStart(on) {
+    if (on !== undefined && app.isPackaged) app.setLoginItemSettings({ openAtLogin: on })
+    return app.isPackaged && app.getLoginItemSettings().openAtLogin
+  },
+  info: () => ({ version: app.getVersion(), screens: screen.getAllDisplays().length, displayOpen: !!guestWin && !guestWin.isDestroyed() })
 }
 
 async function start(): Promise<void> {
-  // Media (webcam) permission for our own origin only.
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media'))
-  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media')
+  // Our own pages may use the webcam and go fullscreen. Nothing else, and no other page ever loads here.
+  const allowed = (p: string) => p === 'media' || p === 'fullscreen'
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(allowed(permission)))
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed(permission))
+  powerSaveBlocker.start('prevent-display-sleep') // a sleeping laptop drops the camera and the guest screen
 
   const resourcesDir = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
-  const printer = new ElectronPrinter(await createElectronPrintHost())
-  const services = createServices({ dataDir: app.getPath('userData'), resourcesDir, realPrinter: printer })
-  stopCleanup = () => { services.stopCleanup(); void services.share.stop() }
-  await services.share.start().catch(e => log.error('share start failed', e))
-  registerIpc(ipcMain, services, () => win)
+  const printer = new ElectronPrinter(await createElectronPrintHost(() => win))
+  const sv = services = createServices({ dataDir: app.getPath('userData'), resourcesDir, realPrinter: printer, host })
+  await sv.share.start().catch(e => log.error('share start failed', e))
+  registerIpc(ipcMain, sv, () => win)
+  sv.cameras.on('refocus', () => { if (win && !win.isMinimized()) { win.moveTop(); win.focus() } })
   createWindow()
-  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow() })
+  void sv.applyCamera().catch(e => log.error('camera start failed', e)) // keeps trying on its own if it is not switched on yet
+
+  screen.on('display-added', () => void autoGuestScreen())
+  screen.on('display-removed', () => { if (guestWin && !guestWin.isDestroyed() && !otherScreen()) guestWin.close() }) // or it would land on top of the console
+  app.on('activate', () => { if (!win) createWindow() })
 }
 
 /** true only for this app's own display route (dev server or packaged file), never an arbitrary page */
@@ -45,9 +70,51 @@ export function isDisplayUrl(url: string): boolean {
   } catch { return false }
 }
 
+// ─── guest screen ───
+const otherScreen = (): Display | undefined => {
+  if (!win) return undefined
+  const mine = screen.getDisplayMatching(win.getBounds()).id
+  return screen.getAllDisplays().find(d => d.id !== mine)
+}
+function guestOptions(): BrowserWindowConstructorOptions {
+  const ext = otherScreen(), b = (ext ?? screen.getPrimaryDisplay()).bounds
+  return {
+    x: b.x, y: b.y, width: ext ? b.width : 960, height: ext ? b.height : 540, fullscreen: !!ext,
+    autoHideMenuBar: true, backgroundColor: '#000000', title: 'imagine booth — guest screen',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: isDev, backgroundThrottling: false }
+  }
+}
+function trackGuest(w: BrowserWindow): void {
+  guestWin = w
+  w.on('closed', () => { if (guestWin === w) guestWin = undefined })
+  w.webContents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown') return
+    if (input.key === 'F11') { e.preventDefault(); w.setFullScreen(!w.isFullScreen()) }
+    if (input.key === 'Escape' && w.isFullScreen()) { e.preventDefault(); w.setFullScreen(false) }
+  })
+  if (!isDev) { w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.on('context-menu', e => e.preventDefault()) }
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  setTimeout(() => { if (win && !win.isDestroyed()) win.focus() }, 400) // the attendant keeps the keyboard
+}
+/** Opens the guest screen, or brings the open one to the front. The window is made here and not by the page: a page may not steer another window to a local file. */
+function openGuestScreen(): void {
+  if (guestWin && !guestWin.isDestroyed()) { guestWin.show(); return }
+  const w = new BrowserWindow(guestOptions())
+  trackGuest(w)
+  const loaded = isDev ? w.loadURL(`${process.env.ELECTRON_RENDERER_URL!.replace(/\/$/, '')}/#/display`) : w.loadFile(join(__dirname, '../renderer/index.html'), { hash: '/display' })
+  loaded.catch(e => log.error('guest screen did not load', e))
+}
+/** a second screen is there: show guests themselves on it, unless the venue switched that off */
+async function autoGuestScreen(): Promise<void> {
+  if (!win || (guestWin && !guestWin.isDestroyed()) || !otherScreen()) return
+  const s = await services?.settings.get()
+  if (!s || s.autoDisplay === false || s.mode === 'kiosk') return
+  openGuestScreen()
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
-    width: 1280, height: 800, show: false, backgroundColor: '#000000', title: 'imagine booth',
+    width: 1280, height: 800, minWidth: 900, minHeight: 600, show: false, backgroundColor: '#000000', title: 'imagine booth',
     kiosk: kioskFlag, fullscreen: kioskFlag, autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -57,8 +124,17 @@ function createWindow(): void {
   })
   const wc = win.webContents
   wc.setVisualZoomLevelLimits(1, 1) // no pinch zoom
-  win.once('ready-to-show', () => win?.show())
-  win.on('closed', () => { win = undefined })
+  win.once('ready-to-show', () => { if (!kioskFlag) win?.maximize(); win?.show(); void autoGuestScreen() })
+  win.on('close', e => {
+    const n = services?.printQueue.waiting ?? 0
+    if (quitAnyway || !n) return
+    const choice = dialog.showMessageBoxSync(win!, {
+      type: 'question', buttons: ['keep the booth open', 'quit anyway'], defaultId: 0, cancelId: 0, title: 'imagine booth',
+      message: n === 1 ? '1 print is still on its way to the printer.' : `${n} prints are still on their way to the printer.`, detail: 'quitting now would lose them.'
+    })
+    if (choice === 0) e.preventDefault(); else quitAnyway = true
+  })
+  win.on('closed', () => { win = undefined; if (guestWin && !guestWin.isDestroyed()) guestWin.close() })
 
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return
@@ -76,22 +152,13 @@ function createWindow(): void {
     wc.on('context-menu', e => e.preventDefault())
   }
   wc.setWindowOpenHandler(({ url }) => {
-    // Staff console -> guest-facing second screen: only our own '#/display' route, fullscreen on an external monitor if present.
-    if (isDisplayUrl(url)) {
-      const ext = screen.getAllDisplays().find(d => d.id !== screen.getDisplayMatching(win!.getBounds()).id)
-      const b = (ext ?? screen.getPrimaryDisplay()).bounds
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          x: b.x, y: b.y, width: ext ? b.width : 960, height: ext ? b.height : 540, fullscreen: !!ext,
-          autoHideMenuBar: true, backgroundColor: '#000000', title: 'imagine booth — guest display',
-          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: isDev }
-        }
-      }
-    }
-    if (/^https:\/\//.test(url)) void shell.openExternal(url)
+    // Staff console -> guest screen: only our own '#/display' route.
+    if (isDisplayUrl(url)) openGuestScreen()
+    else if (/^https:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  // a fresh page (first load, reload after a crash) asks for the live picture itself. moving about inside the page must not stop it
+  wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) void services?.cameras.stopLive() })
   wc.on('render-process-gone', (_e, d) => { log.error('renderer gone', d); if (d.reason !== 'clean-exit') wc.reload() })
 
   if (isDev) void win.loadURL(process.env.ELECTRON_RENDERER_URL!)

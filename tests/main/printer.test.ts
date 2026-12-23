@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import type { PrinterDriver, Session } from '../../src/shared/types'
 import { VirtualPdfPrinter, VIRTUAL_PRINTER } from '../../src/main/printer/virtual'
-import { ElectronPrinter, buildPrintHtml, mapStatus, type PrintHost } from '../../src/main/printer/electron'
+import { ElectronPrinter, buildPrintHtml, readStatus, type PrintHost } from '../../src/main/printer/electron'
+import { testPage } from '../../src/main/printer/testpage'
 import { PrintQueue, type PrintJobEvent } from '../../src/main/printer/queue'
 import { printMicrons, printPixels } from '../../src/main/printer/sizes'
 import { createServices, sizeFromDims } from '../../src/main/services'
@@ -61,33 +62,59 @@ describe('ElectronPrinter', () => {
     expect(html).toContain('@page { size: 5in 7in; margin: 0 }')
     expect(opts).toMatchObject({ silent: true, deviceName: 'DP-QW410', copies: 2, margins: { marginType: 'none' }, pageSize: { width: 127000, height: 177800 } })
     expect(buildPrintHtml('file:///x.png', '2x6-strip')).toContain('width:2in')
-    expect(mapStatus(undefined)).toBe('unknown')
+  })
+  it('says what is wrong with a printer in words, on windows and on mac/linux', () => {
+    const win = (status?: number) => readStatus({ status }, 'win32')
+    expect(win(undefined)).toEqual({ status: 'unknown' }); expect(win(0)).toEqual({ status: 'ready' })
+    expect(win(0x80)).toEqual({ status: 'offline' }); expect(win(0x400)).toEqual({ status: 'busy' })
+    expect(win(0x10 | 0x400)).toEqual({ status: 'attention', detail: 'it is out of paper' })
+    expect(win(0x20000)).toEqual({ status: 'ready' }) // running low is not a reason to stop
+    const mac = (status: number, reasons = 'none') => readStatus({ status, options: { 'printer-state-reasons': reasons } }, 'darwin')
+    expect(mac(3)).toEqual({ status: 'ready' }); expect(mac(4)).toEqual({ status: 'busy' })
+    expect(mac(3, 'offline-report').status).toBe('offline')
+    expect(mac(3, 'marker-supply-low-report,media-empty-error')).toEqual({ status: 'attention', detail: 'it is out of paper' })
+    expect(mac(5).status).toBe('attention')
+  })
+  it('strips go two on a 4x6 sheet', async () => {
+    const d = await tmp(); const { writeFile } = await import('node:fs/promises')
+    const f = join(d, 'in.png'); await writeFile(f, Buffer.from((await pngDataUrl(600, 1800, '#b80021')).split(',')[1], 'base64'))
+    let page: { width?: number; height?: number } = {}
+    const printHtmlFile = vi.fn(async (htmlFile: string, _h: string, _w: number, _i: number, _o: unknown) => { page = await sharp(join(htmlFile, '..', 'page.png')).metadata() })
+    const ep = new ElectronPrinter({ getPrinters: async () => [], printHtmlFile }, d)
+    expect(await ep.print({ printer: 'P', file: f, size: '2x6-strip', copies: 3 })).toMatchObject({ sheets: 2 })
+    expect([page.width, page.height]).toEqual([1200, 1800])
+    expect(printHtmlFile.mock.calls[0][4]).toMatchObject({ copies: 2, pageSize: { width: 101600, height: 152400 } })
+  })
+  it('test page is exactly the paper size', async () => {
+    const m = await sharp(await testPage({ size: '4x6', printer: 'DNP <1> & co', venue: 'x', when: new Date(0) })).metadata()
+    expect([m.width, m.height]).toEqual([1200, 1800])
   })
 })
 
-function session(printed = 0): Session { return { id: 's1', createdAt: 1, shots: [], printed, composite: 'c.png' } }
+function session(printed = 0): Session & { pdfs?: number } { return { id: 's1', createdAt: 1, shots: [], printed, composite: 'c.png' } }
 
 describe('PrintQueue', () => {
-  function mk(over: { realFails?: number; max?: number } = {}) {
+  function mk(over: { realFails?: number; max?: number; status?: 'ready' | 'offline' | 'attention' } = {}) {
     let s = session()
     const calls: string[] = []
     let fails = over.realFails ?? 0
     const real: PrinterDriver = {
-      list: async () => [{ name: 'Real', displayName: 'Real', isDefault: true, status: 'ready' }],
+      list: async () => [{ name: 'Real', displayName: 'Real', isDefault: true, status: over.status ?? 'ready', ...(over.status === 'attention' ? { detail: 'it is out of paper' } : {}) }],
       print: async o => { calls.push(`real:${o.copies}:${o.size}`); if (fails-- > 0) throw new Error('jam'); return { jobId: 'r' } }
     }
     const virtual: PrinterDriver = { list: async () => [{ name: VIRTUAL_PRINTER, displayName: 'v', isDefault: false, status: 'ready' }], print: async o => { calls.push(`virtual:${o.copies}`); return { jobId: 'v' } } }
-    let printer: string | undefined = 'Real'
+    let printer: string | undefined = 'Real', paper = 100
     const q = new PrintQueue({
       real, virtual,
       getSettings: async () => ({ printerName: printer, maxPrintsPerSession: over.max ?? 2, defaultLayoutId: 'classic-4x6' }),
       getSession: async () => s,
-      addPrinted: async (_id, n) => { s = { ...s, printed: s.printed + n }; return s },
+      addPrinted: async (_id, n, virtual) => { s = { ...s, printed: s.printed + n, ...(virtual ? { pdfs: (s.pdfs ?? 0) + n } : {}) }; return s },
+      usePaper: async n => { paper -= n },
       compositePath: x => x.composite, sizeFor: async () => '4x6', retryDelayMs: 1, sleep: async () => undefined
     })
     const events: PrintJobEvent[] = []
     q.on('status', e => events.push(e))
-    return { q, calls, events, get s() { return s }, setPrinter: (p?: string) => { printer = p } }
+    return { q, calls, events, get s() { return s }, get paper() { return paper }, setPrinter: (p?: string) => { printer = p } }
   }
   it('prints, increments printed, emits status', async () => {
     const t = mk(); await t.q.enqueue('s1', 2); await t.q.idle()
@@ -112,10 +139,46 @@ describe('PrintQueue', () => {
     await expect(t.q.enqueue('s1', 1)).rejects.toThrow(/limit/)
     await expect(t.q.enqueue('s1', 0)).rejects.toThrow()
   })
-  it('falls back to virtual when no/unknown printer; lists both', async () => {
+  it('a chosen printer that is not there fails at once with a reason; nothing is counted as printed', async () => {
+    const t = mk(); t.setPrinter('DNP DS620')
+    await t.q.enqueue('s1', 2, { staff: true }); await t.q.idle()
+    expect(t.calls).toEqual([]); expect(t.s.printed).toBe(0); expect(t.paper).toBe(100)
+    expect(t.events.map(e => e.status)).toEqual(['queued', 'printing', 'failed'])
+    expect(t.events.at(-1)).toMatchObject({ code: 'printer-missing' }); expect(t.events.at(-1)!.error).toContain('dnp ds620')
+    expect(await t.q.health()).toMatchObject({ state: 'missing', name: 'DNP DS620' })
+  })
+  it('an offline printer stops the job unless staff insist', async () => {
+    const t = mk({ status: 'offline' })
+    await t.q.enqueue('s1', 1, { staff: true }); await t.q.idle()
+    expect(t.events.at(-1)).toMatchObject({ status: 'failed', code: 'printer-offline' }); expect(t.calls).toEqual([])
+    await t.q.enqueue('s1', 1, { staff: true, force: true }); await t.q.idle()
+    expect(t.events.at(-1)).toMatchObject({ status: 'done', printer: 'Real', virtual: false }); expect(t.paper).toBe(99)
+  })
+  it('staff are not held to the guest limit; the paper counter follows', async () => {
+    const t = mk({ max: 2 })
+    await t.q.enqueue('s1', 5, { staff: true }); await t.q.enqueue('s1', 3, { staff: true }); await t.q.idle()
+    expect(t.s.printed).toBe(8); expect(t.paper).toBe(92)
+    await expect(t.q.enqueue('s1', 1)).rejects.toThrow(/limit/)
+  })
+  it('a waiting job can be taken back; practice uses nothing', async () => {
+    const t = mk()
+    const a = await t.q.enqueue('s1', 1, { staff: true }), b = await t.q.enqueue('s1', 4, { staff: true })
+    expect(t.q.waiting).toBe(5); expect(t.q.cancel(b.jobId)).toBe(true); expect(t.q.cancel(b.jobId)).toBe(false)
+    await t.q.idle(); expect(t.q.cancel(a.jobId)).toBe(false)
+    expect(t.s.printed).toBe(1); expect(t.events.some(e => e.status === 'cancelled' && e.jobId === b.jobId)).toBe(true)
+    await t.q.enqueue('s1', 2, { staff: true, practice: true }); await t.q.idle()
+    expect(t.events.at(-1)).toMatchObject({ status: 'done', virtual: true }); expect(t.s.printed).toBe(1); expect(t.paper).toBe(99)
+  })
+  it('health: ready, needs a hand, pdf', async () => {
+    expect(await mk().q.health()).toMatchObject({ state: 'ready', label: 'Real', waiting: 0 })
+    expect((await mk({ status: 'attention' }).q.health()).message).toContain('out of paper')
+    const t = mk(); t.setPrinter(undefined); expect(await t.q.health()).toMatchObject({ state: 'pdf' })
+  })
+  it('saves a pdf when no printer is chosen, and says so; lists both', async () => {
     const t = mk(); t.setPrinter(undefined)
     await t.q.enqueue('s1', 1); await t.q.idle()
-    expect(t.calls).toEqual(['virtual:1'])
+    expect(t.calls).toEqual(['virtual:1']); expect(t.events.at(-1)).toMatchObject({ status: 'done', virtual: true })
+    expect(t.s).toMatchObject({ printed: 1, pdfs: 1 }); expect(t.paper).toBe(100)
     expect((await t.q.listPrinters()).map(p => p.name)).toEqual(['Real', VIRTUAL_PRINTER])
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { flowReducer, initialFlow, type FlowAction, type FlowState } from '../../src/renderer/kiosk/flow'
+import { flowReducer, initialFlow, printProgress, type FlowAction, type FlowState } from '../../src/renderer/kiosk/flow'
 
 const run = (s: FlowState, ...a: FlowAction[]) => a.reduce(flowReducer, s)
 
@@ -91,5 +91,22 @@ describe('kiosk flow', () => {
     it('print failure never reaches share', () => {
       expect(run(toPrinting(true), { type: 'printFail', error: 'x' }).screen).toBe('printing')
     })
+  })
+})
+
+describe('what a guest reads while their photo prints', () => {
+  it('follows what the print queue really reports, step by step', () => {
+    expect(printProgress('sending', 1)).toMatchObject({ step: 1, title: 'sending your photo to the printer' })
+    expect(printProgress('queued', 1)).toMatchObject({ step: 1, title: 'your photo is next in line' })
+    expect(printProgress('printing', 1)).toMatchObject({ step: 2, title: 'printing your photo' })
+    expect(printProgress('retrying', 1)).toMatchObject({ step: 2, title: 'printing your photo' })
+    expect(printProgress('retrying', 1).text).toMatch(/second try/)
+  })
+  it('names the number of copies', () => {
+    expect(printProgress('printing', 3).title).toBe('printing 3 copies')
+    expect(printProgress('queued', 2).title).toBe('2 copies are next in line')
+  })
+  it('never claims the print is in the tray before the printer has taken it', () => {
+    for (const st of ['sending', 'queued', 'printing', 'retrying'] as const) expect(printProgress(st, 1).step).toBeLessThan(3)
   })
 })

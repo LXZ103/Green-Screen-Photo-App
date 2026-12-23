@@ -1,0 +1,68 @@
+{
+  "name": "General",
+  "scenes": {
+    "museum-hall.jpg": {
+      "name": "museum great hall",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.7
+      }
+    },
+    "red-carpet.jpg": {
+      "name": "red carpet",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.69
+      }
+    },
+    "tropical-beach.jpg": {
+      "name": "tropical beach",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.48,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "mountain-lake.jpg": {
+      "name": "mountain lake",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.42,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "city-rooftop.jpg": {
+      "name": "city rooftop",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.69
+      }
+    },
+    "forest-clearing.jpg": {
+      "name": "forest clearing",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "savanna.jpg": {
+      "name": "savanna at sunset",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.67
+      }
+    }
+  }
+}

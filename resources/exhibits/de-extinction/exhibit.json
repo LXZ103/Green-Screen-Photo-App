@@ -1,0 +1,23 @@
+{
+  "name": "De-Extinction",
+  "scenes": {
+    "mammoth-steppe.jpg": {
+      "name": "mammoth steppe",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.38,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "dodo-shore.jpg": {
+      "name": "dodo shore",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.62,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Ice Dinosaurs",
+  "location": "ice dinosaurs: the lost world of the alaskan arctic",
+  "scenes": {
+    "northern-lights-herd.jpg": {
+      "name": "northern lights",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      },
+      "look": {
+        "match": 0.5
+      }
+    },
+    "frozen-river.jpg": {
+      "name": "frozen river",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}

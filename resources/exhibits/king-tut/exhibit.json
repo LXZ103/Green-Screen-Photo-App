@@ -1,0 +1,33 @@
+{
+  "name": "King Tut",
+  "location": "discovering king tut's tomb",
+  "scenes": {
+    "antechamber.jpg": {
+      "name": "the antechamber",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.52,
+        "y": 0.96,
+        "scale": 0.81
+      }
+    },
+    "burial-chamber.jpg": {
+      "name": "burial chamber",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.58,
+        "y": 0.96,
+        "scale": 0.8
+      }
+    },
+    "valley-of-the-kings.jpg": {
+      "name": "valley of kings",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.61
+      }
+    }
+  }
+}

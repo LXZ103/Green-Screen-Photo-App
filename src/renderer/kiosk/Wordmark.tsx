@@ -1,13 +1,8 @@
-// The 'imagine' wordmark as pure text + CSS: lowercase geometric type with a red dot over the 'i'.
-// No image dependency, so the kiosk and the web demo never rely on a download.
+// The imagine logo itself (the shipped picture used as a mask), so screens and prints show the same mark. The second i is its red dot and base line.
+// @ts-ignore vite asset import (url string)
+import logoUrl from '../../../resources/logos/imagine-white.png?url'
 
 export default function Wordmark({ size = 64, className = '' }: { size?: number; className?: string }) {
-  return (
-    <span className={`wordmark ${className}`} style={{ fontSize: size }} aria-label="imagine">
-      <span className="wm-i" aria-hidden="true">
-        ı<span className="wm-dot" />
-      </span>
-      <span aria-hidden="true">magine</span>
-    </span>
-  )
+  const url = `url("${logoUrl}")`
+  return <span className={`wordmark ${className}`} role="img" aria-label="imagine" style={{ fontSize: size, WebkitMaskImage: url, maskImage: url }} />
 }

@@ -1,14 +1,9 @@
-import { useEffect, useState } from 'react'
 import Wordmark from './Wordmark'
+import { printProgress, type PrintStage } from './flow'
 
-export function PrintingScreen({ error, copies, onRetry, onBack }: { error?: string; copies: number; onRetry: () => void; onBack: () => void }) {
-  const [p, setP] = useState(4)
-  useEffect(() => {
-    if (error) return
-    setP(4)
-    const t = setInterval(() => setP(v => Math.min(92, v + (96 - v) * 0.05)), 200)
-    return () => clearInterval(t)
-  }, [error])
+export type { PrintStage }
+
+export function PrintingScreen({ error, copies, stage, onRetry, onBack }: { error?: string; copies: number; stage: PrintStage; onRetry: () => void; onBack: () => void }) {
   if (error) {
     return (
       <main className="k-screen k-printing">
@@ -16,7 +11,7 @@ export function PrintingScreen({ error, copies, onRetry, onBack }: { error?: str
           <div className="oops">!</div>
           <h2>our printer needs a moment</h2>
           <p>your photo is safe. try again, or ask a team member to help.</p>
-          <p className="ask">ask staff for help</p>
+          <p className="ask">for our team: {error}</p>
           <div className="row">
             <button className="im-btn ghost" onClick={onBack}>back to my print</button>
             <button className="im-btn big" onClick={onRetry}>try again</button>
@@ -25,24 +20,31 @@ export function PrintingScreen({ error, copies, onRetry, onBack }: { error?: str
       </main>
     )
   }
+  const p = printProgress(stage, copies)
   return (
     <main className="k-screen k-printing">
-      <div className="print-card">
+      <div className="print-card" role="status" aria-live="polite">
         <div className="printer-anim" aria-hidden="true"><i /><i /><i /></div>
-        <h2>printing {copies > 1 ? `${copies} copies` : 'your photo'}</h2>
-        <div className="bar"><div style={{ width: `${p}%` }} /></div>
-        <p>hang tight, it will be ready in the tray in a moment</p>
+        <h2>{p.title}</h2>
+        {/* three real steps, not a guessed percentage: sent, printing, in the tray. the lit ones have happened */}
+        <ol className="print-steps" aria-hidden="true">
+          <li className={p.step >= 1 ? (p.step === 1 ? 'now' : 'done') : ''}><i />sent</li>
+          <li className={p.step >= 2 ? 'now' : ''}><i />printing</li>
+          <li><i />in the tray</li>
+        </ol>
+        <p>{p.text}</p>
       </div>
     </main>
   )
 }
 
-export function ThanksScreen({ venue, seconds, onDone }: { venue?: string; seconds: number; onDone: () => void }) {
+export function ThanksScreen({ venue, seconds, paper = true, onDone }: { venue?: string; seconds: number; paper?: boolean; onDone: () => void }) {
   return (
     <main className="k-screen k-thanks" onPointerDown={onDone}>
       <Wordmark size={110} />
       <h1>you're part of the story now</h1>
-      <p>grab your print from the tray{venue ? `, and thank you for visiting ${venue}` : ''}.</p>
+      {/* no printer on this booth: the photo was saved, so nobody is sent to an empty tray */}
+      <p>{paper ? 'grab your print from the tray' : 'your photo is saved. a team member has it for you'}{venue ? `, and thank you for visiting ${venue}` : ''}.</p>
       <div className="thanks-timer"><div style={{ animationDuration: `${seconds}s` }} /></div>
       <button className="im-btn big" onClick={onDone}>done</button>
     </main>

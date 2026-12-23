@@ -1,6 +1,7 @@
 // In-memory BoothAPI for developing/screenshotting the admin UI without Electron. Only imported by harness.tsx.
 import { DEFAULT_SETTINGS } from '../../../shared/types'
-import type { BoothAPI, BackgroundScene, FrameOverlay, PrintLayout, Session, VenueSettings } from '../../../shared/types'
+import type { BoothAPI, BackgroundScene, FrameOverlay, PrintJobEvent, PrintLayout, Session, VenueSettings } from '../../../shared/types'
+import { dayReport } from '../../../shared/report'
 import { drawSilhouette, makeCanvas, sampleCanvas } from '../imgutil'
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -27,6 +28,7 @@ export function installMock() {
     { id: 'gallery', name: 'art gallery', category: 'art', file: 'backgrounds/gallery.jpg', anchor: { x: 0.5, y: 0.97, scale: 0.8 }, enabled: false },
     { id: 'ocean', name: 'ocean floor', category: 'nature', file: 'backgrounds/ocean.jpg', anchor: { x: 0.5, y: 0.97, scale: 0.8 }, enabled: true }
   ]
+  const exhibits: { id: string; name: string; location?: string }[] = []
   const pal: Record<string, [string, string, number]> = { dino: ['#2e7d32', '#a5d6a7', 1], space: ['#0b0b2b', '#6a1b9a', 0], egypt: ['#c9a227', '#7b3f00', 1], gallery: ['#444', '#bbb', 1], ocean: ['#006994', '#00bcd4', 0] }
   const files = new Map<string, string>()
   scenes.forEach(s => { const p = pal[s.id]; files.set(s.file, art(600, 900, p[0], p[1], p[2])) })
@@ -49,6 +51,7 @@ export function installMock() {
     files.set(key, c.toDataURL('image/jpeg', 0.8))
     return { id: 's' + i, createdAt: Date.now() - i * 17 * 60000, shots: [{ raw: key }], sceneId: sc.id, composite: key, printed: 1 + (i % 2) }
   })
+  const subs = new Set<(e: PrintJobEvent) => void>()
   const byScene: Record<string, number> = { dino: 142, space: 97, egypt: 88, ocean: 41, gallery: 6 }
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0)
 
@@ -56,11 +59,22 @@ export function installMock() {
     camera: {
       list: async () => [{ id: 'sim', label: 'simulated camera', kind: 'simulated' }, { id: 'usb:canon', label: 'canon eos r50', kind: 'dslr' }, { id: 'cam0', label: 'facetime hd camera', kind: 'webcam' }],
       connect: async () => { await wait(400) },
-      capture: async () => { await wait(850); return sampleCanvas(1280, 720).toDataURL('image/jpeg', 0.9) }
+      capture: async () => { await wait(850); return sampleCanvas(1280, 720).toDataURL('image/jpeg', 0.9) },
+      status: async () => ({ id: 'usb:canon', label: 'canon eos r50', kind: 'dslr', state: 'ready', live: true }),
+      retry: async () => ({ id: 'usb:canon', label: 'canon eos r50', kind: 'dslr', state: 'ready', live: true }),
+      onStatus: () => () => {}, startLive: async () => false, stopLive: async () => {}, onFrame: () => () => {}, onPhoto: () => () => {}
     },
     printer: {
       list: async () => [{ name: 'DNP DS620', displayName: 'DNP DS620', isDefault: true, status: 'ready' }, { name: 'virtual-pdf', displayName: 'virtual pdf printer', isDefault: false, status: 'ready' }, { name: 'Office', displayName: 'office laser', isDefault: false, status: 'offline' }],
-      print: async (id, n) => { await wait(300); const s = sessions.find(x => x.id === id); if (s) s.printed += n; return { jobId: 'job-' + Date.now().toString(36) } }
+      print: async (id, n) => {
+        const jobId = 'job-' + Date.now().toString(36), e: PrintJobEvent = { jobId, sessionId: id, copies: n, status: 'queued', attempt: 0 }
+        void (async () => { await wait(300); subs.forEach(f => f({ ...e, status: 'printing' })); await wait(900); const s = sessions.find(x => x.id === id); if (s) s.printed += n; subs.forEach(f => f({ ...e, status: 'done', printer: 'DNP DS620', virtual: false })) })()
+        return { jobId }
+      },
+      cancel: async () => false,
+      onStatus: cb => { subs.add(cb); return () => { subs.delete(cb) } },
+      health: async () => ({ name: 'DNP DS620', label: 'DNP DS620', state: 'ready', waiting: 0 }),
+      testPage: async p => { await wait(700); return { printer: p ?? 'DNP DS620', virtual: p === 'virtual-pdf' } }
     },
     session: {
       start: async () => { const s: Session = { id: 'mock-' + Date.now(), createdAt: Date.now(), shots: [], printed: 0 }; sessions.unshift(s); return s },
@@ -68,26 +82,46 @@ export function installMock() {
       saveComposite: async (id, url) => { const s = sessions.find(x => x.id === id)!; s.composite = `sessions/${id}.jpg`; files.set(s.composite, url); return s },
       get: async id => sessions.find(s => s.id === id),
       list: async n => sessions.slice(0, n ?? 20),
-      update: async (id: string, p: Partial<Session>) => { const s = sessions.find(x => x.id === id); if (s) Object.assign(s, p); return s }
-    } as BoothAPI['session'],
+      update: async (id, p) => { const s = sessions.find(x => x.id === id)!; Object.assign(s, p); return s },
+      duplicate: async id => { const s = { ...structuredClone(sessions.find(x => x.id === id)!), id: 'mock-' + Date.now(), printed: 0, variantOf: id }; sessions.unshift(s); return s },
+      remove: async id => { const i = sessions.findIndex(s => s.id === id); if (i >= 0) sessions.splice(i, 1) }
+    },
     library: {
       scenes: async () => structuredClone(scenes),
       saveScene: async (s, img) => { const i = scenes.findIndex(x => x.id === s.id); if (i >= 0) scenes[i] = structuredClone(s); else scenes.push(structuredClone(s)); if (img) files.set(s.file, img) },
       deleteScene: async id => { const i = scenes.findIndex(x => x.id === id); if (i >= 0) scenes.splice(i, 1) },
+      exhibits: async () => [{ id: 'general', name: 'General' }, ...structuredClone(exhibits)],
+      saveExhibit: async e => { const i = exhibits.findIndex(x => x.id === e.id); if (i >= 0) exhibits[i] = { ...e }; else exhibits.push({ ...e }) },
+      deleteExhibit: async id => { const i = exhibits.findIndex(x => x.id === id); if (i >= 0) exhibits.splice(i, 1); for (let j = scenes.length - 1; j >= 0; j--) if (scenes[j].exhibitId === id) scenes.splice(j, 1) },
       frames: async () => structuredClone(frames),
       layouts: async () => structuredClone(layouts),
       saveFrame: async f => { const i = frames.findIndex(x => x.id === f.id); if (i >= 0) frames[i] = structuredClone(f); else frames.push(structuredClone(f)) },
       saveLayout: async l => { const i = layouts.findIndex(x => x.id === l.id); if (i >= 0) layouts[i] = structuredClone(l); else layouts.push(structuredClone(l)) },
+      deleteFrame: async id => { const i = frames.findIndex(x => x.id === id); if (i >= 0) frames.splice(i, 1) },
+      deleteLayout: async id => { const i = layouts.findIndex(x => x.id === id); if (i >= 0) layouts.splice(i, 1) },
+      saveAsset: async (kind, id, d) => { const f = `${kind}/${id}-${Date.now()}.png`; files.set(f, d); return f },
+      exportExhibit: async id => `/Users/booth/Downloads/${id}.zip`,
+      importExhibit: async () => null,
+      removedBuiltIn: async () => [],
+      restoreBuiltIn: async () => undefined,
       imageUrl: async f => files.get(f) ?? ''
     },
     settings: { get: async () => structuredClone(settings), set: async p => { settings = { ...settings, ...p }; return structuredClone(settings) } },
-    stats: { summary: async () => ({ sessions: sum(byDay), prints: Math.round(sum(byDay) * 1.4), byScene, byDay }) },
+    stats: {
+      summary: async () => ({ sessions: sum(byDay), prints: Math.round(sum(byDay) * 1.4), byScene, byDay }),
+      day: async d => dayReport(d ?? dayKey(now), sessions, scenes),
+      saveDay: async d => `/Users/booth/Downloads/imagine-booth-${d ?? dayKey(now)}.csv`
+    },
     ai: { cutout: async d => { await wait(600); return d } },
     share: {
       enabled: async () => !!settings.share?.enabled,
       reserve: async id => settings.share?.enabled ? { shareId: 'sh-' + id, guestUrl: `${settings.share.baseUrl}/p/${id}` } : null,
       email: async () => ({ queued: true }),
       status: async () => ({ pending: 2, failed: 1, total: 134 })
+    },
+    system: {
+      info: async () => ({ version: '1.0.0', platform: 'win32', screens: 2, displayOpen: true, freeGb: 212.4, dataDir: 'C:\\Users\\booth\\AppData\\Roaming\\imagine-booth', hotFolder: 'C:\\Users\\booth\\Pictures\\incoming' }),
+      openFolder: async () => {}, pickFolder: async () => 'D:\\photos', savePicture: async n => `/Users/booth/Downloads/${n}.png`, autoStart: async on => on ?? false
     }
   }
   ;(window as any).booth = api

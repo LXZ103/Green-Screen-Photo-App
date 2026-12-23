@@ -63,11 +63,19 @@ describe('chooseKeyer', () => {
 })
 
 describe('keyFrame', () => {
-  it('green-screen frame in auto mode uses chroma and never calls ai', async () => {
+  it('green-screen frame in auto mode keeps the green key; the ai only checks it and never adds the screen back', async () => {
     let calls = 0
+    const plain = await keyFrame(greenFrame(), key('auto'))
     const r = await keyFrame(greenFrame(), key('auto'), { ai: img => { calls++; return fakeAi(img) } })
-    expect(r.engineUsed).toBe('chroma'); expect(calls).toBe(0)
+    expect(r.engineUsed).toBe('chroma'); expect(calls).toBe(1)
     expect(r.image.data[3]).toBe(0)                    // corner (screen) is transparent
+    // a good key on a clean screen: the safety net changes nothing
+    let diff = 0
+    for (let i = 3; i < r.image.data.length; i += 4) if (Math.abs(r.image.data[i] - plain.image.data[i]) > 2) diff++
+    expect(diff).toBe(0)
+    // ai unavailable or failing: the green key result stands
+    const nok = await keyFrame(greenFrame(), key('auto'), { ai: () => Promise.reject(new Error('nope')) })
+    expect(nok.engineUsed).toBe('chroma'); expect(nok.image.data[3]).toBe(0)
   })
   it('non-green frame in auto mode falls back to ai', async () => {
     const r = await keyFrame(wallFrame(), key('auto'), { ai: fakeAi })
@@ -208,9 +216,67 @@ describe('tester frames end to end (auto mode)', () => {
     const nok = await keyFrame(f, AUTO, { ai: () => Promise.reject(new Error('nope')) })
     expect(nok.engineUsed).toBe('chroma'); expect(nok.reason).toMatch(/nope/)
   })
-  it('fast path: a screen that fills the frame never runs ai', async () => {
+  it('a screen that fills the frame stays on the green key (the ai only runs as the safety net)', async () => {
     let n = 0
     const r = await keyFrame(greenFrame(), AUTO, { ai: img => { n++; return Promise.resolve(img) } })
+    expect(r.engineUsed).toBe('chroma'); expect(n).toBe(1)
+  })
+  it('chroma mode never runs ai', async () => {
+    let n = 0
+    const r = await keyFrame(greenFrame(), { ...AUTO, mode: 'chroma' }, { ai: img => { n++; return Promise.resolve(img) } })
     expect(r.engineUsed).toBe('chroma'); expect(n).toBe(0)
+  })
+})
+
+import { combineGarbage, leftoverBlobs } from '../../src/renderer/keying/autoKey'
+describe('garbage matte only touches leftovers', () => {
+  const W2 = 200, H2 = 240
+  // keyed alpha: main person (centre), a speck of clutter on the left edge, a big blob on the bottom-right edge
+  const keyed = (): Px => {
+    const d = new Uint8ClampedArray(W2 * H2 * 4)
+    for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) {
+      const on = Math.hypot((x - 90) / 35, (y - 140) / 100) < 1 || (x < 6 && y > 40 && y < 60) || (x >= 150 && y >= 170)
+      d[(y * W2 + x) * 4 + 3] = on ? 255 : 0
+    }
+    return { data: d, width: W2, height: H2 }
+  }
+  const aiOf = (f: (x: number, y: number) => boolean): Px => {
+    const d = new Uint8ClampedArray(W2 * H2 * 4)
+    for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) d[(y * W2 + x) * 4 + 3] = f(x, y) ? 255 : 0
+    return { data: d, width: W2, height: H2 }
+  }
+  const mainOnly = (x: number, y: number) => Math.hypot((x - 90) / 30, (y - 140) / 95) < 1 // the ai misses the edge of the person
+  it('labels leftovers; a big bottom blob only with bottomToo', () => {
+    const k = keyed()
+    expect(leftoverBlobs(k.data, W2, H2).size).toBe(6 * 19)
+    const b = leftoverBlobs(k.data, W2, H2, 4, 3, true).mask
+    expect(b[50 * W2 + 2]).toBe(1); expect(b[200 * W2 + 180]).toBe(2); expect(b[140 * W2 + 90]).toBe(0)
+  })
+  it('a box the ai calls background goes; the person is never cut where the ai missed them', () => {
+    const r = combineGarbage(keyed(), aiOf(mainOnly))
+    expect(alphaAt(r, 2, 50)).toBe(0); expect(alphaAt(r, 180, 220)).toBe(0)
+    expect(alphaAt(r, 90 + 33, 140)).toBe(255) // edge of the person the ai missed: untouched
+  })
+  it('a second person at the bottom edge (the ai sees them) stays', () => {
+    const r = combineGarbage(keyed(), aiOf((x, y) => mainOnly(x, y) || (x >= 150 && y >= 170)))
+    expect(alphaAt(r, 180, 220)).toBe(255); expect(alphaAt(r, 2, 50)).toBe(0)
+  })
+  it('nothing left over -> the key comes back as is', () => {
+    const k = keyed(); for (let y = 0; y < H2; y++) for (let x = 0; x < 10; x++) k.data[(y * W2 + x) * 4 + 3] = 0
+    for (let y = 170; y < H2; y++) for (let x = 150; x < W2; x++) k.data[(y * W2 + x) * 4 + 3] = 0
+    expect(combineGarbage(k, aiOf(() => false))).toBe(k)
+  })
+})
+
+describe('small subjects', () => {
+  it('a child far back (a few % of the frame) is a good key, not "poor"', () => {
+    const f: Px = { data: new Uint8ClampedArray(W * H * 4), width: W, height: H }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const c = Math.hypot((x - 80) / 9, (y - 200) / 30) < 1 ? [200, 140, 120] : [0, 177, 64], i = (y * W + x) * 4
+      f.data[i] = c[0]; f.data[i + 1] = c[1]; f.data[i + 2] = c[2]; f.data[i + 3] = 255
+    }
+    const rep = analyzeBackdrop(f, key('auto'))
+    expect(rep.coverage).toBeGreaterThan(0.95); expect(rep.poor).toBe(false)
+    expect(chooseKeyer('auto', rep).engine).toBe('chroma')
   })
 })

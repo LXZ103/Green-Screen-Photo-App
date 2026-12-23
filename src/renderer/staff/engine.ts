@@ -1,30 +1,37 @@
 // Heavy image work for staff mode: decode -> chroma key -> compose -> print sheet -> JPEG.
 // Runs inside a Web Worker (engine.worker.ts) so the operator UI never stalls; the same code is the
 // main-thread fallback (engineClient.ts) if workers are unavailable. DOM-free: OffscreenCanvas + createImageBitmap only.
-import { chromaKey, composeScene, layoutSheet, keyQuality } from '@core/index'
-import type { BackgroundScene, KeyParams, PrintLayout } from '../../shared/types'
+import { aiAssist, chromaKey, keyQuality, subjectBox } from '@core/index'
+import type { KeyParams, PrintLayout } from '../../shared/types'
 import { analyzeBackdrop, combineGarbage, effectiveKey, type BackdropReport } from '../keying/autoKey'
+import { buildSheet, type BrandLogo, type Img, type SceneLookInfo } from '../print/sheet'
+import { loadPrintFonts } from '../print/fonts'
 
-export interface Img { data: Uint8ClampedArray; width: number; height: number }
-export interface SceneRef { file: string; url: string; anchor: BackgroundScene['anchor'] }
+export type { Img }
+export interface FileRef { file: string; url: string }
+export interface SceneRef extends FileRef, SceneLookInfo { foreground?: FileRef }
 export interface ShotRef { cacheKey: string; url?: string }
 export interface ComposeMsg {
   shots: ShotRef[]; key: KeyParams; keyMaxDim: number
-  scene: SceneRef; frame?: { file: string; url: string }
-  layout: PrintLayout; footerText?: string; qr?: boolean[][]; outW: number; outH: number
+  scene: SceneRef; frame?: FileRef
+  layout: PrintLayout; template?: FileRef
+  footerText?: string; ticket?: string; qr?: boolean[][]; autoSize?: boolean
 }
-export interface ComposeResult { sheetUrl: string; thumbUrl: string; ms: { key: number; compose: number; layout: number; encode: number } }
-export interface IngestResult { width: number; height: number; keyMs: number; readMs: number; report?: BackdropReport }
+export interface ComposeResult { sheetUrl: string; photoUrl?: string; thumbUrl: string; ms: { key: number; compose: number; encode: number } }
+/** `turned`: the picture lay on its side and was put upright, so the camera's own file must not be saved as it is */
+export interface IngestResult { width: number; height: number; keyMs: number; readMs: number; turned: boolean; report?: BackdropReport }
 export interface RawResult { rawUrl: string; thumbUrl: string }
 export interface HealthResult { coverage: number; edgeNoise: number; greenFrac: number }
 
 export const NEEDRAW = 'NEEDRAW:'
 
-const KEYED_MAX = 10
+const KEYED_MAX = 8, ART_MAX = 14
 const keyed = new Map<string, Img>()
 const held = new Map<string, ImageBitmap>()
+/** the picture and key settings each recent frame was keyed with (the ai safety net needs both) */
+const sources = new Map<string, { px: Img; key: KeyParams }>()
 const scenes = new Map<string, Img>()
-let logo: Img | undefined
+let logo: BrandLogo | undefined
 
 const touch = <V,>(m: Map<string, V>, k: string, v: V, max: number) => {
   m.delete(k); m.set(k, v)
@@ -34,6 +41,20 @@ const touch = <V,>(m: Map<string, V>, k: string, v: V, max: number) => {
 async function decodeUrl(url: string): Promise<ImageBitmap> {
   const blob = await (await fetch(url)).blob()
   return createImageBitmap(blob)
+}
+
+/** a camera mounted on its side: turn the picture upright, unless the camera already did */
+async function upright(bmp: ImageBitmap, turn?: number): Promise<ImageBitmap> {
+  if (!turn || bmp.height >= bmp.width) return bmp
+  const oc = new OffscreenCanvas(bmp.height, bmp.width), c = oc.getContext('2d')!
+  c.translate(oc.width / 2, oc.height / 2); c.rotate(turn * Math.PI / 180); c.drawImage(bmp, -bmp.width / 2, -bmp.height / 2)
+  bmp.close()
+  return oc.transferToImageBitmap()
+}
+const canvasOf = (px: Img): OffscreenCanvas => {
+  const oc = new OffscreenCanvas(px.width, px.height)
+  oc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.width, px.height), 0, 0)
+  return oc
 }
 
 function pixelsOf(bmp: ImageBitmap, maxDim = 0): Img {
@@ -59,28 +80,33 @@ async function thumbOf(src: ImageBitmap | OffscreenCanvas, maxSide: number, q = 
   return jpeg(oc, q)
 }
 
-async function scenePixels(file: string, url: string): Promise<Img> {
-  const hit = scenes.get(file)
-  if (hit) { touch(scenes, file, hit, 14); return hit }
-  const bmp = await decodeUrl(url)
-  const px = pixelsOf(bmp, 1800); bmp.close()
-  touch(scenes, file, px, 14)
+/** backdrops, foregrounds, frames and templates, decoded once */
+async function art(ref: FileRef | undefined): Promise<Img | undefined> {
+  if (!ref?.url) return undefined
+  const hit = scenes.get(ref.file)
+  if (hit) { touch(scenes, ref.file, hit, ART_MAX); return hit }
+  const bmp = await decodeUrl(ref.url)
+  const px = pixelsOf(bmp, 2400); bmp.close()
+  touch(scenes, ref.file, px, ART_MAX)
   return px
 }
 
 type Op = (m: any) => Promise<unknown>
 const ops: Record<string, Op> = {
-  async init(m: { logo?: Img }) { logo = m.logo; return true },
+  async init(m: { logo?: BrandLogo }) { if (m.logo) logo = m.logo; await loadPrintFonts(); return true },
 
   /** key a new frame (from a transferred ImageBitmap, or a url for reloads). The bitmap is kept for encodeRaw when `hold`. */
-  async ingest(m: { cacheKey: string; bitmap?: ImageBitmap; url?: string; key: KeyParams; maxDim: number; hold?: boolean }): Promise<IngestResult> {
-    const bmp = m.bitmap ?? await decodeUrl(m.url!)
+  async ingest(m: { cacheKey: string; bitmap?: ImageBitmap; url?: string; key: KeyParams; maxDim: number; hold?: boolean; turn?: number }): Promise<IngestResult> {
+    const src = m.bitmap ?? await decodeUrl(m.url!), wide = src.width > src.height
+    const bmp = await upright(src, m.turn)
     const t0 = performance.now()
     const px = pixelsOf(bmp, m.maxDim)
     const t1 = performance.now()
-    // auto mode: find the stage (what the camera sees past the green screen) first; the key then runs on that
-    touch(keyed, m.cacheKey, chromaKey(px, effectiveKey(px, m.key)) as Img, KEYED_MAX)
-    const r: IngestResult = { width: bmp.width, height: bmp.height, readMs: t1 - t0, keyMs: performance.now() - t1 }
+    // the screen colour is measured on this picture; auto mode also finds the stage (what the camera sees past the screen)
+    const eff = effectiveKey(px, m.key)
+    touch(keyed, m.cacheKey, chromaKey(px, eff) as Img, KEYED_MAX)
+    if (m.hold) touch(sources, m.cacheKey, { px, key: eff }, 4)
+    const r: IngestResult = { width: bmp.width, height: bmp.height, readMs: t1 - t0, keyMs: performance.now() - t1, turned: wide && bmp.height > bmp.width }
     // is ai needed? (cheap: analysed on a ~320px copy; only for auto mode, so the green-screen path pays almost nothing)
     if (m.key.mode === 'auto') { try { r.report = analyzeBackdrop(px, m.key) } catch { /* decide on green */ } }
     if (m.hold) held.set(m.cacheKey, bmp); else bmp.close()
@@ -96,31 +122,46 @@ const ops: Record<string, Op> = {
     return { url: await jpeg(oc, 0.9) }
   },
 
-  /** take the person's alpha from an ai cutout PNG: replace the matte, or (hybrid) use it as a garbage matte over the green key */
-  async applyMatte(m: { cacheKey: string; matteUrl: string; hybrid: boolean }): Promise<true> {
+  /**
+   * take the person's alpha from an ai cutout PNG:
+   *  - 'ai'     : replace the matte (no green screen in the picture)
+   *  - 'assist' : green key stays, the ai only brings back what the key wrongly removed (clothing the screen's colour, a head
+   *               reaching past the screen)
+   *  - 'hybrid' : assist, then the ai also removes clutter the key kept at the frame edges
+   */
+  async applyMatte(m: { cacheKey: string; matteUrl: string; mode: 'ai' | 'assist' | 'hybrid' }): Promise<{ filled: number; restored: number }> {
     const cur = keyed.get(m.cacheKey); if (!cur) throw new Error('frame is gone')
     const bmp = await decodeUrl(m.matteUrl)
     const oc = new OffscreenCanvas(cur.width, cur.height)
     const ctx = oc.getContext('2d', { willReadFrequently: true })!
     ctx.drawImage(bmp, 0, 0, cur.width, cur.height); bmp.close()
     const ai = ctx.getImageData(0, 0, cur.width, cur.height)
-    if (m.hybrid) touch(keyed, m.cacheKey, combineGarbage(cur, ai), KEYED_MAX)
-    else {
+    if (m.mode === 'ai') {
       const out = new Uint8ClampedArray(cur.data)
       for (let i = 3; i < out.length; i += 4) out[i] = ai.data[i]
       touch(keyed, m.cacheKey, { data: out, width: cur.width, height: cur.height }, KEYED_MAX)
+      return { filled: 0, restored: 0 }
     }
-    return true
+    const src = sources.get(m.cacheKey)
+    let img: Img = cur, filled = 0, restored = 0
+    if (src && src.px.width === cur.width && src.px.height === cur.height) {
+      const r = aiAssist(src.px, cur, ai.data, src.key)
+      img = r.image as Img; filled = r.filled; restored = r.restored
+    }
+    if (m.mode === 'hybrid') img = combineGarbage(img, ai)
+    touch(keyed, m.cacheKey, img, KEYED_MAX)
+    return { filled, restored }
   },
 
-  /** full-resolution JPEG of a held frame (for saving the raw shot); releases the bitmap */
-  async encodeRaw(m: { cacheKey: string }): Promise<RawResult> {
+  /** full-resolution JPEG of a held frame (for saving the raw shot); releases the bitmap. `thumbOnly`: the camera's own file is kept instead */
+  async encodeRaw(m: { cacheKey: string; thumbOnly?: boolean }): Promise<RawResult> {
     const bmp = held.get(m.cacheKey); if (!bmp) throw new Error('frame is gone')
     held.delete(m.cacheKey)
     const thumbUrl = await thumbOf(bmp, 360)
+    if (m.thumbOnly) { bmp.close(); return { rawUrl: '', thumbUrl } }
     const oc = new OffscreenCanvas(bmp.width, bmp.height)
     oc.getContext('2d')!.drawImage(bmp, 0, 0); bmp.close()
-    return { rawUrl: await jpeg(oc, 0.92), thumbUrl }
+    return { rawUrl: await jpeg(oc, 0.94), thumbUrl }
   },
 
   async compose(m: ComposeMsg): Promise<ComposeResult> {
@@ -133,22 +174,33 @@ const ops: Record<string, Op> = {
       const kp = pixelsOf(bmp, m.keyMaxDim); touch(keyed, s.cacheKey, chromaKey(kp, effectiveKey(kp, m.key)) as Img, KEYED_MAX); bmp.close()
     }
     const t1 = performance.now()
-    const [bg, frame] = await Promise.all([scenePixels(m.scene.file, m.scene.url), m.frame ? scenePixels(m.frame.file, m.frame.url) : Promise.resolve(undefined)])
-    const comps = m.shots.map(s => composeScene({ subject: keyed.get(s.cacheKey)!, scene: bg, anchor: m.scene.anchor, frame, outW: m.outW, outH: m.outH }))
+    const [scene, foreground, frame, template] = await Promise.all([art(m.scene), art(m.scene.foreground), art(m.frame), art(m.template)])
+    if (!scene) throw new Error('the backdrop picture is missing. pick another one.')
+    const { sheet, photo } = buildSheet({
+      subjects: m.shots.map(s => keyed.get(s.cacheKey)!), scene, sceneInfo: m.scene, foreground, frame, layout: m.layout, template, logo,
+      footerText: m.footerText, ticket: m.ticket, qr: m.qr, autoSize: m.autoSize
+    })
     const t2 = performance.now()
-    const sheet = layoutSheet(m.layout, comps, { logo: m.layout.showLogo ? logo : undefined, qr: m.qr, footerText: m.footerText })
-    const t3 = performance.now()
-    const oc = new OffscreenCanvas(sheet.width, sheet.height)
-    oc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(sheet.data), sheet.width, sheet.height), 0, 0)
-    const [sheetUrl, thumbUrl] = await Promise.all([jpeg(oc, 0.9), thumbOf(oc, 640, 0.78)])
-    const t4 = performance.now()
-    return { sheetUrl, thumbUrl, ms: { key: t1 - t0, compose: t2 - t1, layout: t3 - t2, encode: t4 - t3 } }
+    const oc = canvasOf(sheet)
+    const [sheetUrl, thumbUrl, photoUrl] = await Promise.all([jpeg(oc, 0.93), thumbOf(oc, 640, 0.78), photo ? jpeg(canvasOf(photo), 0.92) : undefined])
+    return { sheetUrl, thumbUrl, photoUrl, ms: { key: t1 - t0, compose: t2 - t1, encode: performance.now() - t2 } }
+  },
+
+  /** the people on their own, on a transparent background */
+  async cutout(m: { cacheKey: string }): Promise<string> {
+    const px = keyed.get(m.cacheKey); if (!px) throw new Error(NEEDRAW + m.cacheKey)
+    const b = subjectBox(px), pad = Math.round(px.width * 0.02)
+    const x0 = b ? Math.max(0, Math.floor(b.x0 * px.width) - pad) : 0, y0 = b ? Math.max(0, Math.floor(b.y0 * px.height) - pad) : 0
+    const x1 = b ? Math.min(px.width, Math.ceil(b.x1 * px.width) + pad) : px.width, y1 = b ? Math.min(px.height, Math.ceil(b.y1 * px.height) + pad) : px.height
+    const oc = new OffscreenCanvas(x1 - x0, y1 - y0)
+    oc.getContext('2d')!.drawImage(canvasOf(px), -x0, -y0)
+    return blobToDataUrl(await oc.convertToBlob({ type: 'image/png' }))
   },
 
   /** green-screen quality of a small live frame */
   async health(m: { bitmap: ImageBitmap; key: KeyParams }): Promise<HealthResult> {
     const px = pixelsOf(m.bitmap, 320); m.bitmap.close()
-    const q = keyQuality(px, m.key)
+    const q = keyQuality(px, effectiveKey(px, m.key))
     return { coverage: q.coverage, edgeNoise: q.edgeNoise, greenFrac: q.tips.some(t => /green is left/i.test(t)) ? 0.02 : 0 }
   },
 
@@ -158,10 +210,14 @@ const ops: Record<string, Op> = {
     try { return await thumbOf(bmp, m.max) } finally { bmp.close() }
   },
 
+  /** artwork may have been changed in admin */
+  async clearArt() { scenes.clear(); return true },
+
   async release(m: { cacheKey: string }) { const b = held.get(m.cacheKey); if (b) { b.close(); held.delete(m.cacheKey) } return true },
 
   async forget(m: { prefix: string }) {
     for (const k of [...keyed.keys()]) if (k.startsWith(m.prefix)) keyed.delete(k)
+    for (const k of [...sources.keys()]) if (k.startsWith(m.prefix)) sources.delete(k)
     for (const [k, b] of [...held]) if (k.startsWith(m.prefix)) { b.close(); held.delete(k) }
     return true
   }

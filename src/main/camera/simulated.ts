@@ -1,9 +1,11 @@
 import sharp from 'sharp'
 import type { CameraDevice, CameraDriver } from '@shared/types'
+import { sleep } from '../util'
 
 /** Generates a green-screen-looking JPEG with a person-like silhouette and timestamp. No hardware needed. */
 export class SimulatedCamera implements CameraDriver {
   readonly kind = 'simulated' as const
+  readonly prefix = 'simulated:'
   private connected = false
   private n = 0
   constructor(private readonly size = { width: 1800, height: 1200 }) {}
@@ -15,12 +17,23 @@ export class SimulatedCamera implements CameraDriver {
     if (!this.connected) throw new Error('simulated camera not connected')
     return this.render(1)
   }
-  async liveFrame(): Promise<Buffer> { return this.render(0.4) }
+  async startLive(onFrame: (jpeg: Buffer) => void): Promise<() => Promise<void>> {
+    let on = true
+    void (async () => {
+      while (on && this.connected) {
+        const t = Date.now()
+        const f = await this.render(0.45).catch(() => undefined)
+        if (on && f) onFrame(f)
+        await sleep(Math.max(15, 90 - (Date.now() - t)))
+      }
+    })()
+    return async () => { on = false }
+  }
 
   private async render(scale: number): Promise<Buffer> {
     const W = Math.round(this.size.width * scale), H = Math.round(this.size.height * scale)
     const k = ++this.n
-    const sway = Math.sin(k / 3) * 20
+    const sway = Math.sin(k / 9) * 20
     const cx = W / 2 + sway * scale
     const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19)
     // Subject colors deliberately non-green so keying works; slight lighting gradient on backdrop.

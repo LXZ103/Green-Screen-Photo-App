@@ -1,6 +1,6 @@
 # imagine booth — project state & handoff
 
-_Last updated 2026-11-12. Read this first when resuming. Companion docs: `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`._
+_Last updated 2026-12-22. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`._
 
 ## What this is
 Green-screen photo software for museums, exhibits and events, themed for **Imagine** (theimagineteam.com: red `#B80021`,
@@ -19,31 +19,56 @@ composites onto a scene, prints (dye-sub 4x6 etc.) and optionally gives a QR/gal
 | Path | What |
 |---|---|
 | `src/shared/types.ts` | **The contract.** KeyParams (incl. `stage`), VenueSettings (`mode` staff/kiosk, `staff`, `share`), BoothAPI (IPC surface), Session. Change deliberately. |
-| `src/core/` | Pure image logic: `chromaKey` (YCbCr **chroma-only** distance), spill, `stage` garbage matte, GLSL live preview, `composeScene`, `layoutSheet` (300dpi sizes), own QR generator. |
-| `src/main/` | Electron main: camera drivers (gphoto2 / digiCamControl / simulated), printing (Electron silent print + `virtual-pdf` fallback, retry queue), JSON store (settings/sessions/library), AI cutout (onnxruntime-node + bundled u2netp), ShareService/ShareQueue (offline-first upload), second-screen window. |
+| `src/core/` | Pure image logic: `chromaKey` (measures the screen across the frame, brightness-free colour-difference matte, soft-edge unmixing, spill removal that keeps green clothing; green or blue; drops stray leftovers that are not part of a person), `stage` garbage matte, GLSL live preview (same thresholds), `compose/fit.ts` (where and how big the guests stand: one rule for the live picture and the finished photo), `composeScene` (ground shadow, light wrap, colour match, foreground layer), `layoutSheet` (300dpi sizes, designer artwork with photo windows), own QR generator. |
+| `src/main/` | Electron main: camera drivers (gphoto2 / digiCamControl by web server or command line / photos from a folder / simulated) behind a `CameraManager` that stays connected, reconnects and serves live view; printing (Electron silent print, PDF when no printer is chosen, retry queue, printer health, test page); JSON store (settings/sessions/library, built-in exhibit packs read in place from `resources/exhibits`); AI cutout (onnxruntime-node + bundled u2netp); ShareService/ShareQueue (offline-first upload, and take-down when a photo is deleted); second-screen window. |
 | `src/preload/` | `window.booth` bridge. |
-| `src/renderer/staff/` | **Staff console** (lineup, capture, queue/tickets A001…, scene strip, burst-of-3, detail panel, `#/display` guest screen via BroadcastChannel). Keying runs in a Web Worker. |
+| `src/renderer/staff/` | **Staff console** (live picture with the guests already on the scene, capture, queue/tickets A001…, exhibit picker and scene strip, burst-of-3, detail panel with change scene / make another / package / print again / delete, **booth check** (B), **today** (T) with spreadsheet, practice mode, `#/display` guest screen via BroadcastChannel). Keying runs in a Web Worker. `useBoothHealth` turns camera, printer, paper and sharing state into one plain-words status. |
 | `src/renderer/kiosk/` | Self-serve guest flow incl. share step (QR + on-screen-keyboard email). |
-| `src/renderer/admin/` | PIN-gated (default PIN `1234`): dashboard, green screen (+stage handles), hardware, scenes, layouts, sharing, settings, test lab. |
+| `src/renderer/admin/` | PIN-gated (default PIN `1234`): dashboard, green screen (+stage handles, lighting setups), hardware, scenes, layouts, sharing, settings, test lab. Pages with a save bar keep a draft and save only what changed (hardware choices are saved at once); `helpers.ts` holds the logic (unit-tested in `tests/admin/`), `preview.ts` draws the real print for the layouts page. |
+| `src/renderer/theme/` | Design system: tokens + shared pieces in `imagine.css`, line icons in `Icon.tsx`, bundled Poppins (OFL) in `fonts/`. Rules: red = the one thing to press (and the wordmark dot), selection = white, status colours = small dots only; a venue `brand.accent` replaces `--im-red` and hover/pressed shades derive from it. |
 | `src/renderer/keying/` | `autoKey` decision logic (chroma / ai / hybrid), `autoStage`, matte post-processing, web-demo AI engine (onnxruntime-web). |
-| `src/renderer/mockBooth.ts` | In-browser `window.booth` for the public web demo. |
+| `src/renderer/mockBooth.ts` | In-browser `window.booth` for the public web demo; loads the same built-in exhibits (see `WEB-DEMO.md`). |
+| `src/shared/` | `types.ts` (the contract), `exhibits.ts` (pack rules shared by desktop and web demo), `friendly.ts` (errors and printer state in plain words), `lighting.ts` (comparing and switching saved green-screen setups), `report.ts` (day totals, spreadsheet). |
+| `resources/exhibits/` | The photo backdrops that ship with the app: 24 exhibitions + General, 77 pictures (`EXHIBITS.md`). AI-generated; ~47 MB. |
 | `cloud/` | Cloudflare Worker (R2+D1) gallery/email/opt-ins backend + node dev server; free-tier friendly; **never deployed yet**. |
 
-**Keying decision (auto mode):** green backdrop present and fills frame → chroma only (fast, ~1.3 s capture→ready). Edges not green → `autoStage` trims
-(never the bottom edge). Leftover blobs → **hybrid** = chroma alpha × dilated AI alpha. No green → **AI** (≈5–6 s). AI engine: desktop = main-process
+**Keying decision (auto mode):** every photo first finds its own screen colour (`detectScreen`: green or blue, votes on the frame
+border, then takes the median screen pixel), so no calibration is needed and a dull/dim/warm-lit screen still keys. Green backdrop present →
+green key, then the **ai safety net** (`aiAssist`, one u2netp run per photo, time-boxed; ~0.3 s desktop): the key stays in charge of every
+edge and the ai only ADDS back what the key wrongly removed (clothing in a screen-like colour, a head reaching past the stage trim); it never
+removes anything, and a real gap that shows the screen stays see-through. Edges not green → `autoStage` trims (never the bottom edge).
+Leftover clutter touching the frame edge → **hybrid** = those leftover blobs only × dilated AI alpha (the person is never multiplied, so a
+jacket the ai misses can't be erased; a big blob on the bottom edge is cleared only when the ai says all of it is background, so a second
+person stays). No green, or ~everything keyed away → **AI** (≈5–6 s web demo). AI engine: desktop = main-process
 onnxruntime-node; web demo = onnxruntime-web in a worker (16 MB lazy download, web build only — must stay out of the installers).
+
+**Key quality, measured** (synthetic ground-truth benchmark: 22 real people cut from photos × 16 lighting/screen conditions, scored per pixel;
+harness kept outside the repo because it uses photos of people). Mean share of the person wrongly removed: even light 0.24%, warm light 0.2%,
+camera sees the wall 0.25%, dim 0.32%, dull/faded screen 0.67%, shadows 0.42%, hot spot 0.2%, sensor noise 0.27%, heavy spill 0.34%, motion
+blur 0.09%, teal or olive-tinted screens 0.19–0.29%, blue screen 3.4%, lime clothing 4.0%, hi-vis vest 2.9%. Background left behind ≈0 in
+every condition. Edge fringe 0.03–0.07 (0.13–0.4 on tinted screens). Before this round: warm light worst-case 17%, wall 1.8%, dull and blue
+screens failed completely, lime clothing 20.6%.
+**Known limits (physics, not bugs):** clothing that is the screen's own colour (a green-screen-green top; blue jeans/navy on a BLUE screen) —
+the ai brings it back only where it differs from the screen in hue; a top in exactly the screen's hue, only darker, looks like a shadow on the
+screen and stays keyed. A lime item the ai also misses stays a hole. Fix at the venue: guests avoid screen-coloured clothes (sign), or switch
+the screen colour (green ↔ blue) for that exhibit.
 
 ## Live deployments / accounts
 - **Repo:** https://github.com/LXZ103/Green-Screen-Photo-App (public). Default branch `main`. Branches `staff-mode`, `ai-cutout-stage` are already merged (safe to delete).
+  Draft PR 1 (`redesign-and-pro-key`: keyer rebuild + redesign) is still open. Branch `staff-booth-build-out` continues from it
+  (staff build-out, built-in exhibits, sharing take-down, kiosk and web-demo updates).
+- **Sent to Imagine:** on 2026-12-10 the Windows installer built from `redesign-and-pro-key` and a field-test setup guide went to
+  Imagine's operations lead. Their plan: test with the artists' five backdrops, then go to site with camera and printers.
 - **Web demo:** https://imagine-booth-demo.vercel.app — Vercel project `imagine-booth-demo`, team **Goodsuits** (`goodsuits-team`). The team also owns unrelated projects (`goodsuits`, `goodsuits-dashboard`) — **never touch them.**
 - **Installers:** GitHub Actions `build.yml` (tests → Windows x64, mac arm64 on `macos-15`, mac x64 on `macos-15-intel`, Linux AppImage). Unsigned.
   Latest green run on `main` commit `4c3c1f2` (all four builds). Draft release `v0.1.0` exists but its tag/title has a stray trailing period (`v0.1.0.`) — owner to fix in the GitHub UI or delete. **`v0.1.1` not cut yet** (owner runs the workflow, types `v0.1.1` in the release box, no trailing period).
 
 ## How to redeploy the web demo
-1. `cd src/renderer && npx vite build` → `dist-web/` (delete it afterwards; it's git-ignored).
+1. `cd src/renderer && npx vite build` → `dist-web/` (delete it afterwards; it's git-ignored). About 40 MB now: it carries the exhibit backdrops.
 2. Copy `dist-web/*` into a **fresh folder named `imagine-booth-demo`** with a `vercel.json` (`cleanUrls`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(self)`); keep its `.vercel/` link (project `imagine-booth-demo`, team `goodsuits-team`).
 3. `npx vercel deploy --prod --yes --scope goodsuits-team`. Login is a device flow the **owner must approve** with the Vercel account that owns the Goodsuits team; run `vercel login` in the **background** (a foreground process dies and the code expires). The Vercel MCP connector can't practically upload a 16 MB bundle.
-4. Verify: `/ort/*.wasm` served as `application/wasm`, `/models/u2netp.onnx` 200, run a playwright smoke test.
+4. Verify: `/ort/*.wasm` served as `application/wasm`, `/models/u2netp.onnx` 200, `/exhibits/index.json` 200, run a smoke test.
+   The live demo still shows the old drawn scenes until it is redeployed.
 
 ## Rules learned the hard way
 - **Repo is public:** scan for secrets before every push; never commit photos of people (testers' screenshots live only outside the repo); commits are authored as the GitHub noreply identity, not a personal email.
@@ -53,21 +78,41 @@ onnxruntime-node; web demo = onnxruntime-web in a worker (16 MB lazy download, w
 - macOS runners: the dmg step can fail with `hdiutil … resource busy` (CI kills XProtect + retries); build each mac arch on its own runner (native `sharp`/`onnxruntime` binaries are per-arch).
 
 ## Verified vs not verified
-**Verified here:** 224 unit/integration tests, typecheck, builds on all 4 platforms, packaged Linux app launched under xvfb with real IPC (session → composite → virtual print), staff capture flow in real Electron, live web demo incl. in-browser AI cutout.
-**NOT verified (no hardware / no OS access):** real DSLR tethering, real dye-sub printing, Windows/macOS installers launching, second-screen `#/display` window inside Electron (BroadcastChannel across `file://` windows), cloud Worker on real Cloudflare, real email send, ONNX model speed on real laptops.
+**Verified here (2026-12-22, on a Mac):** 434 unit/integration tests, typecheck, `electron-vite build`; the staff flow in real
+Electron with a fake webcam (capture → cut-out → scene → sheet → print saved as PDF → queue), at 1024, 1366 and 1920 px wide;
+trouble cases (camera unplugged, printer missing, paper low); the guest screen in a second window; the self-serve flow start to
+finish; a data folder written by the previous version opened by this one (nothing lost, new backdrops added); the web demo build
+in a browser; an unpacked macOS build started from its own resources (exhibits and AI model load from inside the app).
+The admin pages, all eight at 1366 and 1024 px wide with nothing cut off, and by clicking through in the real app: exhibit on the
+booth, a backdrop off and on, a built-in exhibit and a venue's own folder removed and brought back, a new exhibit with pictures
+added by hand and placed with the keyboard, a print layout switched, green-screen values saved (incl. "no green screen"), the
+booth test in the test lab, a test page saved as PDF, a package added and sold on the staff screen, the PIN changed (old one
+refused), unsaved-changes questions. Not clicked, because they open a system file window: saving and loading a zip or a
+settings file, choosing the photo folder, uploading a logo or layout artwork (their logic is covered by unit tests).
+**NOT verified (no hardware / no accounts):** real DSLR tethering and live view (digiCamControl, gphoto2, hot folder with real
+tethering software), real dye-sub printing, the Windows installer of this branch, the guest screen on a physical second screen,
+cloud Worker on real Cloudflare, real email send, ONNX model speed on real laptops.
 
 ## Known gaps / backlog (priority order)
-1. **Hardware test pass** by the owner (see `TEST-PLAN.md`); feed results back.
-2. **DSLR live preview missing** — only webcam/simulated give live lineup. Options: webcam beside the lens, HDMI capture dongle (appears as a webcam), or implement gphoto2 `--capture-preview` (`CameraDriver.liveFrame?` already exists in the contract; unverifiable without a camera).
-3. **Grey screen request** (reason not yet known — ask why: spill? green clothing? aesthetics?). The chroma keyer ignores brightness, so grey (zero chroma) would key out any neutral colour. Today grey works only via AI mode (soft hair edges, ~6 s). Proper fix = **clean-plate difference key** (capture empty backdrop, key by difference, refine with AI); moderate effort, needs fixed camera + stable light.
-4. No real `session.delete` (retake/delete only hides + marks `test`).
-5. Scenes are generated placeholders — replace with Imagine exhibit artwork.
-6. Legal review of `PRIVACY.md` / consent wording (COPPA/GDPR; kids at museums); deploy `cloud/` + create a venue key when digital delivery goes live.
-7. Code signing (optional, paid): Windows cert / Apple developer account.
-8. Polish: action versions (Node 20 deprecation warnings), admin keyed preview doesn't show hybrid/AI result, `electron-builder` icons are a placeholder.
-9. Perf target: capture→ready <1.5 s (measured 1.3–1.9 s on a slow VM; re-measure on real laptop).
+What to build next is ranked in `ROADMAP.md`.
+1. **Hardware test pass** by the owner or Imagine (see `TEST-PLAN.md`); feed results back. It is the first real test of DSLR live
+   view, the hot folder and the print path, and of the keyer on the venue's own camera files.
+2. **Merge.** PR 1 is still a draft; `staff-booth-build-out` sits on top of it. Decide, merge, cut `v0.1.1` (owner runs the workflow).
+3. **Backdrops are AI-generated** (`resources/exhibits`). Confirm the generator's plan allows commercial use before prints are sold;
+   swap in the exhibitions' own artwork where it exists. The licensed Banksy artwork stays out of this public repository.
+4. **Grey screen request** (reason not yet known — ask why: spill? green clothing? aesthetics?). The chroma keyer ignores brightness,
+   so grey (zero chroma) would key out any neutral colour. Today grey works only via AI mode (soft hair edges, ~6 s). Proper fix =
+   **clean-plate difference key** (capture empty backdrop, key by difference, refine with AI); needs fixed camera + stable light.
+5. Legal review of `PRIVACY.md` / consent wording (COPPA/GDPR; kids at museums); deploy `cloud/` + create a venue key when digital
+   delivery goes live.
+6. Code signing (optional, paid): Windows cert / Apple developer account.
+7. Polish: the self-serve pose screen shows guests as a mirror, not at the finished placement; `electron-builder` icons are a
+   placeholder; Windows drivers may ignore a custom paper size (set 4x6 borderless as the driver default, `HARDWARE.md`).
+8. Perf target: capture→ready <1.5 s (re-measure on a real laptop).
 
 ## Open questions for the owner
 - Why a grey screen? (decides clean-plate vs blue screen vs AI-only)
 - Results of re-testing the demo with the same testers/setup (leftover wall/ceiling gone? hints shown? AI latency on phones?)
-- Build DSLR live view and/or clean-plate mode now, or wait for the hardware test?
+- Does the plan the backdrops were generated under allow commercial use (prints sold at venues)?
+- Should ~47 MB of backdrop pictures live in this public repository, or in Git LFS / a release asset?
+- Has Imagine replied about the 2026-12-10 installer and their site test?

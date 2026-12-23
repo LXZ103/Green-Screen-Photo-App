@@ -1,0 +1,36 @@
+{
+  "name": "Oceans",
+  "location": "oceans: the world beneath the waves",
+  "scenes": {
+    "coral-reef.jpg": {
+      "name": "coral reef",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.59
+      },
+      "look": {
+        "match": 0.7
+      }
+    },
+    "research-vessel.jpg": {
+      "name": "research vessel",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "antarctic-ice.jpg": {
+      "name": "antarctic sea ice",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.77
+      }
+    }
+  }
+}

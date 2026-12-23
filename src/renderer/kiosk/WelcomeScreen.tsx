@@ -1,4 +1,5 @@
 import type { Cfg } from './types'
+import { Icon } from '../theme/Icon'
 
 export default function WelcomeScreen({ cfg, shareEnabled = false, onConsent, onBack }: { cfg: Cfg | null; shareEnabled?: boolean; onConsent: () => void; onBack: () => void }) {
   const days = cfg?.settings.share?.retentionDays ?? 30
@@ -20,8 +21,8 @@ export default function WelcomeScreen({ cfg, shareEnabled = false, onConsent, on
             : 'your photo is only used to make your print. it is not shared and is deleted from this screen when you finish.'}
         </p>
         <div className="row">
-          <button className="im-btn ghost" onClick={onBack}>back</button>
-          <button className="im-btn big" onClick={onConsent}>sounds good, let's go</button>
+          <button className="im-btn ghost" onClick={onBack}><Icon name="back" />back</button>
+          <button className="im-btn big" onClick={onConsent}>sounds good, let's go<Icon name="next" /></button>
         </div>
       </div>
     </main>

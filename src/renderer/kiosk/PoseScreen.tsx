@@ -4,11 +4,13 @@ import { assetPixels } from './assets'
 import { newCanvas, grabFrame, toImageData } from './imaging'
 import { Spinner } from './Chrome'
 import { isWebDemo, useBackdropWatch, warmUpAi } from '../keying/aiBridge'
+import type { BoothCamera } from './useCamera'
 import type { Cfg } from './types'
+import { Icon } from '../theme/Icon'
 
 interface Props {
   cfg: Cfg
-  stream: MediaStream | null
+  camera: BoothCamera
   shotIndex: number
   onCapture: (raw: string) => void
   onBack: () => void
@@ -17,7 +19,8 @@ interface Props {
 
 type Phase = 'ready' | 'counting' | 'shooting'
 
-export default function PoseScreen({ cfg, stream, shotIndex, onCapture, onBack, ping }: Props) {
+export default function PoseScreen({ cfg, camera, shotIndex, onCapture, onBack, ping }: Props) {
+  const { stream } = camera
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [phase, setPhase] = useState<Phase>('ready')
@@ -27,10 +30,11 @@ export default function PoseScreen({ cfg, stream, shotIndex, onCapture, onBack, 
   const keyRef = useRef(cfg.settings.key)
   const live = useBackdropWatch(videoRef, !!stream, cfg.settings.key)
   // auto mode: the live preview also trims what the camera sees past the screen
-  keyRef.current = live.stage ? { ...cfg.settings.key, stage: live.stage } : cfg.settings.key
+  keyRef.current = { ...cfg.settings.key, ...(live.stage ? { stage: live.stage } : {}), ...(live.keyColor ? { keyColor: live.keyColor } : {}) }
   const raw = live.noGreen   // no green backdrop: show the camera as is (an un-keyed rectangle would look like a broken result)
   useEffect(() => { if (raw) warmUpAi() }, [raw])
-  const useVideo = (cfg.camera?.kind ?? 'webcam') === 'webcam'
+  const useVideo = camera.takes === 'webcam'
+  const canShoot = camera.state === 'ready' && (!useVideo || !!stream)
 
   // live keyed preview over the webcam stream (plain video draw if the keyer is unavailable)
   useEffect(() => {
@@ -64,9 +68,8 @@ export default function PoseScreen({ cfg, stream, shotIndex, onCapture, onBack, 
     setPhase('shooting'); setFlash(true)
     setTimeout(() => setFlash(false), 450)
     try {
-      const raw = useVideo && videoRef.current && videoRef.current.videoWidth
-        ? grabFrame(videoRef.current)
-        : await window.booth.camera.capture()
+      if (useVideo && !videoRef.current?.videoWidth) throw new Error('no picture')
+      const raw = useVideo ? grabFrame(videoRef.current!) : await window.booth.camera.capture()
       onCapture(raw)
     } catch {
       setCamErr('the camera needs a hand. please ask a team member.')
@@ -83,28 +86,30 @@ export default function PoseScreen({ cfg, stream, shotIndex, onCapture, onBack, 
   }, [phase, count, shoot, ping])
 
   const start = () => { setCamErr(''); setCount(Math.max(1, cfg.settings.countdownSec)); setPhase('counting') }
-  const total = cfg.layout.photosPerSheet
+  const total = cfg.photos
 
   return (
     <main className="k-screen k-pose">
       <div className={`pose-frame im-card${raw ? ' raw' : ''}`}>
         <video ref={videoRef} muted playsInline className="pose-video" />
         <canvas ref={canvasRef} className="pose-canvas" />
-        {!stream && <Spinner label="warming up the camera" />}
+        {!stream && (camera.state === 'problem' ? <div className="pose-off"><h3>the camera needs a hand</h3><p>please ask a team member.</p></div>
+          : canShoot && !camera.expectsPicture ? <div className="pose-off"><h3>look at the camera</h3></div> : <Spinner label="warming up the camera" />)}
         <div className="pose-guide" aria-hidden="true" />
         {phase === 'counting' && count > 0 && <div className="pose-count" key={count}>{count}</div>}
         {flash && <div className="pose-flash" />}
         {total > 1 && <div className="pose-badge">photo {shotIndex + 1} of {total}</div>}
       </div>
       <div className="pose-bar">
+        <h2>{phase === 'counting' ? 'hold that pose!' : phase === 'shooting' ? 'got it!' : 'strike a pose'}</h2>
         <p className="pose-hint">
-          {camErr || (phase === 'counting' ? 'hold that pose!' : phase === 'shooting' ? 'got it!' : raw && isWebDemo() ? 'no green screen needed in the demo — just pose, we’ll cut you out' : 'step onto the green and strike your best pose')}
+          {camErr || (phase !== 'ready' ? 'look at the camera' : raw && isWebDemo() ? 'no green screen needed in the demo — just pose, we’ll cut you out' : 'step onto the green and strike your best pose')}
         </p>
         {live.hint && phase === 'ready' && !camErr && <p className="pose-warn" role="status">{live.hint}</p>}
         <div className="row">
-          <button className="im-btn ghost" onClick={onBack} disabled={phase !== 'ready'}>back</button>
-          <button className="im-btn big" onClick={start} disabled={phase !== 'ready' || !stream}>
-            {phase === 'ready' ? "i'm ready" : '...'}
+          <button className="im-btn ghost" onClick={onBack} disabled={phase !== 'ready'}><Icon name="back" />back</button>
+          <button className="im-btn big" onClick={start} disabled={phase !== 'ready' || !canShoot}>
+            {phase === 'ready' ? <><Icon name="camera" />i'm ready</> : '...'}
           </button>
         </div>
       </div>

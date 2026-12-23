@@ -1,13 +1,25 @@
 # imagine booth — hardware & install notes
 
 ## Cameras
-Three ways to shoot, all behind the same UI:
-| Camera | How | Notes |
+Four ways to shoot, all behind the same screens. Choose one in the **booth check** (press **B** in staff mode) or in admin.
+| Camera | How | Live picture for lining people up |
 |---|---|---|
-| Webcam | browser `getUserMedia` in the renderer | permission auto-granted in the app |
-| DSLR / mirrorless (mac, linux) | `gphoto2` command line tool | tethered over USB |
-| DSLR / mirrorless (windows) | digiCamControl `CameraControlCmd.exe` | tethered over USB |
-| Simulated | built in | green backdrop + silhouette; use for demos/tests |
+| Webcam | the window opens it itself | the webcam |
+| DSLR / mirrorless (windows) | digiCamControl | the camera's own live view, when digiCamControl's web server is on; otherwise a webcam beside it |
+| DSLR / mirrorless (mac, linux) | `gphoto2` command line tool | the camera's own live view, when the body supports it; otherwise a webcam beside it |
+| Any camera, through a folder | the maker's own software (EOS Utility, NX Tether, Imaging Edge...) saves each photo into a folder and the booth picks it up | a webcam beside it |
+| Simulated | built in | a drawn person on green; for demos and tests |
+
+- The booth keeps the chosen camera connected all day. It notices when the camera is switched off, unplugged or asleep, says so in
+  plain words on the staff screen, and picks the camera up again by itself. Nothing already taken is lost.
+- A camera that gives its own live view gets warm. After ten minutes with nobody at the booth it is put to rest; the first press of
+  capture wakes it, the second takes the photo.
+- **Through a folder** works with every camera and needs no driver. Set the maker's software to save **JPEG** (or RAW + JPEG) into one
+  folder and choose that folder in the booth check. The capture button runs the countdown and then waits for the photo, so someone
+  presses the camera's shutter (or the maker's software fires it); a photo taken with the camera's own button is picked up as well.
+  The original files are only read, never moved or deleted. If only RAW files arrive the booth says so.
+- Not yet tried on a real camera: tethering and live view were written against the tools' documentation and source and tested with
+  stand-ins. Check them with your body before an event (see `TEST-PLAN.md`).
 
 ### gphoto2
 - **macOS:** `brew install gphoto2`. macOS grabs cameras for Photos/PTPCamera; kill it first: `killall PTPCamera` (or `pkill -f "Image Capture"`). Re-run if the camera "disappears".
@@ -18,25 +30,39 @@ Three ways to shoot, all behind the same UI:
 - Camera settings: set the body to **PTP / "PC connection"** mode (not mass storage), **JPEG (Large, Fine)**, manual exposure + manual white balance (green screen needs constant light), auto-power-off **off**, lens AF on or manual-focused. Fully charged battery or a dummy-battery AC adapter.
 - Override binary location with env `GPHOTO2_PATH`.
 - The app runs `gphoto2 [--port usb:001,004] --capture-image-and-download --stdout` and reads the JPEG from stdout. 3 attempts with backoff; on repeated failure the CameraManager disconnects/reconnects once.
+- Live view: `gphoto2 --stdout --capture-movie` (a stream of JPEG frames). Bodies without live view over USB fall back to a webcam.
 
 ### digiCamControl (Windows)
-- Install from https://digicamcontrol.com (default path `C:\Program Files (x86)\digiCamControl\`). The app uses `CameraControlCmd.exe`:
-  `CameraControlCmd.exe /filename <tmp.jpg> /capture`; list with `/list`.
+Install from https://digicamcontrol.com (default path `C:\Program Files (x86)\digiCamControl\`). The booth can drive it two ways and
+uses the first whenever it answers:
+1. **Its web server, with the program open (recommended): photos and a live picture.** In digiCamControl open *settings → webserver*,
+   tick *enable* and *allow interaction*, keep the port at 5513, and leave the program running (minimised is fine). The booth
+   talks to `http://127.0.0.1:5513` on this computer only.
+2. **`CameraControlCmd.exe`, with the program closed: photos, no live picture.** `CameraControlCmd.exe /filename <tmp.jpg> /capture`.
+   Use a webcam beside the camera for lining people up.
 - Custom install dir: env `DIGICAMCONTROL_PATH` = full path to `CameraControlCmd.exe`.
-- Open the digiCamControl GUI once to confirm your model is supported and that it shows live view; **close the GUI before running the booth** (it holds the camera).
-- Canon bodies: if EOS Utility is installed, quit it (it also holds the camera).
+- Open the digiCamControl window once to confirm your model is supported and that it shows live view.
+- Canon bodies: if EOS Utility is installed, quit it (it also holds the camera), unless you use *through a folder* above.
 
 ## Printers
 Dye-sub printers install as normal OS printers; the app prints silently through Electron at exact paper size (`@page` margin 0, 300 dpi: 4x6 = 1200x1800).
 - **DNP (DS-RX1HS, DS620, DS820, QW410):** install the DNP driver. In *Printing Preferences* set the paper to the size you print most (4x6 / 5x7 / 6x8) and **disable "Print with borders / Fit to page"; set Quality to Fine; Matte/Glossy as desired**. The 2x6 strip is normally printed as a 4x6 sheet cut in half by the printer's "2-inch cut" option: select that media (`PC 4x6 (2 inch cut)`) when you use the `strip-2x6` layout.
 - **Mitsubishi (CP-D70DW, CP-D80DW, CP-M1):** install the Mitsubishi driver; media: 4x6 / 5x7 / 6x8; set *Sharpness* to Standard, *Overcoat* matte or glossy.
 - **HiTi (P525L, P510):** install the HiTi driver; set the same media size and remove any margins.
-- Choose the printer in Admin → Printer. If none is chosen (or it is unplugged) prints go to the **virtual PDF printer**: PNG + PDF files in `<userData>/prints/`.
+- Choose the printer in the **booth check** (press **B** in staff mode) or in admin. With no printer chosen, prints are saved as PNG + PDF
+  files in `<userData>/prints/` and the staff screen says so. A printer that is off, unplugged or asking for attention is reported in
+  plain words; the photo is kept and **print again** sends it once the printer is back.
+- **Print a test page** in the booth check: a page with the paper's edges, colour bars and the date. Borders must be even and nothing
+  cut off. On Windows some drivers ignore a paper size sent by a program: set the size you print (for example 4x6, borderless) as the
+  driver's default in *Printing Preferences*, then print the test page again.
+- **Paper counter** (optional, in the booth check): tell the booth how many prints a roll holds and it warns before the roll runs out.
+  It counts what the booth sent, so press *a new roll is in* when you change the roll.
 - The app images are always composed at the paper's aspect; the driver must not scale again. Do a test print and measure borders.
 - Max prints per session is enforced in the main process; failed jobs retry 3 times, then a `failed` status event is sent to the UI.
 
 ## Where data lives
-`<userData>` (Windows `%APPDATA%\imagine booth`, macOS `~/Library/Application Support/imagine booth`, Linux `~/.config/imagine booth`): `settings.json`, `library.json`, `backgrounds/`, `frames/`, `sessions/<id>/{raw,keyed,composite}`, `prints/`, `logs/`, `models/`.
+`<userData>` (Windows `%APPDATA%\imagine booth`, macOS `~/Library/Application Support/imagine booth`, Linux `~/.config/imagine booth`): `settings.json`, `library.json`, `backgrounds/`, `frames/`, `exhibits/` (exhibit folders you add), `sessions/<id>/{raw,keyed,composite}`, `prints/`, `logs/`, `models/`.
+The photo backdrops that come with the app are inside the app itself (`resources/exhibits`), not in this folder; see `EXHIBITS.md`.
 `settings.json` also accepts `retentionDays` (default 30, `0` = keep forever): a daily job deletes session image files older than that (session metadata/stats are kept).
 
 ## AI cutout model
@@ -48,7 +74,7 @@ Order tried: `modnet.onnx`, `u2net.onnx`, `u2netp.onnx`. If no model loads or in
 **Never add `@imgly/background-removal-node` (AGPL-3.0).**
 
 ### When the ai cutout is used (key mode `auto`, the default)
-1. The green key runs first, on the part of the picture that is really green screen (the *stage*, found automatically when `key.stage` is not set; set it by hand in *admin → green screen → stage*).
+1. The green key runs first, on the part of the picture that is really green screen (the *stage*, found automatically when `key.stage` is not set; set it by hand in *admin → green screen → part of the picture to use*).
 2. **No green backdrop** in the picture (under ~15% of the stage border is green) or a **poor key** (almost nothing / almost everything removed, very ragged edges) -> the whole picture is cut out with the ai model instead.
 3. **Leftovers at the edges** that margin-trimming can't remove (a wall patch in one corner, a dark box): the ai matte is used as a garbage matte (`final alpha = green-key alpha x dilated ai alpha`), so the clean green-key edges around the guest are kept.
 4. A screen that fills the frame never runs the ai (fast path, no extra time). If the ai is missing, fails or takes more than 8 s the green-key result is used and the reason is shown (review screen / queue item).
@@ -76,9 +102,12 @@ The public web demo runs the same u2netp model in the browser with `onnxruntime-
 | capture times out | camera in video mode, lens can't focus (set manual focus), low battery |
 | `gphoto2 not installed` | install per OS above or set `GPHOTO2_PATH` |
 | photos nearly black/white | set manual exposure on the body; auto modes drift and break keying |
-| green halo / bad key | even lighting on the screen, subject 1.5 m+ from it; re-calibrate in Admin |
+| green halo / bad key | even lighting on the screen, subject 1.5 m+ from it; then *admin → green screen*: hold a picture, press *try it on this picture* and follow what the page suggests |
 | prints scaled/with borders | driver is set to fit-to-page/borders; select the exact media size and disable borders |
-| print goes to PDF folder | no printer selected in Admin or the selected printer is unplugged (see `logs/`) |
+| print goes to PDF folder | no printer is chosen: pick one in the booth check. A chosen printer that is unplugged is reported on screen instead |
+| "only raw files arrived in the folder" | the camera software saves RAW only: switch it to JPEG or RAW + JPEG |
+| digiCamControl: photos work, no live picture | its web server is off (*settings → webserver → enable* and *allow interaction*), or the program is closed |
+| the camera's live picture stops after a quiet spell | that is the rest that keeps the camera cool (ten minutes with nobody at the booth); the first press of capture wakes it |
 | webcam black in kiosk | OS camera permission for the app (macOS: System Settings → Privacy → Camera) |
 | AI cutout falls back to chroma | model missing/failed to load; see `logs/booth-*.log` |
 Logs: `<userData>/logs/booth-YYYY-MM-DD.log`.

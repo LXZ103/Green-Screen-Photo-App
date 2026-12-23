@@ -1,5 +1,6 @@
 // Talks to the image worker; falls back to running engine.ts on the main thread if workers are unavailable.
 import { handle } from './engine'
+import type { BrandLogo } from '../print/sheet'
 
 export interface Engine {
   call<T = unknown>(op: string, msg: unknown, transfer?: Transferable[]): Promise<T>
@@ -7,6 +8,7 @@ export interface Engine {
 }
 
 let shared: Promise<Engine> | null = null
+let brand: BrandLogo | undefined // kept so a restarted worker prints with the logo too
 
 function mainEngine(): Engine {
   return { mode: 'main', call: <T,>(op: string, msg: unknown) => handle(op, msg) as Promise<T> }
@@ -38,7 +40,8 @@ function workerEngine(): Engine | null {
 }
 
 /** the shared engine (worker preferred). `logo` is sent once so print sheets can carry it. */
-export function getEngine(logo?: { data: Uint8ClampedArray; width: number; height: number }): Promise<Engine> {
+export function getEngine(logo?: BrandLogo): Promise<Engine> {
+  if (logo) brand = logo; else logo = shared ? undefined : brand
   if (shared) {
     // someone else (e.g. the demo's gallery thumbnailer) may have started it logo-less: hand the logo over when it arrives
     if (logo) shared = shared.then(async e => { await e.call('init', { logo }); return e })

@@ -1,0 +1,23 @@
+{
+  "name": "Rescue",
+  "scenes": {
+    "fire-station.jpg": {
+      "name": "fire station",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.4,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    },
+    "rescue-helicopter.jpg": {
+      "name": "rescue helicopter",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.33,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}

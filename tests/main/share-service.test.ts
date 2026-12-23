@@ -72,6 +72,59 @@ describe('ShareService', () => {
     await svc.stop()
   })
 
+  it('deleting a photo at the booth takes its online copy down', async () => {
+    const { svc, sessions, b } = await setup()
+    const s = await sessions.start()
+    const r = (await svc.reserve(s.id))!
+    await svc.onComposite(await sessions.saveComposite(s.id, await pngDataUrl(300, 450)))
+    await until(() => b.calls.some(c => c.path.endsWith('/image') && c.status === 200))
+    expect((await b.fetchImpl(r.guestUrl)).status).toBe(200)
+    await svc.onRemove((await sessions.remove(s.id))!)
+    await until(() => b.calls.some(c => c.method === 'DELETE' && c.status === 200))
+    expect((await b.fetchImpl(r.guestUrl)).status).not.toBe(200)
+    expect(svc.status().total).toBe(0)
+    await svc.stop()
+  })
+
+  it('also after sharing was switched off: the booth still knows where the copy is, and nothing new goes up', async () => {
+    const { svc, sessions, settings, b } = await setup()
+    const share = (await settings.get()).share!
+    const one = await sessions.start(), two = await sessions.start()
+    const r1 = (await svc.reserve(one.id))!, r2 = (await svc.reserve(two.id))!
+    await svc.onComposite(await sessions.saveComposite(one.id, await pngDataUrl(300, 450)))
+    await until(() => b.calls.some(c => c.path.endsWith('/image') && c.status === 200))
+    // the second photo is still waiting (no wifi) when sharing is switched off
+    b.state.online = false
+    await svc.onComposite(await sessions.saveComposite(two.id, await pngDataUrl(300, 450)))
+    await until(() => b.calls.some(c => c.status === 0))
+    await settings.set({ share: { ...share, enabled: false } }); await svc.settingsChanged()
+    b.state.online = true
+    const sent = b.calls.length
+    await svc.onRemove((await sessions.remove(one.id))!)
+    await until(() => b.calls.some(c => c.method === 'DELETE' && c.status === 200))
+    expect((await b.fetchImpl(r1.guestUrl)).status).not.toBe(200)
+    await new Promise(r => setTimeout(r, 150))
+    expect(b.calls.slice(sent).filter(c => c.method !== 'GET').map(c => c.method)).toEqual(['DELETE']) // the waiting photo stayed on this computer
+    expect(svc.status().pending).toBe(1)
+    // switched on again: it goes up without waiting out an old delay
+    await settings.set({ share: { ...share, enabled: true } }); await svc.settingsChanged()
+    await until(() => b.calls.filter(c => c.path.endsWith('/image') && c.status === 200).length === 2)
+    expect((await b.fetchImpl(r2.guestUrl)).status).toBe(200)
+    await svc.stop()
+  })
+
+  it('a photo that never got a link, or a booth that never shared, has nothing to take down', async () => {
+    const off = await setup(false)
+    const s = await off.sessions.start()
+    await off.sessions.saveComposite(s.id, await pngDataUrl())
+    await off.svc.onRemove((await off.sessions.remove(s.id))!)
+    await off.svc.onRemove({ id: 'x', createdAt: Date.now(), shots: [], printed: 0, shareId: 'A'.repeat(22), guestUrl: 'https://old.example/g/' + 'A'.repeat(22) })
+    await new Promise(r => setTimeout(r, 80))
+    expect(off.b.calls).toHaveLength(0)
+    expect(off.svc.status().total).toBe(0)
+    await off.svc.stop()
+  })
+
   it('without marketing opt-in the address is not stored on the session', async () => {
     const { svc, sessions } = await setup()
     const s = await sessions.start()

@@ -1,0 +1,15 @@
+{
+  "name": "Super Human",
+  "location": "super human: power of technology",
+  "scenes": {
+    "bionics-lab.jpg": {
+      "name": "bionics lab",
+      "orientation": "landscape",
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96,
+        "scale": 0.72
+      }
+    }
+  }
+}
