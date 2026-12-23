@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { qrMatrix } from '@core/index'
+import { QrTile } from '../theme/Qr'
 import OnScreenKeyboard from './OnScreenKeyboard'
 import type { Cfg } from './types'
 
@@ -8,22 +8,6 @@ export type Reservation = { shareId: string; guestUrl: string }
 const IDLE_SECONDS = 45
 const SENT_SECONDS = 12
 export const isEmail = (e: string) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*\.[^\s@.]{2,}$/.test(e.trim())
-
-function QrTile({ text }: { text: string }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    const c = ref.current; if (!c) return
-    let m: boolean[][]
-    try { m = qrMatrix(text) } catch { return }
-    const quiet = 4, n = m.length + quiet * 2, scale = Math.max(4, Math.floor(720 / n))
-    c.width = c.height = n * scale
-    const x = c.getContext('2d')!
-    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height)
-    x.fillStyle = '#181818'
-    m.forEach((row, y) => row.forEach((d, i) => { if (d) x.fillRect((i + quiet) * scale, (y + quiet) * scale, scale, scale) }))
-  }, [text])
-  return <canvas ref={ref} className="share-qr" role="img" aria-label="qr code that opens your photo on your phone" />
-}
 
 /** after printing: scan a QR or get the link by email. Email lives only in this component's state and dies with it. */
 export default function ShareScreen({ cfg, reservation, onDone }: {

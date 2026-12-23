@@ -1,7 +1,9 @@
+// Sharing: sending guests their photos (a code on the print, a page on their phone, a link by email). Off unless switched on here.
 import React, { useEffect, useState } from 'react'
-import { Chip, Field, Toggle, useLoad, useToast } from '../ui'
-import { draftToShare, healthMessage, normalizeBaseUrl, shareStatusView, shareToDraft, validateShare } from '../helpers'
+import { Field, SaveBar, StatusRow, Toggle, useSettings, useToast, useUnsaved } from '../ui'
+import { draftToShare, healthMessage, normalizeBaseUrl, sameValue, shareStatusView, shareToDraft, validateShare } from '../helpers'
 import type { HealthResult, ShareDraft } from '../helpers'
+import { cleanError } from '../../../shared/friendly'
 
 type Status = { pending: number; failed: number; total: number }
 
@@ -14,83 +16,98 @@ export async function pingHealth(baseUrl: string, doFetch: typeof fetch = fetch)
 }
 
 export default function Sharing() {
-  const st = useLoad(() => window.booth.settings.get())
-  const [d, setD] = useState<ShareDraft>()
+  const st = useSettings(), saved = st.saved
+  const [edits, setEdits] = useState<Partial<ShareDraft>>({})
   const [reveal, setReveal] = useState(false)
-  const [touched, setTouched] = useState(false)
+  const [tried, setTried] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState<Status>()
   const [test, setTest] = useState<{ busy: boolean; res?: ReturnType<typeof healthMessage> }>({ busy: false })
   const [toast, toastNode] = useToast()
-  useEffect(() => { if (st.data) setD(shareToDraft(st.data.share)) }, [st.data])
+  const dirty = Object.keys(edits).length > 0
+  useUnsaved(dirty)
   useEffect(() => {
     let live = true
-    const poll = () => window.booth.share.status().then(s => live && setStatus(s)).catch(() => {})
-    poll(); const t = setInterval(poll, 5000)
-    return () => { live = false; clearInterval(t) }
+    const poll = () => window.booth.share.status().then(s => { if (live) setStatus(s) }).catch(() => {})
+    poll(); const t = window.setInterval(poll, 5000)
+    return () => { live = false; window.clearInterval(t) }
   }, [])
-  if (!d || !st.data) return <p className="ad-muted">loading…</p>
+  if (!saved) return <div className="ad-page"><p className="ad-muted" role="status">{st.error ?? 'reading the settings…'}</p></div>
+
+  const base = shareToDraft(saved.share), d: ShareDraft = { ...base, ...edits }
   const v = validateShare(d)
-  const saved = shareToDraft(st.data.share)
-  const dirty = JSON.stringify(d) !== JSON.stringify(saved)
-  const up = (p: Partial<ShareDraft>) => { setD({ ...d, ...p }); setTouched(true) }
-  const err = (k: keyof typeof v.errors) => touched && v.errors[k] ? <span className="ad-bad" role="alert" style={{ fontSize: 13 }}>{v.errors[k]}</span> : null
+  const up = (p: Partial<ShareDraft>) => setEdits(cur => { const next: Record<string, unknown> = { ...cur, ...p }; for (const k of Object.keys(next)) if (sameValue(next[k], (base as unknown as Record<string, unknown>)[k])) delete next[k]; return next as Partial<ShareDraft> })
+  const err = (k: keyof typeof v.errors) => (tried ? v.errors[k] : undefined)
   const save = async () => {
-    setTouched(true)
-    if (!v.ok) { toast('fix the highlighted fields first'); return }
-    try { await window.booth.settings.set({ share: draftToShare(d) }); st.reload(); toast(d.enabled ? 'sharing saved and on' : 'sharing saved (off)') } catch (e) { toast('could not save: ' + (e as Error).message) }
+    setTried(true)
+    if (!v.ok) { toast('not saved yet. fix what is marked first.', true); return }
+    setSaving(true)
+    try {
+      // the person's changes on top of the sharing settings as the booth has them now
+      const next = await st.save(f => ({ ...f, share: draftToShare({ ...shareToDraft(f.share), ...edits }) }))
+      setEdits({}); setTried(false); toast(next.share?.enabled ? 'saved. sharing is on.' : 'saved. sharing is off.')
+    } catch (e) { toast(`not saved. ${cleanError(e)}`, true) } finally { setSaving(false) }
   }
   const runTest = async () => {
-    if (v.errors.baseUrl || !d.baseUrl.trim()) { setTouched(true); setTest({ busy: false, res: { tone: 'bad', text: 'enter a valid server address first.' } }); return }
+    if (v.errors.baseUrl || !d.baseUrl.trim()) { setTried(true); setTest({ busy: false, res: { tone: 'bad', text: 'enter the server address first.' } }); return }
     setTest({ busy: true }); const r = await pingHealth(d.baseUrl); setTest({ busy: false, res: healthMessage(r) })
   }
-  const sv = shareStatusView(status, st.data.share?.enabled)
+  const on = !!saved.share?.enabled
+  const sv = shareStatusView(status, on)
+
   return (
-    <div className="ad-grid" style={{ gridTemplateColumns: '1.3fr 1fr', alignItems: 'start' }}>
-      <div className="ad-card">
-        <div className="ad-row sp"><h3 style={{ margin: 0 }}>digital sharing</h3>{dirty && <Chip tone="warn">unsaved</Chip>}</div>
-        <div style={{ marginTop: 12 }}><Toggle checked={d.enabled} onChange={v2 => up({ enabled: v2 })} label="send guests their photos digitally" /></div>
-        <div className="ad-grid" style={{ gap: 12, marginTop: 12 }}>
-          <Field label="server address"><input type="text" inputMode="url" autoCapitalize="off" spellCheck={false} placeholder="https://photos.example.com" value={d.baseUrl} onChange={e => up({ baseUrl: e.target.value })} aria-invalid={touched && !!v.errors.baseUrl} /></Field>{err('baseUrl')}
-          <div className="ad-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <Field label="venue id"><input type="text" autoComplete="off" value={d.venueId} onChange={e => up({ venueId: e.target.value })} aria-invalid={touched && !!v.errors.venueId} /></Field>
-            <Field label="keep photos for (days)"><input type="number" min={1} max={3650} value={d.retentionDays} onChange={e => up({ retentionDays: e.target.value === '' ? '' : Number(e.target.value) })} /></Field>
+    <div className="ad-page">
+      <div className="ad-head"><div><h2>sharing</h2><p>guests can get their photo on their phone. this is the only thing that sends photos away from this computer, and it is off until you switch it on.</p></div></div>
+
+      <div className="ad-two">
+        <section className="ad-card" aria-label="sharing settings">
+          <Toggle checked={d.enabled} onChange={x => up({ enabled: x })} label="send guests their photos" hint={d.enabled ? 'each finished photo is sent to your photo server, so a guest can open it with the code on the print.' : 'off: nothing leaves this computer.'} />
+          <hr className="ad-sep" />
+          <Field label="server address" hint="where your photo server lives. starts with https://" error={err('baseUrl')}>
+            <input type="text" inputMode="url" autoCapitalize="off" spellCheck={false} placeholder="https://photos.example.com" value={d.baseUrl} onChange={e => up({ baseUrl: e.target.value })} aria-invalid={!!err('baseUrl')} />
+          </Field>
+          <div className="ad-fields">
+            <Field label="venue name on the server" hint="the short name the server knows this venue by. letters, numbers, - and _." error={err('venueId')}>
+              <input type="text" autoComplete="off" spellCheck={false} value={d.venueId} onChange={e => up({ venueId: e.target.value })} aria-invalid={!!err('venueId')} />
+            </Field>
+            <Field label="days a photo stays online" hint="after that the server deletes it." error={err('retentionDays')}>
+              <input type="number" min={1} max={3650} value={d.retentionDays} onChange={e => up({ retentionDays: e.target.value === '' ? '' : Number(e.target.value) })} aria-invalid={!!err('retentionDays')} />
+            </Field>
           </div>
-          {err('venueId')}{err('retentionDays')}
-          <Field label="booth key">
+          <Field label="booth key" hint="a secret that lets this booth send photos. it is never put into a settings file." error={err('apiKey')}>
             <span className="ad-row" style={{ flexWrap: 'nowrap' }}>
-              <input type={reveal ? 'text' : 'password'} autoComplete="off" spellCheck={false} style={{ flex: 1 }} value={d.apiKey} onChange={e => up({ apiKey: e.target.value })} aria-invalid={touched && !!v.errors.apiKey} />
+              <input type={reveal ? 'text' : 'password'} autoComplete="off" spellCheck={false} style={{ flex: 1 }} value={d.apiKey} onChange={e => up({ apiKey: e.target.value })} aria-invalid={!!err('apiKey')} />
               <button type="button" className="ad-btn sm ghost" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>{reveal ? 'hide' : 'show'}</button>
             </span>
-          </Field>{err('apiKey')}
+          </Field>
+          <div className="ad-row">
+            <button type="button" className="ad-btn ghost" onClick={() => void runTest()} disabled={test.busy}>{test.busy ? 'checking…' : 'check the address'}</button>
+            <span className="ad-note" style={{ flex: '1 1 220px' }}>asks the server if it is there. no photo is sent.</span>
+          </div>
+          {test.res && <p className={test.res.tone === 'ok' ? 'ad-ok' : 'ad-bad'} role="status">{test.res.text}</p>}
+        </section>
+
+        <div className="ad-stack">
+          <StatusRow icon="mail" title="photos going online" light={sv.tone === 'idle' ? 'off' : sv.tone} text={on ? `${sv.text}.` : 'sharing is off. nothing leaves this computer.'}>
+            {on && <p>photos go online in the background after each one is taken, so guests never wait. if some keep waiting, check this computer’s internet and the booth key.</p>}
+          </StatusRow>
+          <section className="ad-card">
+            <header><h3>what guests get</h3></header>
+            <ul className="ad-tips">
+              <li>a square code on the print that opens their photo on a phone. switch “code for the guest’s phone” on in layouts.</li>
+              <li>a page on their phone to save or share the photo.</li>
+              <li>a link by email, only if they type their address and agree.</li>
+            </ul>
+            <p className="ad-note">no faces are recognised and nothing is used to follow a guest. with sharing off the booth works without internet.</p>
+          </section>
+          <section className="ad-card">
+            <header><h3>where the three values come from</h3></header>
+            <p className="ad-note">the photo server is set up once by whoever looks after the booth’s technology. the guide that comes with the booth (<span className="ad-keep">cloud/README.md</span>) ends with the server address, the venue name and the booth key to type in here.</p>
+          </section>
         </div>
-        <div className="ad-row" style={{ marginTop: 20 }}>
-          <button className="ad-btn" onClick={save} disabled={!dirty}>save sharing</button>
-          <button className="ad-btn ghost" onClick={() => { setD(shareToDraft(st.data!.share)); setTouched(false) }} disabled={!dirty}>revert</button>
-          <button className="ad-btn ghost" onClick={runTest} disabled={test.busy}>{test.busy ? 'testing…' : 'test connection'}</button>
-        </div>
-        {test.res && <p className={test.res.tone === 'ok' ? 'ad-ok' : 'ad-bad'} role="status" style={{ fontSize: 14 }}>{test.res.text}</p>}
-        {!test.res && <p className="ad-muted" style={{ fontSize: 12 }}>the connection test runs from the booth. if it fails but uploads work, ignore it.</p>}
       </div>
 
-      <div className="ad-grid">
-        <div className="ad-card">
-          <div className="ad-row sp"><h3 style={{ margin: 0 }}>upload status</h3><Chip tone={sv.tone}>{sv.text}</Chip></div>
-          <p className="ad-muted" style={{ fontSize: 13 }}>photos upload in the background after each session, so guests never wait. waiting uploads retry on their own; if the count stays above zero, check the booth's internet and the key.</p>
-        </div>
-        <div className="ad-card">
-          <h3>what guests get</h3>
-          <ul className="ad-tips">
-            <li>a qr code printed on their sheet that opens their photos on a phone</li>
-            <li>a phone gallery page with their photos to save or share</li>
-            <li>optionally, a gallery link by email, only if they agree on the kiosk</li>
-          </ul>
-          <p className="ad-muted" style={{ fontSize: 13 }}>photos are deleted from the server after the retention period. with sharing off, the booth works fully offline and nothing is uploaded.</p>
-        </div>
-        <div className="ad-card">
-          <h3>setting up the server</h3>
-          <p className="ad-muted" style={{ fontSize: 13, margin: 0 }}>the free cloudflare server and the venue key are set up once, following <code style={{ textTransform: "none" }}>cloud/README.md</code> in the project folder. it ends with a server address, a venue id and a booth key to paste here.</p>
-        </div>
-      </div>
+      <SaveBar show={dirty} saving={saving} onSave={() => void save()} onUndo={() => { setEdits({}); setTried(false) }} problem={tried && !v.ok ? 'fix what is marked, then save' : undefined} />
       {toastNode}
     </div>
   )

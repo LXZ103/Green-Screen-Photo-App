@@ -31,6 +31,7 @@ The dev server reuses the exact same handlers as the Worker.
 | `GET /g/:id` | none | gallery page. `/g/:id/image`, `/g/:id/thumb`, `/g/:id/download` (attachment) |
 | `POST /api/v1/sessions/:id/email` `{email, consent, marketingOptIn}` | none (id is the capability) | needs `consent:true`; rate limited (10/h/IP, 5/h/photo); 5 min resend cooldown |
 | `DELETE /g/:id` (`x-delete-token`) / `GET+POST /g/:id/delete` | signed token in page | guest delete (no-JS form too) |
+| `DELETE /api/v1/sessions/:id?venue=<venueId>` | venue key | the booth takes a photo down when staff delete it: picture, thumbnail, session row and every email record tied to it. Safe to repeat: `{ok:true, deleted:true}` the first time, `{ok:true, deleted:false}` after. Another venue's key gets the same answer as for a photo that does not exist |
 | `GET/POST /u/:id/:hash?t=` | signed token | unsubscribe confirm / do |
 | `GET /api/v1/venues/:id/optins.csv` | venue admin key or `ADMIN_KEY` | marketing opt-ins only |
 | `POST /api/v1/venues/:id/purge` `{all:true}` or `{olderThanDays}` or `{sessionIds}` | admin key | staff erasure |

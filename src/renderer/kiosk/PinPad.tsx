@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_SETTINGS } from '../../shared/types'
 import { Icon } from '../theme/Icon'
 
@@ -14,6 +14,15 @@ export default function PinPad({ onOk, onCancel }: { onOk: () => void; onCancel:
     if (next === expected) onOk()
     else if (next.length >= expected.length) { setErr('wrong pin'); setTimeout(() => setPin(''), 350) }
   }
+
+  // a laptop has a number row: typing works as well as tapping
+  const keys = useRef<(k: string) => void>(() => {})
+  keys.current = k => { if (/^\d$/.test(k)) void press(k); else if (k === 'Backspace') { setPin(p => p.slice(0, -1)); setErr('') } else if (k === 'Escape') onCancel() }
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if (/^\d$/.test(e.key) || e.key === 'Backspace' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); keys.current(e.key) } }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [])
 
   return (
     <div className="pin-wrap" onPointerDown={e => e.target === e.currentTarget && onCancel()}>

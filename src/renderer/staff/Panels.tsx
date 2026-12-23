@@ -1,14 +1,39 @@
-// Staff console panels: scene strip, queue, detail drawer, help overlay.
-import { useEffect, useRef, useState, type RefObject } from 'react'
-import type { BackgroundScene, Exhibit, FrameOverlay } from '../../shared/types'
+// Staff console panels: status chip, scene strip, today's list, dialogs, help.
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import type { BackgroundScene, Exhibit } from '../../shared/types'
 import { assetUrl } from '../kiosk/assets'
-import { clockLabel, itemStatus, keyLabel } from './staffLogic'
+import { clockLabel, itemStatus, keyLabel, notPrinted, type QueueView } from './staffLogic'
 import type { Item } from './pipeline'
-import { Icon } from '../theme/Icon'
+import { Icon, type IconName } from '../theme/Icon'
 
-export function Chip({ item }: { item: Pick<Item, 'busy' | 'status' | 'failed' | 'printed' | 'sharing'> }) {
+export function Chip({ item }: { item: Pick<Item, 'busy' | 'status' | 'failed' | 'printed' | 'pdfs' | 'print' | 'sharing' | 'practice'> }) {
   const s = itemStatus(item)
   return <span className={`st-chip tone-${s.tone}`} data-status={s.key}>{s.tone === 'busy' && <i className="st-spin" aria-hidden="true" />}{s.label}</span>
+}
+
+export function Toggle({ label, hint, on, onChange, icon, disabled }: { label: string; hint?: string; on: boolean; onChange(v: boolean): void; icon?: IconName; disabled?: boolean }) {
+  return (
+    <button className={`st-li st-toggle${on ? ' on' : ''}`} role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)} title={hint}>
+      {icon && <Icon name={icon} />}
+      <span className="st-li-text">{label}{hint && <small>{hint}</small>}</span>
+      <i className="st-switch" aria-hidden="true" />
+    </button>
+  )
+}
+
+/** a dialog over the console: closes with esc (handled by the console) or a tap outside */
+export function Modal({ title, onClose, wide, children, foot }: { title: ReactNode; onClose(): void; wide?: boolean; children: ReactNode; foot?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => { ref.current?.focus() }, [])
+  return (
+    <div className="st-modal" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} onPointerDown={e => e.target === e.currentTarget && onClose()}>
+      <div className={`st-modal-card${wide ? ' wide' : ''}`} ref={ref} tabIndex={-1}>
+        <header className="st-modal-head"><h2>{title}</h2><button className="st-btn ghost sm" onClick={onClose} aria-label="close (esc)"><Icon name="close" size={18} /> close</button></header>
+        <div className="st-modal-body">{children}</div>
+        {foot && <footer className="st-modal-foot">{foot}</footer>}
+      </div>
+    </div>
+  )
 }
 
 // ─── scenes ───
@@ -18,11 +43,14 @@ function SceneThumb({ scene }: { scene: BackgroundScene }) {
   return src ? <img src={src} alt="" draggable={false} /> : <span className="st-ph" />
 }
 
-export function SceneStrip({ scenes, categories, category, onCategory, selectedId, onSelect, numbered = true, title, exhibit }: {
+export function SceneStrip({ scenes, categories, category, onCategory, selectedId, onSelect, numbered = true, title, exhibit, extra, adding }: {
   scenes: BackgroundScene[]; categories: string[]; category: string; onCategory(c: string): void
   selectedId?: string; onSelect(id: string): void; numbered?: boolean; title: string
   /** exhibit switcher (only when the booth has more than one exhibit) */
   exhibit?: { list: Exhibit[]; activeId: string; onChange(id: string): void }
+  extra?: ReactNode
+  /** a tap adds one more picture instead of choosing: scenes show a plus */
+  adding?: boolean
 }) {
   const sel = useRef<HTMLButtonElement>(null)
   useEffect(() => { sel.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [selectedId])
@@ -30,6 +58,7 @@ export function SceneStrip({ scenes, categories, category, onCategory, selectedI
     <section className="st-scenes" aria-label={title}>
       <div className="st-scenes-head">
         <h3 className="im-eyebrow">{title}</h3>
+        {extra}
         {exhibit && (
           <label className="st-exhibit">
             <span className="im-eyebrow">exhibit</span>
@@ -45,31 +74,66 @@ export function SceneStrip({ scenes, categories, category, onCategory, selectedI
         )}
       </div>
       <div className="st-scene-row" role="listbox" aria-label={title}>
-        {scenes.map((s, i) => (
-          <button key={s.id} ref={s.id === selectedId ? sel : undefined} role="option" aria-selected={s.id === selectedId} aria-label={`${s.name}${numbered && i < 9 ? `, key ${i + 1}` : ''}`}
-            className={`st-scene${s.id === selectedId ? ' on' : ''}`} onClick={() => onSelect(s.id)}>
-            <SceneThumb scene={s} />
-            {numbered && i < 9 && <kbd>{i + 1}</kbd>}
-            {s.id === selectedId && <span className="st-scene-check" aria-hidden="true"><Icon name="check" size={14} /></span>}
-            <span className="st-scene-name">{s.name}</span>
-          </button>
-        ))}
-        {scenes.length === 0 && <p className="st-empty">no scenes here yet — add some in admin → scenes</p>}
+        {scenes.map((s, i) => {
+          const on = !adding && s.id === selectedId
+          return (
+            <button key={s.id} ref={on ? sel : undefined} role="option" aria-selected={on} aria-label={`${adding ? 'add ' : ''}${s.name}${numbered && i < 9 ? `, key ${i + 1}` : ''}`}
+              className={`st-scene${on ? ' on' : ''}`} onClick={() => onSelect(s.id)}>
+              <SceneThumb scene={s} />
+              {numbered && i < 9 && <kbd>{i + 1}</kbd>}
+              {on && <span className="st-scene-check" aria-hidden="true"><Icon name="check" size={14} /></span>}
+              {adding && <span className="st-scene-check" aria-hidden="true"><Icon name="plus" size={14} /></span>}
+              <span className="st-scene-name">{s.name}</span>
+            </button>
+          )
+        })}
+        {scenes.length === 0 && <p className="st-empty">no scenes here yet. add some in admin, scenes.</p>}
       </div>
     </section>
   )
 }
 
-// ─── queue ───
-export function QueuePanel({ items, selectedKey, onSelect, query, onQuery, searchRef, ticketLabel, total, nextLabel }: {
-  items: Item[]; selectedKey?: string; onSelect(key: string): void; query: string; onQuery(q: string): void
-  searchRef: RefObject<HTMLInputElement>; ticketLabel(n?: number): string; total: number; nextLabel: string
+// ─── today's list ───
+function QueueRow({ item: i, on, ticket, onSelect, onSeen, scene }: { item: Item; on: boolean; ticket: string; onSelect(): void; onSeen(): void; scene?: string }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const missing = !i.thumb && !!i.compositePath
+  useEffect(() => {
+    const el = ref.current
+    if (!missing || !el || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { onSeen(); io.disconnect() } }, { rootMargin: '200px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [missing]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (on) ref.current?.scrollIntoView({ block: 'nearest' }) }, [on])
+  return (
+    <button ref={ref} className={`st-q-item${on ? ' on' : ''}`} onClick={onSelect} aria-pressed={on} aria-label={`${ticket}${i.label ? ' ' + i.label : ''}, ${clockLabel(i.createdAt)}, ${itemStatus(i).label}`}>
+      <span className="st-q-thumb">{i.thumb ? <img src={i.thumb} alt="" draggable={false} /> : i.failed ? <Icon name="warn" size={22} /> : <i className="st-spin big" aria-hidden="true" />}</span>
+      <span className="st-q-meta">
+        <span className="st-q-top"><b className="st-ticket">{ticket}</b><span className="st-dim">{clockLabel(i.createdAt)}</span></span>
+        {(i.label || scene) && <span className="st-q-label">{i.label || scene}</span>}
+        <Chip item={i} />
+      </span>
+    </button>
+  )
+}
+
+export function QueuePanel({ items, all, view, onView, selectedKey, onSelect, query, onQuery, searchRef, ticketOf, sceneName, nextLabel, onSeen, onPrintAll }: {
+  /** what is listed now, and everything from today */
+  items: Item[]; all: Item[]; view: QueueView; onView(v: QueueView): void
+  selectedKey?: string; onSelect(key: string): void; query: string; onQuery(q: string): void
+  searchRef: RefObject<HTMLInputElement>; ticketOf(i: Item): string; sceneName(id: string): string | undefined; nextLabel: string
+  onSeen(key: string): void; onPrintAll(keys: string[]): void
 }) {
+  const [sure, setSure] = useState(false)
+  const todo = all.filter(notPrinted), bad = all.filter(i => i.failed).length, groups = all.filter(i => !i.variantOf && !i.practice).length
+  const sheets = items.filter(notPrinted).reduce((n, i) => n + i.copies, 0)
+  useEffect(() => { setSure(false) }, [view, items.length])
+  useEffect(() => { if (view === 'problems' && !bad || view === 'todo' && !todo.length) onView('all') }, [view, bad, todo.length]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <aside className="st-queue" aria-label="today's captures">
       <div className="st-queue-head">
-        <div className="st-stat"><span className="im-eyebrow">today</span><b>{total}</b></div>
-        <div className="st-stat end"><span className="im-eyebrow">next ticket</span><b className="st-ticket">{nextLabel}</b></div>
+        <div className="st-stat"><span className="im-eyebrow">groups today</span><b>{groups}</b></div>
+        <div className="st-stat end"><span className="im-eyebrow">next ticket</span><b className={`st-ticket${nextLabel.length > 6 ? ' sm' : ''}`}>{nextLabel}</b></div>
       </div>
       <label className="st-search">
         <span className="sr-only">find a ticket number or name</span>
@@ -77,150 +141,53 @@ export function QueuePanel({ items, selectedKey, onSelect, query, onQuery, searc
         <input ref={searchRef} type="search" inputMode="search" placeholder="find a ticket  (f)" value={query} onChange={e => onQuery(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && items[0]) { e.preventDefault(); onSelect(items[0].key) } }} />
       </label>
+      {(todo.length > 0 || bad > 0) && (
+        <div className="st-views" role="group" aria-label="show">
+          <button aria-pressed={view === 'all'} onClick={() => onView('all')}>all</button>
+          {todo.length > 0 && <button aria-pressed={view === 'todo'} onClick={() => onView('todo')}>not printed <b>{todo.length}</b></button>}
+          {bad > 0 && <button className="bad" aria-pressed={view === 'problems'} onClick={() => onView('problems')}>problems <b>{bad}</b></button>}
+        </div>
+      )}
+      {view === 'todo' && items.length > 0 && (
+        <div className="st-printall">
+          {sure
+            ? <><span role="alert">print {items.length} {items.length === 1 ? 'photo' : 'photos'}, {sheets} {sheets === 1 ? 'sheet' : 'sheets'}?</span>
+              <button className="st-btn sm" onClick={() => { onPrintAll([...items].reverse().map(i => i.key)); onView('all') }}>yes, print</button>
+              <button className="st-btn ghost sm" onClick={() => setSure(false)}>no</button></>
+            : <button className="st-btn ghost sm" onClick={() => setSure(true)}><Icon name="printer" size={18} /> print all {items.length}</button>}
+        </div>
+      )}
       <ul className="st-q-list">
         {items.map(i => (
-          <li key={i.key}>
-            <button className={`st-q-item${i.key === selectedKey ? ' on' : ''}`} onClick={() => onSelect(i.key)} aria-pressed={i.key === selectedKey}
-              aria-label={`${ticketLabel(i.ticket)}${i.label ? ' ' + i.label : ''}, ${clockLabel(i.createdAt)}, ${itemStatus(i).label}`}>
-              <span className="st-q-thumb">{i.thumb ? <img src={i.thumb} alt="" draggable={false} /> : <i className="st-spin big" aria-hidden="true" />}</span>
-              <span className="st-q-meta">
-                <span className="st-q-top"><b className="st-ticket">{ticketLabel(i.ticket)}</b><span className="st-dim">{clockLabel(i.createdAt)}</span></span>
-                {i.label && <span className="st-q-label">{i.label}</span>}
-                <Chip item={i} />
-              </span>
-            </button>
-          </li>
+          <li key={i.key}><QueueRow item={i} on={i.key === selectedKey} ticket={ticketOf(i)} scene={sceneName(i.sceneId)} onSelect={() => onSelect(i.key)} onSeen={() => onSeen(i.key)} /></li>
         ))}
-        {items.length === 0 && <li className="st-empty">{total ? 'nothing matches that search' : 'no captures yet — line up the first group and press capture'}</li>}
+        {items.length === 0 && <li className="st-empty">{all.length ? 'nothing matches that search' : 'no captures yet. line up the first group and press capture.'}</li>}
       </ul>
     </aside>
   )
 }
 
-// ─── detail drawer ───
-export function DetailPanel({ item, scenes, categories, category, onCategory, frames, ticketLabel, onClose, onScene, onFrame, onBest, onLabel, onCopies, onPrint, onRetry, onRetake, onDelete, loadFull, loadShots }: {
-  item: Item; scenes: BackgroundScene[]; categories: string[]; category: string; onCategory(c: string): void; frames: FrameOverlay[]
-  ticketLabel(n?: number): string; onClose(): void
-  onScene(id: string): void; onFrame(id: string | null): void; onBest(n: number): void; onLabel(s: string): void; onCopies(n: number): void
-  onPrint(): void; onRetry(): void; onRetake(): void; onDelete(): void
-  loadFull(): Promise<string | undefined>; loadShots(): void
-}) {
-  const [full, setFull] = useState<string>()
-  const [confirm, setConfirm] = useState(false)
-  const [label, setLabel] = useState(item.label)
-  const closeRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => { setLabel(item.label); setConfirm(false); setFull(undefined) }, [item.key])
-  useEffect(() => { closeRef.current?.focus() }, [item.key])
-  useEffect(() => { loadShots() }, [item.key]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    let d = false
-    if (item.busy || !item.compositePath) return
-    loadFull().then(u => { if (!d && u) setFull(u) })
-    return () => { d = true }
-  }, [item.key, item.compositePath, item.thumb]) // eslint-disable-line react-hooks/exhaustive-deps
-  const shotThumbs = item.shots.map((s, n) => ({ n, thumb: s.thumb }))
-  const canPrint = !!item.compositePath && !item.busy
-  return (
-    <section className="st-detail" aria-label={`details for ${ticketLabel(item.ticket)}`}>
-      <header className="st-detail-head">
-        <h2><span className="st-ticket">{ticketLabel(item.ticket)}</span> <span className="st-dim">{clockLabel(item.createdAt)}</span></h2>
-        <Chip item={item} />
-        <button ref={closeRef} className="st-btn ghost sm" onClick={onClose} aria-label="close details (esc)"><Icon name="close" size={18} /> close <kbd>esc</kbd></button>
-      </header>
-      <div className="st-detail-body">
-        <div className="st-sheet" aria-live="polite">
-          {(full || item.thumb) ? <img src={full ?? item.thumb} alt={`print for ${ticketLabel(item.ticket)}`} /> : <div className="st-sheet-empty"><i className="st-spin big" aria-hidden="true" />building the picture…</div>}
-          {item.busy === 'processing' && <div className="st-sheet-busy"><i className="st-spin big" aria-hidden="true" />updating…</div>}
-        </div>
-        <div className="st-detail-side">
-         <div className="st-detail-scroll">
-          {item.failed && (
-            <div className="st-fail" role="alert">
-              <b>{item.failed.stage === 'print' ? "that didn't print" : "that didn't finish"}</b>
-              <span>{item.failed.msg}</span>
-              <button className="st-btn" onClick={onRetry}>retry</button>
-            </div>
-          )}
-          <div className="st-row">
-            <button className="st-btn big" onClick={onPrint} disabled={!canPrint}><Icon name="printer" size={24} /> {item.printed > 0 ? 'reprint' : 'print'} {item.copies > 1 ? `${item.copies} copies` : ''} <kbd>p</kbd></button>
-            <div className="st-stepper" role="group" aria-label="copies">
-              <button aria-label="fewer copies" onClick={() => onCopies(item.copies - 1)} disabled={item.copies <= 1}>−</button>
-              <b aria-live="polite">{item.copies}</b>
-              <button aria-label="more copies" onClick={() => onCopies(item.copies + 1)} disabled={item.copies >= 10}>+</button>
-            </div>
-          </div>
-          <label className="st-field">
-            <span className="im-eyebrow">name or note</span>
-            <input type="text" value={label} maxLength={40} placeholder="e.g. smith family" onChange={e => setLabel(e.target.value)}
-              onBlur={() => label !== item.label && onLabel(label.trim())}
-              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
-          </label>
-          {item.shots.length > 1 && (
-            <div className="st-burst" role="group" aria-label="pick the best frame">
-              <span className="im-eyebrow">pick the best shot — nobody blinking</span>
-              <div className="st-burst-row">
-                {shotThumbs.map(s => (
-                  <button key={s.n} className={`st-shot${item.best === s.n ? ' on' : ''}`} aria-pressed={item.best === s.n} aria-label={`frame ${s.n + 1}${item.best === s.n ? ', chosen' : ''}`} onClick={() => onBest(s.n)}>
-                    {s.thumb ? <img src={s.thumb} alt="" draggable={false} /> : <span className="st-ph" />}
-                    <em>{item.best === s.n ? 'best' : s.n + 1}</em>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <SceneStrip scenes={scenes} categories={category === 'all' ? [] : categories} category={category} onCategory={onCategory} selectedId={item.sceneId} onSelect={onScene} title="change scene (1–9)" />
-          {frames.length > 0 && (
-            <div className="st-group">
-              <span className="im-eyebrow">frame</span>
-              <div className="st-seg" role="group" aria-label="frame">
-                <button aria-pressed={!item.frameId} onClick={() => onFrame(null)}>none</button>
-                {frames.map(f => <button key={f.id} aria-pressed={item.frameId === f.id} onClick={() => onFrame(f.id)}>{f.name}</button>)}
-              </div>
-            </div>
-          )}
-         </div>
-          <div className="st-row end st-detail-foot">
-            {!confirm ? (<>
-              <button className="st-btn ghost" onClick={onRetake}><Icon name="retake" size={18} /> retake <kbd>r</kbd></button>
-              <button className="st-btn ghost danger" onClick={() => setConfirm(true)}><Icon name="trash" size={18} /> delete</button>
-            </>) : (<>
-              <span className="st-confirm" role="alert">delete {ticketLabel(item.ticket)}?</span>
-              <button className="st-btn danger" onClick={onDelete}>yes, delete</button>
-              <button className="st-btn ghost" onClick={() => setConfirm(false)}>keep it</button>
-            </>)}
-          </div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
 // ─── help ───
 export function HelpOverlay({ captureKey, onClose }: { captureKey: string; onClose(): void }) {
-  const ref = useRef<HTMLButtonElement>(null)
-  useEffect(() => { ref.current?.focus() }, [])
   const rows: [string, string, string][] = [
     [keyLabel(captureKey), 'capture the group', 'big capture button'],
     ['1 – 9', 'pick a scene', 'tap a scene'],
-    ['← →', 'previous / next scene', 'scroll the scene strip'],
-    ['p', 'print the selected capture', 'print button in details'],
-    ['r', 'retake the last capture', 'retake in details'],
-    ['[  ]', 'previous / next capture in the list', 'tap a capture'],
+    ['← →', 'previous / next scene', 'swipe the scene strip'],
+    ['p', 'print the selected photo, or the last one', 'print button'],
+    ['r', 'take the selected or last photo again (keeps its number)', 'retake button'],
+    ['[  ]', 'previous / next photo in the list', 'tap a photo'],
     ['f', 'find a ticket number', 'tap the search box'],
-    ['esc', 'close details, cancel a countdown', 'close button'],
-    ['?', 'this help', '? button in the top bar']
+    ['b', 'booth check', 'camera or printer button at the top'],
+    ['t', 'today’s numbers', 'today button at the top'],
+    ['esc', 'close what is open, stop a countdown', 'close button']
   ]
   return (
-    <div className="st-modal" role="dialog" aria-modal="true" aria-label="keyboard shortcuts" onPointerDown={e => e.target === e.currentTarget && onClose()}>
-      <div className="st-modal-card">
-        <h2>shortcuts</h2>
-        <table>
-          <thead><tr><th scope="col">key</th><th scope="col">does</th><th scope="col">touch</th></tr></thead>
-          <tbody>{rows.map(([k, a, t]) => <tr key={a}><td><kbd>{k}</kbd></td><td>{a}</td><td className="st-dim">{t}</td></tr>)}</tbody>
-        </table>
-        <p className="st-dim">a presenter clicker works too — set its button as the capture key in admin → settings.</p>
-        <button ref={ref} className="st-btn" onClick={onClose}>got it</button>
-      </div>
-    </div>
+    <Modal title="shortcuts" onClose={onClose}>
+      <table>
+        <thead><tr><th scope="col">key</th><th scope="col">does</th><th scope="col">touch</th></tr></thead>
+        <tbody>{rows.map(([k, a, t]) => <tr key={a}><td><kbd>{k}</kbd></td><td>{a}</td><td className="st-dim">{t}</td></tr>)}</tbody>
+      </table>
+      <p className="st-dim">a presenter clicker works too. set its button as the capture key in admin, settings.</p>
+    </Modal>
   )
 }

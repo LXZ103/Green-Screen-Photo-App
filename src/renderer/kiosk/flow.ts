@@ -118,3 +118,17 @@ export function flowReducer(s: FlowState, a: FlowAction): FlowState {
       return s
   }
 }
+
+/** where a print really is: 'sending' until the print queue has it, then exactly what the queue reports */
+export type PrintStage = 'sending' | 'queued' | 'printing' | 'retrying'
+
+/** what the guest reads at each real step, and how far along the three steps (sent, printing, in the tray) that is */
+export function printProgress(stage: PrintStage, copies: number): { step: 1 | 2; title: string; text: string } {
+  const what = copies > 1 ? `${copies} copies` : 'your photo'
+  switch (stage) {
+    case 'sending': return { step: 1, title: `sending ${what} to the printer`, text: 'one moment' }
+    case 'queued': return { step: 1, title: `${what} ${copies > 1 ? 'are' : 'is'} next in line`, text: 'the printer is finishing the one before yours' }
+    case 'retrying': return { step: 2, title: `printing ${what}`, text: 'the printer needed a second try. still on it' }
+    default: return { step: 2, title: `printing ${what}`, text: 'hang tight, it will be in the tray in a moment' }
+  }
+}

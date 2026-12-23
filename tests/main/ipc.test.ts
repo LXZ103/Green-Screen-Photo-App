@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
-import { CH } from '../../src/main/channels'
+import { CH, EVENT_CHANNELS } from '../../src/main/channels'
 import { buildHandlers, registerIpc } from '../../src/main/ipc'
 import { createServices } from '../../src/main/services'
 import { AiCutout, chromaMatte, findModel } from '../../src/main/ai/cutout'
@@ -13,7 +13,7 @@ describe('ipc handlers', () => {
     const sv = createServices({ dataDir: d, dslr: [] })
     try {
       const h = buildHandlers(sv)
-      const chans = Object.values(CH).filter(c => c !== CH.printerStatus)
+      const chans = Object.values(CH).filter(c => !EVENT_CHANNELS.includes(c))
       for (const c of Object.values(CH)) expect(c).toMatch(/^booth:[a-z]+:[A-Za-z]+$/)
       expect(Object.keys(h).sort()).toEqual([...chans].sort())
       const s = await h[CH.sessionStart]() as { id: string }

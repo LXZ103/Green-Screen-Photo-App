@@ -1,6 +1,7 @@
 # imagine booth — roadmap to pro green-screen parity
 
 _Written 2026-12-08, together with the keyer rebuild and the UI redesign on branch `redesign-and-pro-key`.
+Brought up to date 2026-12-22 after the staff build-out on branch `staff-booth-build-out`.
 Companion to `PROJECT-STATE.md` (backlog) and `TEST-PLAN.md` (hardware checks)._
 
 Benchmarks: the event green-screen tools photographers actually use — **Darkroom Booth**, **Breeze (Remote Pro)**,
@@ -13,25 +14,25 @@ quality claims as marketing. None of them publishes how its keyer handles spill,
 |---|---|---|
 | Green-screen replacement with your own backgrounds | all four | **yes** |
 | Keyer that copes with real lighting (falloff, shadows, spill, dark clothes, hair) | claimed, not documented | **yes, as of this branch** (see "Keying" below) |
-| Separate settings for flash vs continuous light | Breeze | no: one calibration |
+| Separate settings for flash vs continuous light | Breeze | **yes** — saved green-screen settings ("morning", "evening event"), switched in the booth check |
 | Blue (and red) backdrops | Breeze (blue), PictureMe (red) | green + blue; red no |
 | AI background removal (no green screen) | Breeze, LumaBooth, PictureMe | **yes** (u2netp on device; "hybrid" mode cleans up chroma leftovers) |
-| Live composite on screen while posing | Darkroom, Breeze | webcam only; **no DSLR live view** |
+| Live composite on screen while posing | Darkroom, Breeze | **yes** — guests are shown on the scene's floor at their finished size, on the staff screen and the guest screen. Webcam, or the DSLR's own live view (digiCamControl web server, gphoto2); DSLR live view not yet tried on a real camera |
 | Guest picks the background | Breeze, LumaBooth | **yes** (kiosk picker; staff scene strip; change after capture) |
-| Event / exhibit profiles (switch the whole backdrop set) | Darkroom, Breeze | **yes** — exhibit packs: switch in admin or the staff console, folder import or drop-in folder, auto-trim of crop marks, landscape photos, `exhibit.json` placement (`EXHIBITS.md`) |
+| Event / exhibit profiles (switch the whole backdrop set) | Darkroom, Breeze | **yes** — exhibit packs: switch in admin or the staff console, folder import or drop-in folder, zip export/import, auto-trim of crop marks, landscape photos, `exhibit.json` placement (`EXHIBITS.md`). **Comes with photo backdrops for 24 of Imagine's exhibitions and a general set (77 in all)** |
 | Burst with keying | Darkroom | **yes** (burst of 3, pick the best) |
-| PNG overlays / foreground layers | Breeze, PictureMe | whole-sheet frames only; **no per-scene foreground** |
-| Auto placement/scale by face | PictureMe | manual per scene (feet position + size) |
+| PNG overlays / foreground layers | Breeze, PictureMe | **yes** — whole-sheet frames, and a per-scene layer in front of the guests (`wall.front.png` next to `wall.jpg`) |
+| Auto placement/scale by face | PictureMe | **yes, without face recognition** — the cut-out's own outline sets size and position, so every group stands on the scene's floor at a similar size wherever they stood; a soft ground shadow, the scene's light on their edges and a colour match blend them in |
 | Transparent PNG export | Breeze | no |
-| Print templates (visual editor, many sizes) | Darkroom, Breeze, LumaBooth | fixed layouts (4x6, 2x6 strip, 4-up) with options; no editor |
-| Direct dye-sub printing | Darkroom, Breeze, LumaBooth | via the OS driver (DNP/Mitsubishi/HiTi); untested on real printers |
-| Hot folder (any camera app drops JPEGs in) | Breeze (PictureMe is folder-based) | no |
+| Print templates (visual editor, many sizes) | Darkroom, Breeze, LumaBooth | fixed layouts (4x6, 2x6 strip, 4-up) with options, plus **designer-made artwork** (a sheet-sized PNG with see-through windows; the photo windows are found automatically); no visual editor |
+| Direct dye-sub printing | Darkroom, Breeze, LumaBooth | via the OS driver (DNP/Mitsubishi/HiTi), with printer health in plain words, a test page and a paper counter; untested on real printers |
+| Hot folder (any camera app drops JPEGs in) | Breeze (PictureMe is folder-based) | **yes** — untested with real tethering software |
 | QR / email / gallery sharing | Darkroom, Breeze, LumaBooth | **built** (QR on print + screen, email, gallery); cloud backend not deployed |
 | SMS | Darkroom, Breeze, LumaBooth | skipped on purpose (per-message cost; QR covers it) |
 | Surveys / lead capture | Darkroom, Breeze, LumaBooth | email opt-in only |
 | GIF / boomerang with keyed background | Darkroom, Breeze, LumaBooth | no |
-| Payments / packages | LumaBooth (cashless), Breeze (add-on) | no |
-| Staff queue with ticket numbers and a second guest screen | not mentioned on the pages read | **yes** — our edge for museums |
+| Payments / packages | LumaBooth (cashless), Breeze (add-on) | packages and prices at the counter, "sold" on the ticket, end-of-day totals and a spreadsheet; no card reader |
+| Staff queue with ticket numbers and a second guest screen | not mentioned on the pages read | **yes** — our edge for museums. Plus a start-of-day booth check, practice mode, plain-words trouble messages that recover by themselves, and an end-of-day summary |
 
 ## Keying (done on this branch)
 
@@ -65,31 +66,31 @@ Known limits: a sheer, evenly see-through fabric (a veil) reads as solid; strong
 
 ## What to build next (priority order)
 
+Built since this list was first written (2026-12-08): DSLR live view, hot folder input, lighting profiles, per-scene foreground
+layers with ground shadow and light wrap, a second scene for the same photo, packages with an end-of-day report, placement by
+the cut-out's outline, colour match to the scene, designer-made print artwork, and photo backdrops for Imagine's exhibitions.
+None of the camera and printer paths has been tried on real gear yet.
+
 **P0 — needed for real events**
 1. **Hardware test pass** (`TEST-PLAN.md`): owner's camera + printer + lights, and a dozen real guests. Everything below assumes it.
-2. **DSLR live view.** The pro tools show the composite while people pose. Cheapest: an HDMI capture dongle (it appears as a webcam,
-   so the existing webcam preview can show it while the DSLR still takes the photo; needs a small "preview source" setting). Native: gphoto2 `--capture-movie`/preview frames and digiCamControl live view behind
-   `CameraDriver.liveFrame` (already in the contract).
-3. **Hot folder input.** Watch a folder and treat each new JPEG as a capture. Lets any tethering app (EOS Utility, digiCamControl,
-   Lightroom) or a photographer's own workflow feed the booth; the most robust DSLR path on Windows.
-4. **Lighting profiles.** Save the calibration per setup (flash / continuous / venue A / venue B) and switch in one tap.
-5. **Per-scene foreground layers + contact shadow + light wrap.** A dinosaur claw or a railing *in front of* the guest, a soft
-   shadow under the feet and the scene's light bleeding onto the edges are what make a composite look real instead of pasted.
+   It is also the first real test of DSLR live view, the hot folder and the print path.
+2. **The exhibitions' own artwork** where it exists (the five licensed Banksy backdrops, any key art Imagine supplies), dropped in
+   beside or in place of the generated backdrops.
+3. **Sharing switched on**: deploy `cloud/`, create a venue key, send one real email (needs the owner's Cloudflare and email accounts).
 
 **P1 — sells more, saves staff time**
-6. **One capture, several scenes** — guest picks two or three worlds, prints or buys each.
-7. **Packages and payments at the counter** — price list, "paid" on the ticket, end-of-day sales report. (Card readers later.)
-8. **Transparent PNG + original capture export** for retouching or other products.
-9. **Visual print-template editor** — drag logo, QR, text, photo boxes; save per event.
-10. **Animated GIF / boomerang** with the keyed background, delivered by QR.
+4. **Card payments** at the counter (today: prices and "sold", money handled elsewhere).
+5. **Transparent PNG + original capture export** for retouching or other products.
+6. **Visual print-template editor** — drag logo, QR, text, photo boxes; save per event.
+7. **Animated GIF / boomerang** with the keyed background, delivered by QR.
+8. **Kiosk pose screen at the finished placement** (it shows guests as a mirror today; the review and preview are exact).
 
 **P2 — polish and edge cases**
-11. **Better no-green-screen AI**: swap u2netp for a portrait matting model with finer hair (e.g. MODNet; confirm the weights'
+9. **Better no-green-screen AI**: swap u2netp for a portrait matting model with finer hair (e.g. MODNet; confirm the weights'
    licence is permissive before shipping); keep it on device.
-12. **Face-aware placement**: scale and place each guest consistently (kids vs adults) using a face box.
-13. **Colour-match the subject to the scene** (white balance / grade toward the background).
-14. **Clean-plate (difference) key** for the grey-screen request: shoot the empty backdrop once, key by difference, refine with AI.
-15. **Surveys / lead capture** beyond the email opt-in.
+10. **Clean-plate (difference) key** for the grey-screen request: shoot the empty backdrop once, key by difference, refine with AI.
+11. **Surveys / lead capture** beyond the email opt-in.
+12. **Code signing** for the Windows and Mac installers (paid certificates).
 
 ## Sources (vendor pages; read 2026-12)
 - Darkroom Booth: https://imagingspectrum.com/products/darkroom-booth-3-software and https://imagingspectrum.com/blogs/blog/not-all-green-screen-software-is-created-equal

@@ -13,3 +13,13 @@ to the exhibit, and this repository is public. Put the images next to this `exhi
 
 Install on a booth: copy this folder with the five images to `<data>/exhibits/Banksy/` (see `docs/EXHIBITS.md`),
 or use **admin → scenes → import folder**. Then press **show this exhibit to guests**.
+
+## With the built-in Banksy set
+
+The app already comes with a **Banksy** exhibit of ten generated backdrops (street walls, a tunnel, a rooftop, a lock-up studio).
+They are in the spirit of the show and copy none of the artist's works. Because this folder's exhibit has the same name, its five
+backdrops **join that exhibit**: staff see fifteen, the five licensed ones listed after the built-in ten.
+
+If the exhibition wants only its own artwork on prints, switch the ten built-in backdrops off in **admin → scenes**, one by one.
+They stay off after app updates. Do not remove the whole Banksy exhibit for this: that takes the five licensed backdrops out of
+the list as well (admin can bring the exhibit back).

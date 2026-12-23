@@ -24,13 +24,17 @@ export interface EmailRequest { shareId: string; email: string; consent: boolean
 
 interface Job {
   id: string
-  kind: 'upload' | 'email'
+  kind: 'upload' | 'email' | 'delete'
   shareId: string
   sessionId?: string
   filePath?: string
   meta?: UploadMeta
   email?: { email: string; consent: boolean; marketingOptIn: boolean }
   stage: 'session' | 'image' | 'thumb'
+  /** the picture changed while it was being sent: send it once more */
+  again?: boolean
+  /** the photo was deleted at the booth while this was on its way: finish quietly, never try again */
+  dropped?: boolean
   attempts: number
   nextAttemptAt: number
   status: 'pending' | 'failed'
@@ -48,12 +52,15 @@ export interface ShareQueueOptions {
   baseDelayMs?: number
   maxDelayMs?: number
   giveUpAfterMs?: number
+  /** jobs of a kind that must wait for now (sharing is switched off: nothing new goes up, but photos are still taken down) */
+  hold?: (kind: Job['kind']) => boolean
 }
 export interface QueueStatus { pending: number; failed: number; total: number; busy: boolean }
 
 export type ShareQueueEvents = {
   uploaded: [{ shareId: string; sessionId?: string; guestUrl: string }]
   'email-sent': [{ shareId: string }]
+  deleted: [{ shareId: string }]
   retry: [{ jobId: string; kind: Job['kind']; attempts: number; delayMs: number; error: string }]
   failed: [{ jobId: string; kind: Job['kind']; shareId: string; error: string }]
   status: [QueueStatus]
@@ -76,6 +83,7 @@ export class ShareQueue {
   private started?: Promise<void>
   private timer?: ReturnType<typeof setTimeout>
   private running = false
+  private current?: Job
   private stopped = false
   private writeChain: Promise<void> = Promise.resolve()
 
@@ -103,6 +111,7 @@ export class ShareQueue {
         const s = JSON.parse(await this.fs.readText(this.file)) as State
         if (s?.version === 1 && Array.isArray(s.jobs)) loaded = s.jobs
       } catch { /* no file yet / corrupt: start empty */ }
+      loaded = loaded.filter((j) => !j.dropped) // deleted while it was being sent, then the booth closed: it must not go out now
       for (const j of loaded) if (j.status === 'pending') j.nextAttemptAt = 0 // fresh process: try right away
       const have = new Set(this.jobs.map((j) => j.id))
       this.jobs = [...loaded.filter((j) => !have.has(j.id)), ...this.jobs]
@@ -125,7 +134,11 @@ export class ShareQueue {
   /** Queue a composite for upload. guestUrl is final immediately: print the QR now. */
   enqueueUpload(p: { sessionId: string; filePath: string; meta?: UploadMeta; shareId?: string }): { guestUrl: string; shareId: string } {
     const existing = this.jobs.find((j) => j.kind === 'upload' && j.sessionId === p.sessionId && j.filePath === p.filePath)
-    if (existing) return { guestUrl: this.opts.client.guestUrl(existing.shareId), shareId: existing.shareId }
+    if (existing) {
+      if (this.current === existing) existing.again = true
+      else if (existing.stage === 'thumb') existing.stage = 'image'
+      return { guestUrl: this.opts.client.guestUrl(existing.shareId), shareId: existing.shareId }
+    }
     if (p.shareId !== undefined && !SHARE_ID_RE.test(p.shareId)) throw new Error('invalid shareId')
     const shareId = p.shareId ?? newShareId()
     this.add({ kind: 'upload', shareId, sessionId: p.sessionId, filePath: p.filePath, meta: p.meta ?? {}, stage: 'session' })
@@ -137,6 +150,29 @@ export class ShareQueue {
     if (!p.consent) return { queued: false }
     this.add({ kind: 'email', shareId: p.shareId, email: { email: p.email, consent: true, marketingOptIn: !!p.marketingOptIn }, stage: 'session' })
     return { queued: true }
+  }
+
+  /**
+   * The booth deleted this photo: nothing about it goes out any more. What is waiting is taken off the list; what is being sent
+   * this very moment is left to finish or fail, and is not tried again either way.
+   */
+  drop(shareId: string): void {
+    const cur = this.current
+    this.jobs = this.jobs.filter((j) => j.shareId !== shareId || j === cur)
+    if (cur && cur.shareId === shareId && cur.kind !== 'delete') cur.dropped = true
+    this.persist(); this.emitStatus()
+  }
+
+  /** The booth deleted this photo: drop whatever is still waiting to go out and take the online copy down. */
+  enqueueDelete(shareId: string): void {
+    this.drop(shareId)
+    this.add({ kind: 'delete', shareId, stage: 'session' })
+  }
+
+  /** What `hold` answers has changed (sharing was switched on or off): look at the list again, without waiting out old delays. */
+  poke(): void {
+    for (const j of this.jobs) if (j.status === 'pending') j.nextAttemptAt = 0
+    this.schedule()
   }
 
   /** Put permanently-failed jobs back in the queue (e.g. after fixing the API key). */
@@ -167,6 +203,7 @@ export class ShareQueue {
 
   private runnable(j: Job): boolean {
     if (j.status !== 'pending') return false
+    if (this.opts.hold?.(j.kind)) return false
     if (j.kind === 'email') {
       const up = this.jobs.find((u) => u.kind === 'upload' && u.shareId === j.shareId)
       if (up) return false // wait until the photo is on the server
@@ -195,7 +232,8 @@ export class ShareQueue {
         this.failOrphanEmails()
         const j = this.jobs.find((x) => this.runnable(x) && x.nextAttemptAt <= this.now())
         if (!j) break
-        await this.run(j)
+        this.current = j
+        try { await this.run(j) } finally { this.current = undefined }
       }
     } finally {
       this.running = false
@@ -224,18 +262,24 @@ export class ShareQueue {
   private async run(j: Job) {
     try {
       if (j.kind === 'upload') await this.runUpload(j)
-      else {
+      else if (j.kind === 'delete') {
+        await this.opts.client.deleteSession(j.shareId)
+        this.remove(j)
+        this.emit('deleted', { shareId: j.shareId })
+      } else {
         await this.opts.client.sendEmail(j.shareId, j.email!)
         this.remove(j)
-        this.emit('email-sent', { shareId: j.shareId })
+        if (!j.dropped) this.emit('email-sent', { shareId: j.shareId })
       }
     } catch (e) {
+      if (j.dropped) { this.remove(j); return } // the photo was deleted meanwhile: the delete that follows cleans up, and this never runs again
       const he = e instanceof ShareHttpError ? e : null
       const msg = e instanceof Error ? e.message : String(e)
       const missingFile = (e as NodeJS.ErrnoException)?.code === 'ENOENT'
-      // 404 on image/email = server lost/not yet created the session: restart from stage 1
-      const recoverable404 = he?.status === 404
-      if (recoverable404 && j.kind === 'upload') j.stage = 'session'
+      // 404 on an upload = the server lost or never made the session: start again from stage 1.
+      // 404 on an email = the photo is no longer online (the guest deleted it, or it expired): there is nothing to send
+      const recoverable404 = he?.status === 404 && j.kind === 'upload'
+      if (recoverable404) j.stage = 'session'
       const retryable = !missingFile && (he ? he.retryable || recoverable404 : false)
       if (!retryable || this.now() - j.createdAt > this.giveUp) { this.fail(j, msg); return }
       j.attempts++
@@ -249,25 +293,31 @@ export class ShareQueue {
     }
   }
 
-  private async runUpload(j: Job) {
+  private async runUpload(j: Job): Promise<void> {
     const c = this.opts.client
     if (j.stage === 'session') {
       const r = await c.createSession({ id: j.shareId, createdAt: j.meta?.createdAt ?? j.createdAt, scene: j.meta?.scene, layout: j.meta?.layout })
       if (r.id !== j.shareId) throw new ShareHttpError(409, 'id_mismatch', 'server did not accept the proposed id')
       j.stage = 'image'; this.persist()
     }
+    // deleted at the booth while this was going out: stop here, send nothing more. the delete job behind it takes down what arrived
+    if (j.dropped) { this.remove(j); return }
     if (j.stage === 'image') {
       const bytes = await this.fs.readFile(j.filePath!)
+      if (j.dropped) { this.remove(j); return }
       await c.uploadImage(j.shareId, bytes, sniffImageType(bytes) ?? 'image/jpeg')
       j.stage = 'thumb'; this.persist()
     }
+    if (j.dropped) { this.remove(j); return }
     if (j.stage === 'thumb') {
       if (j.meta?.thumbPath) {
         let tb: Uint8Array | null = null
         try { tb = await this.fs.readFile(j.meta.thumbPath) } catch { /* thumb is optional */ }
-        if (tb) await c.uploadThumb(j.shareId, tb, sniffImageType(tb) ?? 'image/jpeg')
+        if (tb && !j.dropped) await c.uploadThumb(j.shareId, tb, sniffImageType(tb) ?? 'image/jpeg')
       }
     }
+    if (j.dropped) { this.remove(j); return }
+    if (j.again) { j.again = false; j.stage = 'image'; this.persist(); return this.runUpload(j) }
     this.remove(j)
     this.emit('uploaded', { shareId: j.shareId, sessionId: j.sessionId, guestUrl: c.guestUrl(j.shareId) })
   }

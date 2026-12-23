@@ -1,6 +1,7 @@
 // Pure helpers for the staff operator console (no DOM, no window.booth) — unit tested in tests/staff.
 import { DEFAULT_SETTINGS } from '../../shared/types'
-import type { StaffSettings, Session, BackgroundScene } from '../../shared/types'
+import type { StaffSettings, Session, BackgroundScene, PaperCount, PhotoPackage, PrinterHealth, Sale } from '../../shared/types'
+import { ticketText } from '../../shared/report'
 import type { KeyQuality } from '@core/index'
 
 export const DEFAULT_STAFF: StaffSettings = DEFAULT_SETTINGS.staff as StaffSettings
@@ -44,6 +45,13 @@ export function parseTicketQuery(q: string, prefix = 'A'): number | null {
 export const nextTicketNumber = (stored: number, existing: (number | undefined)[]): number =>
   Math.max(stored, ...existing.map(n => n ?? 0)) + 1
 
+/** what is written on the guest's slip: 'A012', 'A012-2' for a second scene, 'practice' for a trial run */
+export const itemTicket = (i: { ticket?: number; variant?: number; practice?: boolean }, prefix = 'A'): string =>
+  i.practice ? 'practice' : ticketText(i, prefix) || '—'
+/** number for one more scene of the same party: the original is 1 */
+export const nextVariant = (items: { sessionId?: string; variantOf?: string; variant?: number }[], root: string): number =>
+  Math.max(1, ...items.filter(i => i.variantOf === root || i.sessionId === root).map(i => i.variant ?? 1)) + 1
+
 export interface Matchable { ticket?: number; label?: string }
 /** filter the queue by ticket number prefix match ('1' finds 1, 10..19, 100..) or by label text */
 export function filterItems<T extends Matchable>(items: T[], q: string, prefix = 'A'): T[] {
@@ -56,19 +64,80 @@ export function filterItems<T extends Matchable>(items: T[], q: string, prefix =
 }
 
 // ─── item status ───
-export type Busy = 'processing' | 'printing' | null
-export interface StatusInput { busy: Busy; status?: string; failed?: { stage: 'process' | 'print' } | null; printed: number; sharing?: boolean }
-export type StatusKey = 'processing' | 'ready' | 'printing' | 'printed' | 'failed-process' | 'failed-print' | 'uploading'
-export function itemStatus(i: StatusInput): { key: StatusKey; label: string; tone: 'busy' | 'ok' | 'bad' | 'idle' } {
+export type Busy = 'processing' | null
+/** a print job that has not come out yet */
+export interface PrintState { jobId?: string; copies: number; phase: 'queued' | 'printing' | 'retrying' }
+export interface StatusInput {
+  busy: Busy; status?: string; print?: PrintState; failed?: { stage: 'process' | 'print' } | null
+  /** copies so far, and how many of those were only saved as a pdf */
+  printed: number; pdfs?: number; sharing?: boolean
+  /** a trial run: its "print" uses no paper and is saved nowhere */
+  practice?: boolean
+}
+export type StatusKey = 'processing' | 'ready' | 'waiting' | 'printing' | 'retrying' | 'printed' | 'pdf' | 'failed-process' | 'failed-print' | 'uploading'
+export type Tone = 'busy' | 'ok' | 'bad' | 'idle' | 'warn'
+export function itemStatus(i: StatusInput): { key: StatusKey; label: string; tone: Tone } {
   if (i.failed) return i.failed.stage === 'print'
-    ? { key: 'failed-print', label: 'print failed · retry', tone: 'bad' }
-    : { key: 'failed-process', label: 'failed · retry', tone: 'bad' }
+    ? { key: 'failed-print', label: 'didn’t print', tone: 'bad' }
+    : { key: 'failed-process', label: 'needs a retry', tone: 'bad' }
   if (i.busy === 'processing') return { key: 'processing', label: i.status ?? 'processing', tone: 'busy' }
-  if (i.busy === 'printing') return { key: 'printing', label: 'printing', tone: 'busy' }
-  if (i.printed > 0) return { key: 'printed', label: i.printed > 1 ? `printed ×${i.printed}` : 'printed', tone: 'ok' }
+  if (i.print) {
+    const n = i.print.copies > 1 ? ` ×${i.print.copies}` : ''
+    if (i.print.phase === 'queued') return { key: 'waiting', label: `waiting to print${n}`, tone: 'busy' }
+    if (i.print.phase === 'retrying') return { key: 'retrying', label: 'printer trying again', tone: 'busy' }
+    return { key: 'printing', label: `printing${n}`, tone: 'busy' }
+  }
+  const pdfs = i.pdfs ?? 0, paper = Math.max(0, i.printed - pdfs)
+  if (i.practice && i.printed > 0) return { key: 'ready', label: 'print practised', tone: 'idle' }
+  if (paper > 0) return { key: 'printed', label: paper > 1 ? `printed ×${paper}` : 'printed', tone: 'ok' }
+  if (pdfs > 0) return { key: 'pdf', label: pdfs > 1 ? `saved as pdf ×${pdfs}` : 'saved as pdf', tone: 'warn' }
   if (i.sharing) return { key: 'uploading', label: 'sharing', tone: 'busy' }
   return { key: 'ready', label: 'ready', tone: 'idle' }
 }
+
+/** finished, and nothing has been printed or sent to the printer yet */
+export const notPrinted = (i: StatusInput & { compositePath?: string; practice?: boolean }): boolean =>
+  !!i.compositePath && !i.practice && !i.busy && !i.print && !i.failed && i.printed === 0
+export type QueueView = 'all' | 'todo' | 'problems'
+export function viewItems<T extends StatusInput & { compositePath?: string; practice?: boolean }>(items: T[], view: QueueView): T[] {
+  return view === 'todo' ? items.filter(notPrinted) : view === 'problems' ? items.filter(i => !!i.failed) : items
+}
+
+// ─── what needs a hand ───
+export interface BoothState {
+  camera: { state: 'starting' | 'ready' | 'problem'; message?: string; hint?: string }
+  printer?: PrinterHealth
+  paper?: PaperCount
+  freeGb?: number
+}
+export type AlertAction = 'retry-camera' | 'check' | 'new-roll' | 'prints-folder'
+export interface Alert { id: string; tone: 'bad' | 'warn'; text: string; action: AlertAction; label: string }
+/** Everything that is wrong or about to go wrong, most urgent first. */
+export function boothAlerts({ camera, printer, paper, freeGb }: BoothState): Alert[] {
+  const out: Alert[] = []
+  if (camera.state === 'problem') out.push({ id: 'camera', tone: 'bad', text: camera.message ?? 'the camera isn’t answering.', action: 'retry-camera', label: 'try again' })
+  if (printer && (printer.state === 'missing' || printer.state === 'offline' || printer.state === 'attention')) {
+    out.push({ id: `printer-${printer.state}`, tone: 'bad', text: printer.message ?? 'the printer needs a hand.', action: 'check', label: 'check the printer' })
+  }
+  if (paper && paper.left <= 0) out.push({ id: 'paper-out', tone: 'bad', text: 'by the booth’s count the paper roll is used up. put in a new one before the next group.', action: 'new-roll', label: 'new roll is in' })
+  if (freeGb !== undefined && freeGb < 2) out.push({ id: 'disk', tone: 'bad', text: `only ${freeGb < 1 ? 'a little' : `${Math.floor(freeGb)} gb of`} space is left on this computer. new photos may not be saved.`, action: 'check', label: 'details' })
+  if (paper && paper.left > 0 && paper.left <= paper.warnAt) out.push({ id: 'paper-low', tone: 'warn', text: `about ${paper.left} ${paper.left === 1 ? 'print' : 'prints'} left on this roll. have the next one ready.`, action: 'new-roll', label: 'new roll is in' })
+  if (camera.state === 'ready' && camera.hint) out.push({ id: 'camera-hint', tone: 'warn', text: camera.hint, action: 'check', label: 'details' })
+  if (printer?.state === 'pdf') out.push({ id: 'pdf', tone: 'warn', text: printer.message ?? 'no printer is chosen, so prints are saved as pdf files.', action: 'check', label: 'choose a printer' })
+  return out
+}
+
+// ─── counter ───
+/** $20, $17.50, €12: in the way this computer writes money */
+export function money(amount: number, currency?: string, locale?: string): string {
+  const digits = Number.isInteger(amount) ? 0 : 2
+  try { return new Intl.NumberFormat(locale, { style: 'currency', currency: currency || 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount) }
+  catch { return `${currency ? currency + ' ' : ''}${amount.toFixed(digits)}` }
+}
+export const saleOf = (p: PhotoPackage, at = Date.now()): Sale => ({ packageId: p.id, name: p.name, price: p.price, at })
+/** a safe file name for a saved picture: 'A012 smith family' */
+export const pictureName = (ticket: string, label: string, kind: string): string =>
+  [ticket === '—' ? 'photo' : ticket, label, kind].filter(Boolean).join(' ').replace(/[^\p{L}\p{N} _-]+/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'photo'
 
 // ─── green-screen health ───
 export interface Health { level: 'good' | 'warn' | 'bad'; text: string }
@@ -85,7 +154,7 @@ export function healthFromQuality(q: Pick<KeyQuality, 'coverage' | 'edgeNoise'> 
 export type KeyAction =
   | { type: 'capture' } | { type: 'scene'; index: number } | { type: 'sceneStep'; dir: -1 | 1 }
   | { type: 'print' } | { type: 'retake' } | { type: 'queueStep'; dir: -1 | 1 }
-  | { type: 'focusSearch' } | { type: 'escape' } | { type: 'help' }
+  | { type: 'focusSearch' } | { type: 'escape' } | { type: 'help' } | { type: 'check' } | { type: 'today' }
 
 /** pure key -> action mapping. `typing` = focus is inside a text field (only Esc works then). */
 export function actionForKey(key: string, captureKey: string, typing: boolean): KeyAction | null {
@@ -101,6 +170,8 @@ export function actionForKey(key: string, captureKey: string, typing: boolean): 
     case '[': return { type: 'queueStep', dir: -1 }
     case ']': return { type: 'queueStep', dir: 1 }
     case 'f': case 'F': return { type: 'focusSearch' }
+    case 'b': case 'B': return { type: 'check' }
+    case 't': case 'T': return { type: 'today' }
     case '?': return { type: 'help' }
   }
   return null
@@ -124,19 +195,16 @@ export function stepIndex(len: number, cur: number, dir: -1 | 1): number {
   return (cur + dir + len) % len
 }
 
-// ─── burst / display geometry ───
+// ─── burst ───
 export const BURST_FRAMES = 3
 export const BURST_GAP_MS = 400
 
-/** where composeScene puts the full subject frame on the canvas (mirrors core/compose geometry) */
-export function subjectRect(anchor: { x: number; y: number; scale: number }, subjW: number, subjH: number, W: number, H: number) {
-  const sh = Math.max(1, anchor.scale * H), sw = sh * (subjW / subjH)
-  return { left: anchor.x * W - sw / 2, top: anchor.y * H - sh, w: sw, h: sh }
+/** today's sessions that belong in the queue: no practice, nothing retaken, nothing that never got a picture; newest first */
+export function todaysSessions(list: Session[], now = Date.now()): Session[] {
+  return list.filter(s => !s.test && !s.removed && isToday(s.createdAt, now) && (s.shots.length > 0 || !!s.composite)).sort((a, b) => b.createdAt - a.createdAt)
 }
-
-/** today's sessions that belong in the queue: not test sessions, not removed, newest first */
-export function todaysSessions(list: Session[], hidden: ReadonlySet<string>, now = Date.now()): Session[] {
-  return list.filter(s => !s.test && !hidden.has(s.id) && isToday(s.createdAt, now)).sort((a, b) => b.createdAt - a.createdAt)
-}
+/** highest ticket already given out today, retaken photos included, so a number is never used twice */
+export const lastTicket = (list: Session[], now = Date.now()): number =>
+  Math.max(0, ...list.filter(s => !s.test && isToday(s.createdAt, now)).map(s => s.ticket ?? 0))
 
 export const clockLabel = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()

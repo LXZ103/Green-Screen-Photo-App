@@ -2,7 +2,8 @@
 // Frames are small ImageBitmaps (~15 fps) plus tiny events. Works across windows of the same origin, in Electron and in a plain browser.
 export const DISPLAY_CHANNEL = 'imagine-display'
 export const DISPLAY_FPS = 15
-export const DISPLAY_FRAME_W = 540
+/** how long guests see their finished photo before the live picture comes back */
+export const PHOTO_MS = 9000
 
 export type DisplayMsg =
   | { type: 'frame'; bitmap: ImageBitmap }
@@ -10,6 +11,10 @@ export type DisplayMsg =
   | { type: 'flash' }
   | { type: 'scene'; name: string }
   | { type: 'next'; text: string }            // 'next please', '' to clear
+  /** the finished photo, with the number on the guest's slip. ms 0 = until something else happens */
+  | { type: 'photo'; url: string; ticket?: string; link?: string; ms?: number }
+  | { type: 'live' }                          // back to the live picture
+  | { type: 'look'; mirror: boolean; accent?: string }
   | { type: 'hello' }                         // display -> operator: i'm open, please send state + frames
   | { type: 'bye' }
 
@@ -20,9 +25,13 @@ export function createDisplayPublisher() {
   const ch = hasBC() ? new BroadcastChannel(DISPLAY_CHANNEL) : null
   let lastHello = 0
   let onHello: () => void = () => {}
-  if (ch) ch.onmessage = e => { const m = e.data as DisplayMsg; if (m?.type === 'hello') { lastHello = Date.now(); onHello() } else if (m?.type === 'bye') lastHello = 0 }
+  if (ch) ch.onmessage = e => {
+    const m = e.data as DisplayMsg
+    if (m?.type === 'hello') { const fresh = Date.now() - lastHello > 5000; lastHello = Date.now(); if (fresh) onHello() } else if (m?.type === 'bye') lastHello = 0
+  }
   return {
     get listening() { return !!ch && Date.now() - lastHello < 5000 },
+    /** a display (re)connected and knows nothing yet */
     set onHello(f: () => void) { onHello = f },
     send(m: DisplayMsg) { try { ch?.postMessage(m) } catch { /* bitmap detached or channel closed */ } },
     close() { try { ch?.close() } catch { /* noop */ } }

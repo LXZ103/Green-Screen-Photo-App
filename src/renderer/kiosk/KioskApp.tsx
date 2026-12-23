@@ -11,11 +11,15 @@ import ReviewScreen from './ReviewScreen'
 import ScenesScreen from './ScenesScreen'
 import PreviewScreen from './PreviewScreen'
 import ShareScreen, { type Reservation } from './ShareScreen'
-import { PrintingScreen, ThanksScreen } from './PrintScreens'
+import { PrintingScreen, ThanksScreen, type PrintStage } from './PrintScreens'
 import { useCamera } from './useCamera'
 import { dataUrlToImageData, toImageData, type Pixels } from './imaging'
 import type { Cfg, Shot } from './types'
 import { scenesForExhibit } from '../../shared/exhibits'
+import { cleanError } from '../../shared/friendly'
+import { planSheet } from '@core/index'
+import { sheetFlags } from '../print/sheet'
+import { clearAssetCache } from './assets'
 import './kiosk.css'
 
 const THANKS_SECONDS = 8
@@ -23,9 +27,9 @@ const WARN_SECONDS = 10
 
 async function loadCfg(): Promise<Cfg> {
   const b = window.booth
-  const [settings, scenes, frames, layouts, cams] = await Promise.all([
-    b.settings.get().catch(() => DEFAULT_SETTINGS), b.library.scenes().catch(() => []), b.library.frames().catch(() => []),
-    b.library.layouts().catch(() => []), b.camera.list().catch(() => [])
+  clearAssetCache()
+  const [settings, scenes, frames, layouts] = await Promise.all([
+    b.settings.get().catch(() => DEFAULT_SETTINGS), b.library.scenes().catch(() => []), b.library.frames().catch(() => []), b.library.layouts().catch(() => [])
   ])
   const layout = layouts.find(l => l.id === settings.defaultLayoutId) ?? layouts[0]
     ?? { id: 'fallback', name: 'classic', size: '4x6' as const, photosPerSheet: 1 as const, showLogo: true, qrCode: false }
@@ -33,8 +37,27 @@ async function loadCfg(): Promise<Cfg> {
     settings, layout,
     scenes: scenesForExhibit(scenes, settings.activeExhibitId), // guests only ever see the active exhibit
     frames: frames.filter(f => f.enabled),
-    camera: cams.find(c => c.id === settings.cameraId) ?? cams[0]
+    photos: Math.min(4, Math.max(1, planSheet(layout, sheetFlags(layout, undefined, {})).panels[0].photos.length))
   }
+}
+
+/**
+ * Prints and waits until the printer has really taken the job, so a guest is never sent to an empty tray.
+ * `onStage` hears what the print queue itself reports, which is what the guest's screen shows. Answers whether paper came out:
+ * a booth with no printer set up saves a pdf instead.
+ */
+async function printAndWait(id: string, copies: number, onStage: (s: PrintStage) => void): Promise<{ paper: boolean }> {
+  const b = window.booth
+  let finish!: (r: { paper: boolean } | Error) => void
+  const over = new Promise<{ paper: boolean }>((ok, no) => { finish = r => (r instanceof Error ? no(r) : ok(r)) })
+  const off = b.printer.onStatus(e => {
+    if (e.sessionId !== id) return
+    if (e.status === 'done') finish({ paper: !e.virtual })
+    else if (e.status === 'failed' || e.status === 'cancelled') finish(new Error(cleanError(e.error, 'the printer did not take this one.')))
+    else onStage(e.status)
+  })
+  const t = setTimeout(() => finish(new Error('the printer is taking very long.')), 180_000)
+  try { over.catch(() => undefined); await b.printer.print(id, copies); return await over } finally { clearTimeout(t); off() }
 }
 
 async function loadShareEnabled(): Promise<boolean> {
@@ -46,8 +69,11 @@ export default function KioskApp() {
   const [cfg, setCfg] = useState<Cfg | null>(null)
   const [shots, setShots] = useState<Shot[]>([])
   const [warn, setWarn] = useState<number | null>(null)
+  /** where the print really is, as the print queue reports it; and whether paper came out at the end */
+  const [printStage, setPrintStage] = useState<PrintStage>('sending')
+  const [paper, setPaper] = useState(true)
   const sessionId = useRef<Promise<string> | null>(null)
-  const sheet = useRef<string>('')
+  const sheet = useRef<{ url: string; photo?: string }>({ url: '' })
   const reservation = useRef<Promise<Reservation | null> | null>(null)
   const epoch = useRef(flow.epoch); epoch.current = flow.epoch
   const last = useRef(Date.now())
@@ -60,13 +86,13 @@ export default function KioskApp() {
     Promise.all([loadCfg(), loadShareEnabled()]).then(([c, shareEnabled]) => {
       if (dead) return
       setCfg(c)
-      dispatch({ type: 'configure', shotsNeeded: c.layout.photosPerSheet, maxCopies: c.settings.maxPrintsPerSession, shareEnabled })
+      dispatch({ type: 'configure', shotsNeeded: c.photos, maxCopies: c.settings.maxPrintsPerSession, shareEnabled })
     })
     return () => { dead = true }
   }, [flow.screen === 'idle', flow.epoch]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // a new epoch = a dead session: wipe every in-memory image
-  useEffect(() => { setShots([]); sessionId.current = null; sheet.current = ''; reservation.current = null; setWarn(null); ping() }, [flow.epoch, ping])
+  useEffect(() => { setShots([]); sessionId.current = null; sheet.current = { url: '' }; reservation.current = null; setWarn(null); setPrintStage('sending'); setPaper(true); ping() }, [flow.epoch, ping])
 
   // guest scenes default
   useEffect(() => {
@@ -94,7 +120,7 @@ export default function KioskApp() {
     return () => clearTimeout(t)
   }, [flow.screen])
 
-  const camera = useCamera(['welcome', 'pose', 'review'].includes(flow.screen), cfg?.camera?.kind === 'webcam' ? cfg.camera.id : undefined)
+  const camera = useCamera(!!cfg && ['welcome', 'pose', 'review'].includes(flow.screen), cfg?.settings)
 
   const keyShot = useCallback(async (index: number, raw: string, ep: number) => {
     try {
@@ -135,17 +161,19 @@ export default function KioskApp() {
 
   const doPrint = useCallback(async () => {
     dispatch({ type: 'print' })
+    setPrintStage('sending')
     const ep = epoch.current
     try {
       const id = await (sessionId.current ?? (sessionId.current = window.booth.session.start().then(s => s.id)))
       if (flow.shareEnabled) await reserve() // the upload starts when the composite is saved: the link must exist first
-      await window.booth.session.saveComposite(id, sheet.current)
-      await window.booth.printer.print(id, flow.copies)
-      if (ep === epoch.current) dispatch({ type: 'printOk' })
+      await window.booth.session.update(id, { sceneId: flow.sceneId, frameId: flow.frameId ?? '' }).catch(() => undefined) // for the day report
+      await window.booth.session.saveComposite(id, sheet.current.url, sheet.current.photo)
+      const done = await printAndWait(id, flow.copies, st => { if (ep === epoch.current) setPrintStage(st) })
+      if (ep === epoch.current) { setPaper(done.paper); dispatch({ type: 'printOk' }) }
     } catch (e) {
-      if (ep === epoch.current) dispatch({ type: 'printFail', error: e instanceof Error ? e.message : 'print failed' })
+      if (ep === epoch.current) dispatch({ type: 'printFail', error: cleanError(e, 'the printer did not take this one.') })
     }
-  }, [flow.copies, flow.shareEnabled, reserve])
+  }, [flow.copies, flow.shareEnabled, flow.sceneId, flow.frameId, reserve])
 
   const accent = cfg?.settings.brand.accent
   const style = accent ? ({ '--im-red': accent } as React.CSSProperties) : undefined
@@ -158,7 +186,7 @@ export default function KioskApp() {
       {s === 'idle' && <IdleScreen cfg={cfg} onTouch={() => dispatch({ type: 'touch' })} />}
       {s === 'welcome' && <WelcomeScreen cfg={cfg} shareEnabled={flow.shareEnabled} onConsent={onConsent} onBack={() => dispatch({ type: 'back' })} />}
       {s === 'pose' && cfg && (
-        <PoseScreen key={flow.shots} cfg={cfg} stream={camera.stream} shotIndex={flow.shots} onCapture={onCapture}
+        <PoseScreen key={flow.shots} cfg={cfg} camera={camera} shotIndex={flow.shots} onCapture={onCapture}
           onBack={() => dispatch({ type: 'back' })} ping={ping} />
       )}
       {s === 'review' && cfg && (
@@ -173,12 +201,12 @@ export default function KioskApp() {
       {s === 'preview' && cfg && (
         <PreviewScreen cfg={cfg} shots={shots} sceneId={flow.sceneId} frameId={flow.frameId} copies={flow.copies} maxCopies={flow.maxCopies}
           shareEnabled={flow.shareEnabled} reserve={reserve}
-          onCopies={n => dispatch({ type: 'setCopies', copies: n })} onSheet={u => { sheet.current = u }}
+          onCopies={n => dispatch({ type: 'setCopies', copies: n })} onSheet={(url, photo) => { sheet.current = { url, photo } }}
           onPrint={doPrint} onBack={() => dispatch({ type: 'back' })} />
       )}
-      {s === 'printing' && <PrintingScreen error={flow.printError} copies={flow.copies} onRetry={doPrint} onBack={() => dispatch({ type: 'back' })} />}
+      {s === 'printing' && <PrintingScreen error={flow.printError} copies={flow.copies} stage={printStage} onRetry={doPrint} onBack={() => dispatch({ type: 'back' })} />}
       {s === 'share' && cfg && <ShareScreen cfg={cfg} reservation={reserve()} onDone={() => dispatch({ type: 'done' })} />}
-      {s === 'thanks' && <ThanksScreen venue={cfg?.settings.venueName} seconds={THANKS_SECONDS} onDone={() => dispatch({ type: 'reset' })} />}
+      {s === 'thanks' && <ThanksScreen venue={cfg?.settings.venueName} seconds={THANKS_SECONDS} paper={paper} onDone={() => dispatch({ type: 'reset' })} />}
       {warn !== null && (
         <div className="k-warn" onPointerDown={ping}>
           <div><h3>still there?</h3><p>tap anywhere to keep going ({warn})</p></div>

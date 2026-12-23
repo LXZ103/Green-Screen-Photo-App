@@ -1,158 +1,233 @@
+// Settings: how the booth runs, what it is called, what the counter sells, how long photos stay, the admin pin, and copying a
+// setup to another booth. The page keeps only the person's own changes and sends just those, on top of whatever the booth has by then.
 import React, { useEffect, useState } from 'react'
-import { Chip, Field, Slider, useLoad, useToast } from '../ui'
-import { captureKeyLabel, exportSettingsJson, mergeImportedShare, normalizeTicketPrefix, staffToDraft, validateSettingsImport, validateStaffDraft, type StaffDraft } from '../helpers'
+import { Confirm, Field, Group, NumBox, SaveBar, sayError, Seg, Toggle, useSettings, useToast, useUnsaved } from '../ui'
+import {
+  applyEdits, applyImport, captureKeyLabel, checkDraft, count, CURRENCIES, deletesSooner, draftOk, draftView, editDraft, EXPORT_LEFT_OUT, exportSettingsJson, MAX_PACKAGES, normalizeTicketPrefix,
+  pinProblem, settingName, validateSettingsImport, type AdminSettings, type ImportResult, type PackageDraft, type SettingsEdits
+} from '../helpers'
 import { download } from '../imgutil'
-import type { VenueSettings } from '../../../shared/types'
-
-/** like Field, but a div (it holds buttons) and with an inline error */
-function SField({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
-  return <div className="ad-field" role="group" aria-label={label}>{label}{children}{error && <span className="ad-bad" role="alert">{error}</span>}</div>
-}
+import { money } from '../../staff/staffLogic'
+import { cleanError } from '../../../shared/friendly'
+import { Icon } from '../../theme/Icon'
 
 const SWATCHES = ['#B80021', '#e0153b', '#d35400', '#0a7d5a', '#1f5fbf', '#6a3fb5']
-const HEX = /^#[0-9a-fA-F]{6}$/
 
 export default function Settings() {
-  const st = useLoad(() => window.booth.settings.get())
-  const [d, setD] = useState<VenueSettings>()
+  const st = useSettings(), saved = st.saved
+  const [edits, setEdits] = useState<SettingsEdits>({})
+  const [saving, setSaving] = useState(false)
+  const [tried, setTried] = useState(false)
   const [toast, toastNode] = useToast()
+  const [picking, setPicking] = useState(false)
   const [pin, setPin] = useState({ cur: '', next: '', again: '' })
   const [pinMsg, setPinMsg] = useState<{ ok: boolean; t: string }>()
-  const [sd, setSd] = useState<StaffDraft>()
-  const [picking, setPicking] = useState(false)
-  const [imp, setImp] = useState<{ errors: string[]; settings?: Partial<VenueSettings>; name: string }>()
-  useEffect(() => { if (st.data) { setD(structuredClone(st.data)); setSd(staffToDraft(st.data)) } }, [st.data])
-  // 'press a key' picker: the next key press becomes the shutter key
+  const [imp, setImp] = useState<{ name: string; result: ImportResult } | null>(null)
+  const [ask, setAsk] = useState<{ title: string; body: React.ReactNode; yes: string; run(): void } | null>(null)
+  const dirty = Object.keys(edits).length > 0
+  useUnsaved(dirty)
+
+  // 'press a key': the next key becomes the one that takes the photo
   useEffect(() => {
-    if (!picking) return
+    if (!picking || !saved) return
     const on = (e: KeyboardEvent) => {
       e.preventDefault(); e.stopPropagation()
       if (e.key === 'Escape') { setPicking(false); return }
       if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
-      setSd(cur => cur && { ...cur, captureKey: e.key }); setPicking(false)
+      setEdits(cur => editDraft(saved, cur, { captureKey: e.key })); setPicking(false)
     }
     window.addEventListener('keydown', on, true)
     return () => window.removeEventListener('keydown', on, true)
-  }, [picking])
-  if (!d || !st.data || !sd) return <p className="ad-muted">loading…</p>
-  const staffV = validateStaffDraft(sd)
-  const staffDirty = JSON.stringify(sd) !== JSON.stringify(staffToDraft(st.data))
-  const saveStaff = async () => {
-    if (!staffV.ok || !staffV.staff) { toast('fix the highlighted staff options first'); return }
-    // defaultSceneId belongs to the console (it saves it when staff pick a scene): keep it
-    await window.booth.settings.set({ mode: staffV.mode, staff: { ...staffV.staff, defaultSceneId: st.data!.staff?.defaultSceneId } }); st.reload(); toast('operating mode saved')
-  }
-  const dirty = JSON.stringify(d) !== JSON.stringify(st.data)
-  const up = (p: Partial<VenueSettings>) => setD({ ...d, ...p })
-  const save = async () => {
-    if (!HEX.test(d.brand.accent)) { toast('accent must look like #B80021'); return }
-    const cl = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(Number(v)) || lo))
-    await window.booth.settings.set({ ...d, idleTimeoutSec: cl(d.idleTimeoutSec, 10, 600), countdownSec: cl(d.countdownSec, 1, 10), maxPrintsPerSession: cl(d.maxPrintsPerSession, 1, 20), adminPin: st.data!.adminPin, share: st.data!.share }); st.reload(); toast('settings saved')
-  }
-  const changePin = async () => {
-    if (pin.cur !== st.data!.adminPin) return setPinMsg({ ok: false, t: 'current pin is wrong' })
-    if (!/^\d{4,8}$/.test(pin.next)) return setPinMsg({ ok: false, t: 'new pin must be 4 to 8 digits' })
-    if (pin.next !== pin.again) return setPinMsg({ ok: false, t: 'new pins do not match' })
-    await window.booth.settings.set({ adminPin: pin.next }); st.reload(); setPin({ cur: '', next: '', again: '' }); setPinMsg({ ok: true, t: 'pin changed' })
-  }
-  const onFile = async (f: File) => {
-    try { const r = validateSettingsImport(JSON.parse(await f.text())); setImp({ errors: r.errors, settings: r.settings, name: f.name }) }
-    catch { setImp({ errors: ['that file is not valid json'], name: f.name }) }
-  }
-  const applyImport = async () => { if (!imp?.settings) return; const { share, ...rest } = imp.settings; await window.booth.settings.set(share ? { ...rest, share: mergeImportedShare(st.data!.share, share) } : rest); st.reload(); setImp(undefined); toast('settings imported') }
-  const num = (k: 'idleTimeoutSec' | 'countdownSec' | 'maxPrintsPerSession') => ({
-    onChange: (e: React.ChangeEvent<HTMLInputElement>) => up({ [k]: e.target.value === '' ? ('' as unknown as number) : Number(e.target.value) } as any),
-    onBlur: (lo: number, hi: number) => up({ [k]: Math.max(lo, Math.min(hi, Math.round(Number(d[k])) || lo)) } as any)
-  })
-  return (
-    <div className="ad-grid" style={{ gridTemplateColumns: '1.3fr 1fr', alignItems: 'start' }}>
-      <div className="ad-card">
-        <div className="ad-row sp"><h3 style={{ margin: 0 }}>venue</h3>{dirty && <Chip tone="warn">unsaved</Chip>}</div>
-        <div className="ad-grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 12 }}>
-          <Field label="venue name"><input type="text" value={d.venueName} onChange={e => up({ venueName: e.target.value })} /></Field>
-          <Field label="welcome text"><input type="text" value={d.welcomeText} onChange={e => up({ welcomeText: e.target.value })} /></Field>
-          <Field label="idle timeout (seconds, 10–600)"><input type="number" value={d.idleTimeoutSec} min={10} max={600} onChange={num('idleTimeoutSec').onChange} onBlur={() => num('idleTimeoutSec').onBlur(10, 600)} /></Field>
-          <Field label="countdown (seconds, 1–10)"><input type="number" value={d.countdownSec} min={1} max={10} onChange={num('countdownSec').onChange} onBlur={() => num('countdownSec').onBlur(1, 10)} /></Field>
-          <Field label="max prints per session (1–20)"><input type="number" value={d.maxPrintsPerSession} min={1} max={20} onChange={num('maxPrintsPerSession').onChange} onBlur={() => num('maxPrintsPerSession').onBlur(1, 20)} /></Field>
-        </div>
-        <h4>accent color</h4>
-        <div className="ad-row">
-          {SWATCHES.map(c => <button key={c} aria-label={`accent ${c}`} aria-pressed={d.brand.accent.toLowerCase() === c.toLowerCase()} onClick={() => up({ brand: { ...d.brand, accent: c } })} style={{ width: 44, height: 44, borderRadius: '50%', background: c, border: d.brand.accent.toLowerCase() === c.toLowerCase() ? '4px solid #fff' : '4px solid transparent', cursor: 'pointer' }} />)}
-          <input aria-label="custom accent" type="color" value={HEX.test(d.brand.accent) ? d.brand.accent : '#B80021'} onChange={e => up({ brand: { ...d.brand, accent: e.target.value } })} style={{ width: 52, height: 44, border: 0, background: 'none' }} />
-          <span className="ad-muted">{d.brand.accent}</span>
-        </div>
-        <div className="ad-row" style={{ marginTop: 22 }}>
-          <button className="ad-btn" onClick={save} disabled={!dirty}>save settings</button>
-          <button className="ad-btn ghost" onClick={() => setD(structuredClone(st.data!))} disabled={!dirty}>revert</button>
-        </div>
-      </div>
+  }, [picking, saved])
 
-      <div className="ad-grid">
-        <div className="ad-card" aria-labelledby="opmode-h">
-          <div className="ad-row sp"><h3 id="opmode-h" style={{ margin: 0 }}>operating mode</h3>{staffDirty && <Chip tone="warn">unsaved</Chip>}</div>
-          <p className="ad-muted">how this booth is run. takes effect when the screen next reloads (or after you leave admin).</p>
-          <div className="ad-row" role="radiogroup" aria-label="operating mode" style={{ marginTop: 10 }}>
-            {([['staff', 'staff mode', 'an attendant captures each group'], ['kiosk', 'self-serve booth', 'guests do it themselves']] as const).map(([m, t, sub]) => (
-              <button key={m} role="radio" aria-checked={sd.mode === m} className={`ad-btn ghost${sd.mode === m ? ' sel' : ''}`} onClick={() => setSd({ ...sd, mode: m })} style={{ textAlign: 'left' }}>
-                <span style={{ display: 'block' }}>{t}</span><small style={{ display: 'block', fontWeight: 400 }}>{sub}</small>
-              </button>
-            ))}
-          </div>
-          <h4>staff options</h4>
-          <div className="ad-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <SField label="print automatically after each capture">
-              <label className="ad-row" style={{ minHeight: 44 }}><input type="checkbox" checked={sd.autoPrint} onChange={e => setSd({ ...sd, autoPrint: e.target.checked })} style={{ width: 24, height: 24 }} /> {sd.autoPrint ? 'on — fast line mode' : 'off — staff press print'}</label>
-            </SField>
-            <SField label="default copies (1–10)" error={staffV.errors.copies}>
-              <input type="number" min={1} max={10} value={sd.copies} onChange={e => setSd({ ...sd, copies: e.target.value === '' ? '' : Number(e.target.value) })} aria-invalid={!!staffV.errors.copies} />
-            </SField>
-            <SField label="ticket prefix (e.g. A → A001)" error={staffV.errors.ticketPrefix}>
-              <input type="text" value={sd.ticketPrefix} maxLength={3} onChange={e => setSd({ ...sd, ticketPrefix: normalizeTicketPrefix(e.target.value) })} aria-invalid={!!staffV.errors.ticketPrefix} />
-            </SField>
-            <SField label="countdown before the shot (0 = instant)" error={staffV.errors.countdownSec}>
-              <input type="number" min={0} max={10} value={sd.countdownSec} onChange={e => setSd({ ...sd, countdownSec: e.target.value === '' ? '' : Number(e.target.value) })} aria-invalid={!!staffV.errors.countdownSec} />
-            </SField>
-            <SField label="capture key (works with presenter clickers)" error={staffV.errors.captureKey}>
-              <div className="ad-row">
-                <button className={`ad-btn${picking ? '' : ' ghost'}`} onClick={() => setPicking(p => !p)} aria-live="polite">{picking ? 'press a key… (esc cancels)' : `key: ${captureKeyLabel(sd.captureKey)} · change`}</button>
-                {sd.captureKey !== ' ' && !picking && <button className="ad-btn ghost sm" onClick={() => setSd({ ...sd, captureKey: ' ' })}>reset to space</button>}
-              </div>
-            </SField>
-          </div>
-          <div className="ad-row" style={{ marginTop: 18 }}>
-            <button className="ad-btn" onClick={saveStaff} disabled={!staffDirty || !staffV.ok}>save operating mode</button>
-            <button className="ad-btn ghost" onClick={() => setSd(staffToDraft(st.data!))} disabled={!staffDirty}>revert</button>
-          </div>
-        </div>
-        <div className="ad-card">
-          <h3>admin pin</h3>
-          <div className="ad-grid" style={{ gap: 10 }}>
-            <Field label="current pin"><input type="password" inputMode="numeric" autoComplete="off" value={pin.cur} onChange={e => setPin({ ...pin, cur: e.target.value })} /></Field>
-            <div className="ad-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <Field label="new pin (4–8 digits)"><input type="password" inputMode="numeric" autoComplete="off" value={pin.next} onChange={e => setPin({ ...pin, next: e.target.value.replace(/\D/g, '') })} /></Field>
-              <Field label="repeat new pin"><input type="password" inputMode="numeric" autoComplete="off" value={pin.again} onChange={e => setPin({ ...pin, again: e.target.value.replace(/\D/g, '') })} /></Field>
+  if (!saved) return <div className="ad-page"><p className="ad-muted" role="status">{st.error ?? 'reading the settings…'}</p></div>
+  const d = draftView(saved, edits), errors = checkDraft(d, edits), ok = draftOk(errors)
+  const up = (change: SettingsEdits) => setEdits(cur => editDraft(saved, cur, change))
+  const err = (k: keyof typeof errors) => (tried || k === 'captureKey' ? (errors[k] as string | undefined) : undefined)
+
+  const doSave = async () => {
+    setSaving(true)
+    try { await st.save(fresh => applyEdits(fresh, edits)); setEdits({}); setTried(false); toast('saved') }
+    catch (e) { toast(`not saved. ${cleanError(e)}`, true) } finally { setSaving(false) }
+  }
+  const save = () => {
+    setTried(true)
+    if (!ok) { toast('not saved yet. fix what is marked on this page first.', true); return }
+    const next = applyEdits(saved, edits)
+    if (('keepForever' in edits || 'keepDays' in edits) && deletesSooner(saved.retentionDays, next.retentionDays)) {
+      setAsk({
+        title: `delete photos after ${count(next.retentionDays!, 'day')}?`, yes: 'save and delete older photos',
+        body: <><p>the pictures of every photo older than {count(next.retentionDays!, 'day')} are deleted from this computer the next time the booth tidies up (when it starts, and once a day).</p><p>deleted pictures cannot be brought back. the counts on the dashboard stay.</p></>,
+        run: () => void doSave()
+      })
+      return
+    }
+    void doSave()
+  }
+
+  const changePin = async () => {
+    const problem = pinProblem(saved.adminPin, pin.cur, pin.next, pin.again)
+    if (problem) { setPinMsg({ ok: false, t: problem }); return }
+    try { await st.save(f => ({ ...f, adminPin: pin.next })); setPin({ cur: '', next: '', again: '' }); setPinMsg({ ok: true, t: 'the pin is changed. use the new one the next time you open admin.' }) }
+    catch (e) { setPinMsg({ ok: false, t: `the pin is not changed. ${cleanError(e)}` }) }
+  }
+
+  const onFile = async (f: File) => {
+    try {
+      const raw = JSON.parse(await f.text()) as { brand?: { logoFile?: unknown } }
+      const [exhibits, scenes, layouts] = await Promise.all([window.booth.library.exhibits(), window.booth.library.scenes(), window.booth.library.layouts()])
+      const logo = typeof raw?.brand?.logoFile === 'string' ? raw.brand.logoFile : ''
+      const hasLogo = logo ? await window.booth.library.imageUrl(logo).then(u => !!u, () => false) : false
+      setImp({ name: f.name, result: validateSettingsImport(raw, { exhibits: exhibits.map(e => e.id), scenes: scenes.map(s => s.id), layouts: layouts.map(l => l.id), files: hasLogo ? [logo] : [], share: saved.share ?? null }) })
+    } catch { setImp({ name: f.name, result: { ok: false, errors: ['this file could not be read as booth settings. choose a file that was saved with “save a copy of the settings”.'], skipped: [] } }) }
+  }
+  const useImport = async () => {
+    const got = imp?.result.settings
+    if (!got) return
+    try { await st.save(fresh => applyImport(fresh, got)); setImp(null); toast('the settings from the file are in use now') }
+    catch (e) { toast(`nothing was changed. ${cleanError(e)}`, true) }
+  }
+
+  const rows = d.packages
+  const setRow = (i: number, p: Partial<PackageDraft>) => up({ packages: rows.map((r, n) => (n === i ? { ...r, ...p } : r)) })
+  const currencies = [...new Set([...CURRENCIES, d.currency])]
+
+  return (
+    <div className="ad-page">
+      <div className="ad-head"><div><h2>settings</h2><p>nothing here changes the booth until you press “save changes”. only what you changed is saved.</p></div></div>
+
+      <div className="ad-cols wide">
+        <section className="ad-card" aria-label="the venue">
+          <header><h3>the venue</h3></header>
+          <Field label="venue name" hint="printed under the photo, unless a layout has its own words." error={err('venueName')}>
+            <input type="text" value={d.venueName} maxLength={120} aria-invalid={!!err('venueName')} onChange={e => up({ venueName: e.target.value })} />
+          </Field>
+          <Group label="brand colour" hint="the colour of the main button on the staff screen, the self-serve booth and the guest screen." error={err('accent')}>
+            <div className="ad-row">
+              {SWATCHES.map(c => { const on = d.accent.toLowerCase() === c.toLowerCase(); return <button key={c} type="button" aria-label={`colour ${c}`} aria-pressed={on} onClick={() => up({ accent: c })} className="ad-swatch" style={{ background: c, width: 40, height: 40, border: 0, cursor: 'pointer', boxShadow: on ? '0 0 0 3px #181818, 0 0 0 5px #fff' : 'inset 0 0 0 1px rgba(255,255,255,.25)' }} /> })}
+              <input aria-label="another colour" type="color" value={/^#[0-9a-fA-F]{6}$/.test(d.accent) ? d.accent : '#B80021'} onChange={e => up({ accent: e.target.value })} />
+              <span className="ad-muted ad-small">{d.accent.toLowerCase()}</span>
             </div>
-            <div className="ad-row"><button className="ad-btn" onClick={changePin} disabled={!pin.cur || !pin.next}>change pin</button>{pinMsg && <span className={pinMsg.ok ? 'ad-ok' : 'ad-bad'} role="status">{pinMsg.t}</span>}</div>
+          </Group>
+        </section>
+
+        <section className="ad-card" aria-label="how the booth runs">
+          <header><h3>how the booth runs</h3><p>a change takes effect when you go back to the booth.</p></header>
+          <Seg label="how the booth runs" value={d.mode} options={['staff', 'kiosk'] as const} names={{ staff: 'with staff', kiosk: 'self-serve' }} onChange={mode => up({ mode })} />
+          <p className="ad-note">{d.mode === 'staff' ? 'an attendant takes the photo of each group, picks the scene and prints.' : 'guests walk up and do it themselves on a touch screen.'}</p>
+          <Toggle checked={d.autoSize} onChange={v => up({ autoSize: v })} label="keep guests a similar size on every photo" hint="wherever a group stood, they fill the scene the way it was set up. switch off to print people exactly as the camera saw them." />
+        </section>
+
+        <section className="ad-card" aria-label="with staff">
+          <header><h3>with staff</h3><p>used on the staff screen.</p></header>
+          <Toggle checked={d.autoPrint} onChange={v => up({ autoPrint: v })} label="print as soon as a photo is taken" hint="for a fast line. off: the attendant looks first, then presses print." />
+          <div className="ad-fields">
+            <Field label="copies per photo" hint="1 to 10. the attendant can change it for each group." error={err('copies')}><NumBox value={d.copies} min={1} max={10} invalid={!!err('copies')} onChange={v => up({ copies: v })} /></Field>
+            <Field label="countdown before the photo" hint="seconds. 0 takes it at once." error={err('staffCountdown')}><NumBox value={d.staffCountdown} min={0} max={10} invalid={!!err('staffCountdown')} onChange={v => up({ staffCountdown: v })} /></Field>
+            <Field label="ticket numbers start with" hint={`1 to 3 letters or numbers. the first photo of the day is ${d.ticketPrefix || 'a'}001.`} error={err('ticketPrefix')}><input type="text" value={d.ticketPrefix} maxLength={3} aria-invalid={!!err('ticketPrefix')} onChange={e => up({ ticketPrefix: normalizeTicketPrefix(e.target.value) })} /></Field>
           </div>
-        </div>
-        <div className="ad-card">
-          <h3>backup</h3>
-          <p className="ad-muted">move a venue's setup to another booth. the export includes the admin pin, so keep the file private. the sharing booth key is never exported or imported; enter it again on the sharing tab.</p>
-          <div className="ad-row">
-            <button className="ad-btn ghost" onClick={() => download(`imagine-booth-settings-${new Date().toISOString().slice(0, 10)}.json`, exportSettingsJson(st.data!))}>export settings</button>
-            <label className="ad-btn ghost" style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>import settings
-              <input type="file" accept="application/json,.json" hidden onChange={e => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = '' }} />
-            </label>
+          <Group label="the key that takes the photo" hint="also works with a presenter clicker. keys the staff screen already uses cannot be chosen." error={err('captureKey')}>
+            <div className="ad-row">
+              <button type="button" className={`ad-btn ${picking ? 'white' : 'ghost'}`} onClick={() => setPicking(p => !p)} aria-live="polite">{picking ? 'press the key now (esc to cancel)' : <><Icon name="keyboard" />{captureKeyLabel(d.captureKey)} · change…</>}</button>
+              {d.captureKey !== ' ' && !picking && <button type="button" className="ad-link" onClick={() => up({ captureKey: ' ' })}>back to space</button>}
+            </div>
+          </Group>
+        </section>
+
+        <section className="ad-card" aria-label="self-serve">
+          <header><h3>self-serve</h3><p>used when guests run the booth themselves.{d.mode === 'staff' ? ' the booth runs with staff right now, so these wait until you switch.' : ''}</p></header>
+          <Field label="words on the start screen"><input type="text" value={d.welcomeText} maxLength={120} onChange={e => up({ welcomeText: e.target.value })} /></Field>
+          <div className="ad-fields">
+            <Field label="countdown before the photo" hint="1 to 10 seconds." error={err('countdownSec')}><NumBox value={d.countdownSec} min={1} max={10} invalid={!!err('countdownSec')} onChange={v => up({ countdownSec: v })} /></Field>
+            <Field label="go back to the start after" hint="10 to 600 seconds with nobody touching the screen." error={err('idleTimeoutSec')}><NumBox value={d.idleTimeoutSec} min={10} max={600} invalid={!!err('idleTimeoutSec')} onChange={v => up({ idleTimeoutSec: v })} /></Field>
+            <Field label="prints a guest can make" hint="1 to 20 for each photo. staff are not limited." error={err('maxPrints')}><NumBox value={d.maxPrints} min={1} max={20} invalid={!!err('maxPrints')} onChange={v => up({ maxPrints: v })} /></Field>
           </div>
-          {imp && (
-            <div style={{ marginTop: 14 }} role="status">
-              {imp.errors.length ? <><p className="ad-bad"><b>{imp.name}</b> can't be imported:</p><ul className="ad-tips">{imp.errors.map(e => <li key={e}>{e}</li>)}</ul></>
-                : <><p className="ad-ok"><b>{imp.name}</b> looks good — {Object.keys(imp.settings!).length} settings will be replaced.</p><div className="ad-row"><button className="ad-btn sm" onClick={applyImport}>apply</button><button className="ad-btn sm ghost" onClick={() => setImp(undefined)}>cancel</button></div></>}
+        </section>
+
+        <section className="ad-card" aria-label="what the counter sells">
+          <header><h3>what the counter sells</h3><p>shown as buttons on the staff screen, and added up in the day’s report. leave it empty when photos are free or paid for somewhere else: then no prices are shown.</p></header>
+          {rows.length > 0 && (
+            <div className="ad-pkgs" role="table" aria-label="what the counter sells">
+              <div role="row"><span role="columnheader">name</span><span role="columnheader">price</span><span role="columnheader">prints</span><span /></div>
+              {rows.map((r, i) => (
+                <React.Fragment key={i}>
+                  <div role="row">
+                    <input role="cell" type="text" aria-label={`name of thing ${i + 1}`} value={r.name} maxLength={40} placeholder="2 prints" onChange={e => setRow(i, { name: e.target.value })} />
+                    <NumBox label={`price of thing ${i + 1}`} value={r.price} min={0} step={0.01} onChange={v => setRow(i, { price: v })} />
+                    <NumBox label={`prints in thing ${i + 1}`} value={r.prints} min={0} max={10} onChange={v => setRow(i, { prints: v })} />
+                    <button type="button" className="ad-iconbtn" aria-label={`take ${r.name || `thing ${i + 1}`} off the list`} title="take off the list" onClick={() => up({ packages: rows.filter((_, n) => n !== i) })}><Icon name="close" /></button>
+                  </div>
+                  {tried && errors.rows?.[i] && <small className="ad-bad" role="alert">{errors.rows[i]}</small>}
+                </React.Fragment>
+              ))}
             </div>
           )}
-        </div>
+          <div className="ad-row">
+            <button type="button" className="ad-btn ghost sm" disabled={rows.length >= MAX_PACKAGES} onClick={() => up({ packages: [...rows, { id: '', name: '', price: '', prints: 1 }] })}><Icon name="plus" />add something to sell</button>
+            {rows.length > 0 && <label className="ad-pick" style={{ flex: '0 1 220px' }}><span>prices in</span><select value={d.currency} onChange={e => up({ currency: e.target.value })}>{currencies.map(c => <option key={c} value={c}>{c.toLowerCase()}</option>)}</select></label>}
+          </div>
+          {rows.length > 0 && <p className="ad-note">on the staff screen: {rows.filter(r => r.name.trim() && r.price !== '').map(r => `${r.name.trim().toLowerCase()} ${money(Number(r.price), d.currency)}`).join(' · ') || 'nothing yet'}. choosing one sets the number of copies to its prints.</p>}
+        </section>
+
+        <section className="ad-card" aria-label="photos kept on this computer">
+          <header><h3>photos kept on this computer</h3><p>guests’ pictures stay on this computer only (unless sharing is switched on). after the time below the pictures are deleted for good; the counts for the dashboard stay.</p></header>
+          <Toggle checked={d.keepForever} onChange={v => up({ keepForever: v })} label="keep every photo until someone deletes it" hint="the computer fills up over time: watch the free space on the dashboard." />
+          {!d.keepForever && <Field label="delete the pictures after this many days" hint="1 to 3650." error={err('keepDays')}><NumBox value={d.keepDays} min={1} max={3650} width={140} invalid={!!err('keepDays')} onChange={v => up({ keepDays: v })} /></Field>}
+        </section>
+
+        <section className="ad-card" aria-label="admin pin">
+          <header><h3>admin pin</h3><p>the pin that opens these pages. it is changed right away, apart from “save changes”.</p></header>
+          <div className="ad-fields">
+            <Field label="the pin now"><input type="password" inputMode="numeric" autoComplete="off" value={pin.cur} onChange={e => { setPin({ ...pin, cur: e.target.value }); setPinMsg(undefined) }} /></Field>
+            <Field label="new pin (4 to 8 digits)"><input type="password" inputMode="numeric" autoComplete="new-password" value={pin.next} maxLength={8} onChange={e => { setPin({ ...pin, next: e.target.value.replace(/\D/g, '') }); setPinMsg(undefined) }} /></Field>
+            <Field label="new pin again"><input type="password" inputMode="numeric" autoComplete="new-password" value={pin.again} maxLength={8} onChange={e => { setPin({ ...pin, again: e.target.value.replace(/\D/g, '') }); setPinMsg(undefined) }} /></Field>
+          </div>
+          <div className="ad-row"><button type="button" className="ad-btn" onClick={() => void changePin()} disabled={!pin.cur || !pin.next || !pin.again}><Icon name="lock" />change the pin</button>{pinMsg && <span className={pinMsg.ok ? 'ad-ok' : 'ad-bad'} role="status">{pinMsg.t}</span>}</div>
+          <p className="ad-note">write the new pin down. if it is lost, the booth’s settings file has to be reset by whoever looks after this computer.</p>
+        </section>
+
+        <section className="ad-card" aria-label="copy this setup to another booth">
+          <header><h3>copy this setup to another booth</h3><p>save the settings as a file here, then use that file on the other booth.</p></header>
+          <div className="ad-row">
+            <button type="button" className="ad-btn ghost" disabled={dirty} onClick={() => { try { download(`imagine-booth-settings-${new Date().toISOString().slice(0, 10)}.json`, exportSettingsJson(saved)) } catch (e) { sayError(toast)(e) } }}><Icon name="save" />save a copy of the settings…</button>
+            <label className={`ad-btn ghost ad-file${dirty ? ' off' : ''}`} aria-disabled={dirty}><Icon name="folder" />use a settings file…
+              <input type="file" accept="application/json,.json" disabled={dirty} aria-label="use a settings file" onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = '' }} />
+            </label>
+          </div>
+          {dirty && <p className="ad-note">save or undo your changes on this page first.</p>}
+          <details className="ad-details"><summary>what the file leaves out, and why</summary>
+            <ul className="ad-tips">{EXPORT_LEFT_OUT.map(x => <li key={x.key}>{x.why}</li>)}</ul>
+          </details>
+          {imp && <ImportPanel name={imp.name} result={imp.result} onUse={() => void useImport()} onCancel={() => setImp(null)} />}
+        </section>
       </div>
+
+      <SaveBar show={dirty} saving={saving} onSave={save} onUndo={() => { setEdits({}); setTried(false); setPicking(false) }} problem={tried && !ok ? 'fix what is marked, then save' : undefined} />
+      {ask && <Confirm title={ask.title} body={ask.body} yes={ask.yes} onNo={() => setAsk(null)} onYes={() => { const run = ask.run; setAsk(null); run() }} />}
       {toastNode}
+    </div>
+  )
+}
+
+function ImportPanel({ name, result, onUse, onCancel }: { name: string; result: ImportResult; onUse(): void; onCancel(): void }) {
+  const keys = Object.keys(result.settings ?? {}) as (keyof AdminSettings)[]
+  return (
+    <div className={`ad-banner ${result.ok ? 'plain' : 'bad'}`} role="status" style={{ display: 'grid', gap: 10 }}>
+      {result.ok ? <>
+        <p><b className="ad-keep">{name}</b> changes {count(keys.length, 'setting')} on this booth:</p>
+        <p>{keys.map(k => settingName(k)).join(', ')}.</p>
+      </> : <>
+        <p><b className="ad-keep">{name}</b> cannot be used, so nothing was changed:</p>
+        <ul className="ad-tips">{result.errors.map(e => <li key={e}>{e}</li>)}</ul>
+      </>}
+      {result.skipped.length > 0 && <>
+        <p><b>left alone on this booth:</b></p>
+        <ul className="ad-tips">{result.skipped.map(x => <li key={x.key}><b>{settingName(x.key)}</b>: {x.why}</li>)}</ul>
+      </>}
+      {result.ok ? <>
+        <p>the values these settings have now are replaced and cannot be brought back, unless you saved a copy of this booth’s settings first.</p>
+        <div className="ad-row"><button type="button" className="ad-btn white sm" onClick={onUse}>replace these settings</button><button type="button" className="ad-btn ghost sm" onClick={onCancel}>cancel</button></div>
+      </> : <div className="ad-row"><button type="button" className="ad-btn ghost sm" onClick={onCancel}>close</button></div>}
     </div>
   )
 }

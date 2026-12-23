@@ -23,10 +23,11 @@ export function assetPixels(file: string, maxDim = 1800): Promise<ImageData> {
 
 export function clearAssetCache() { urlCache.clear(); dataCache.clear() }
 
-export interface ComposeInput { keyed: Pixels; scene: BackgroundScene; frameFile?: string; outW: number; outH: number }
+export interface ComposeInput { keyed: Pixels; scene: BackgroundScene; frameFile?: string; outW: number; outH: number; autoSize?: boolean; /** artwork is decoded at most this big */ maxDim?: number }
 
-export async function composeShot({ keyed, scene, frameFile, outW, outH }: ComposeInput): Promise<ImageData> {
-  const [bg, frame] = await Promise.all([assetPixels(scene.file), frameFile ? assetPixels(frameFile) : Promise.resolve(undefined)])
-  const out = composeScene({ subject: keyed, scene: bg, anchor: scene.anchor, crop: scene.crop, focus: scene.focus, frame, outW, outH } as never) as unknown as Pixels
-  return toImageData(out)
+export async function composeShot({ keyed, scene, frameFile, outW, outH, autoSize, maxDim }: ComposeInput): Promise<ImageData> {
+  const [bg, frame, foreground] = await Promise.all([
+    assetPixels(scene.file, maxDim), frameFile ? assetPixels(frameFile, maxDim) : undefined, scene.foreground ? assetPixels(scene.foreground, maxDim).catch(() => undefined) : undefined
+  ])
+  return toImageData(composeScene({ subject: keyed, scene: bg, foreground, frame, anchor: scene.anchor, crop: scene.crop, focus: scene.focus, look: scene.look, autoSize: autoSize !== false, outW, outH }) as Pixels)
 }

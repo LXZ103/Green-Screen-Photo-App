@@ -170,6 +170,120 @@ describe('ShareQueue', () => {
     await settle(10); expect(q.status().total).toBe(0)
   })
 
+  describe('a photo deleted at the booth', () => {
+    const online = async (b: Awaited<ReturnType<typeof backend>>, id: string) => (await b.app.call('GET', `/g/${id}`)).status === 200
+
+    it('is taken off the internet, and nothing about it is sent afterwards', async () => {
+      const { b, mk } = await rig(); const q = mk()
+      const { shareId } = q.enqueueUpload({ sessionId: 's1', filePath: FILE })
+      await settle(10)
+      expect(await online(b, shareId)).toBe(true)
+      const gone = new Promise((r) => q.on('deleted', r))
+      q.enqueueDelete(shareId)
+      await settle(10); await gone
+      expect(await online(b, shareId)).toBe(false)
+      expect(b.calls.at(-1)).toMatchObject({ method: 'DELETE', path: `/api/v1/sessions/${shareId}`, status: 200 })
+      expect(q.status().total).toBe(0)
+    })
+
+    it('never went up at all if it was still waiting (no wifi): the upload and its email are dropped', async () => {
+      const { b, mk } = await rig(); const q = mk()
+      b.state.online = false
+      const { shareId } = q.enqueueUpload({ sessionId: 's1', filePath: FILE })
+      q.enqueueEmail({ shareId, email: 'a@example.com', consent: true })
+      await settle(1)
+      q.enqueueDelete(shareId)
+      b.state.online = true
+      await settle(20_000)
+      expect(b.calls.filter((c) => c.status !== 0).map((c) => c.method)).toEqual(['DELETE'])
+      expect(b.app.email.sent).toHaveLength(0)
+      expect(await online(b, shareId)).toBe(false)
+      expect(q.status().total).toBe(0)
+    })
+
+    it('deleted while it was on its way up and the connection dropped: it is not tried again later', async () => {
+      const { b, fsx, cfg } = await rig()
+      // the picture itself hangs on a bad connection, then fails
+      let fail!: () => void
+      const hung = new Promise<void>((r) => { fail = r })
+      const flaky: typeof b.fetchImpl = async (url, init) => {
+        if (init?.method === 'PUT') { await hung; throw new TypeError('fetch failed') }
+        return b.fetchImpl(url, init)
+      }
+      const q = new ShareQueue({ dir: '/q', client: new ShareClient(() => cfg, flaky), fs: fsx.fs, random: () => 0, baseDelayMs: 1000, maxDelayMs: 8000 })
+      const uploaded: unknown[] = []; q.on('uploaded', (e) => uploaded.push(e))
+      const { shareId } = q.enqueueUpload({ sessionId: 's1', filePath: FILE })
+      await settle(5)
+      expect(b.calls.map((c) => `${c.method} ${c.status}`)).toEqual(['POST 201']) // the session exists online, the picture is in flight
+      q.enqueueDelete(shareId)
+      fail()
+      await settle(60_000) // far past every retry delay
+      expect(b.calls.map((c) => `${c.method} ${c.status}`)).toEqual(['POST 201', 'DELETE 200'])
+      expect(uploaded).toEqual([])
+      expect(await online(b, shareId)).toBe(false)
+      expect(q.status()).toMatchObject({ total: 0, failed: 0 })
+    })
+
+    it('deleted while it was on its way up and it arrived after all: it is taken down again straight away', async () => {
+      const { b, fsx, cfg } = await rig()
+      let go!: () => void
+      const slow = new Promise<void>((r) => { go = r })
+      const late: typeof b.fetchImpl = async (url, init) => { if (init?.method === 'PUT') await slow; return b.fetchImpl(url, init) }
+      const q = new ShareQueue({ dir: '/q', client: new ShareClient(() => cfg, late), fs: fsx.fs, random: () => 0, baseDelayMs: 1000, maxDelayMs: 8000 })
+      const uploaded: unknown[] = []; q.on('uploaded', (e) => uploaded.push(e))
+      const { shareId } = q.enqueueUpload({ sessionId: 's1', filePath: FILE })
+      await settle(5)
+      q.enqueueDelete(shareId)
+      go()
+      await settle(1000)
+      expect(b.calls.map((c) => `${c.method} ${c.status}`)).toEqual(['POST 201', 'PUT 200', 'DELETE 200'])
+      expect(uploaded).toEqual([]) // nobody is told "it is online" about a photo that was deleted
+      expect(await online(b, shareId)).toBe(false)
+    })
+
+    it('a booth that was closed in that moment does not send it when it opens again', async () => {
+      const { b, fsx, mk } = await rig()
+      const id = newShareId()
+      const job = { id: newShareId(), shareId: id, attempts: 0, nextAttemptAt: 0, status: 'pending', createdAt: Date.now(), stage: 'session' }
+      fsx.m.set('/q/share-queue.json', JSON.stringify({ version: 1, jobs: [
+        { ...job, kind: 'upload', sessionId: 's1', filePath: FILE, meta: {}, dropped: true },
+        { ...job, id: newShareId(), kind: 'delete' }
+      ] }))
+      const q = mk(); await q.start(); await settle(1000)
+      expect(b.calls.map((c) => c.method)).toEqual(['DELETE'])
+      expect(q.status().total).toBe(0)
+    })
+  })
+
+  it('an email for a photo that is no longer online is not retried for days', async () => {
+    const { b, mk } = await rig(); const q = mk()
+    q.enqueueEmail({ shareId: newShareId(), email: 'a@example.com', consent: true })
+    await settle(20_000)
+    expect(b.calls.filter((c) => c.path.endsWith('/email'))).toHaveLength(1)
+    expect(q.status()).toMatchObject({ failed: 1, pending: 0 })
+  })
+
+  it('sharing switched off: photos and emails wait on this computer, deletes still go out, and it all resumes when switched on', async () => {
+    const { b, fsx, client } = await rig()
+    let off = false
+    const q = new ShareQueue({ dir: '/q', client, fs: fsx.fs, random: () => 0, baseDelayMs: 1000, maxDelayMs: 8000, hold: (kind) => kind !== 'delete' && off })
+    const first = q.enqueueUpload({ sessionId: 's1', filePath: FILE })
+    await settle(10)
+    off = true; q.poke()
+    const second = q.enqueueUpload({ sessionId: 's2', filePath: FILE })
+    q.enqueueEmail({ shareId: second.shareId, email: 'a@example.com', consent: true })
+    q.enqueueDelete(first.shareId)
+    await settle(30_000)
+    expect(b.calls.slice(2).map((c) => c.method)).toEqual(['DELETE'])
+    expect((await b.app.call('GET', `/g/${first.shareId}`)).status).not.toBe(200)
+    expect(q.status()).toMatchObject({ pending: 2, failed: 0 })
+    off = false; q.poke()
+    await settle(1000)
+    expect((await b.app.call('GET', `/g/${second.shareId}`)).status).toBe(200)
+    expect(b.app.email.sent).toHaveLength(1)
+    expect(q.status().total).toBe(0)
+  })
+
   it('survives a corrupt state file', async () => {
     const { fsx, mk } = await rig({ files: { '/q/share-queue.json': '{not json' } }); const q = mk()
     await q.start(); expect(q.status().total).toBe(0)

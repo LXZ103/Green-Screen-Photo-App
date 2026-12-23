@@ -290,6 +290,34 @@ describe('deletion, purge, retention', () => {
     expect(await app.ctx.db.listMarketingOptins('demo')).toHaveLength(0)
     expect((await app.call('GET', `/g/${id}`)).status).toBe(404)
   })
+  it('the booth deletes a photo: needs that venue’s key, removes picture, row and address, and can be asked twice', async () => {
+    const { app, v, id } = await setup()
+    await app.call('POST', `/api/v1/sessions/${id}/email`, { json: { email: 'a@example.com', consent: true, marketingOptIn: true } })
+    const url = `/api/v1/sessions/${id}?venue=${v.venueId}`
+    expect((await app.call('DELETE', url)).status).toBe(401)
+    expect((await app.call('DELETE', url, { headers: auth('wrong-key') })).status).toBe(401)
+    expect((await app.call('DELETE', `/api/v1/sessions/${id}`, { headers: auth(v.apiKey) })).status).toBe(401) // no venue named
+    expect(await app.ctx.db.getSession(id)).not.toBeNull()
+    const r = await app.call('DELETE', url, { headers: auth(v.apiKey) })
+    expect(r.status).toBe(200); expect(await r.json()).toEqual({ ok: true, deleted: true })
+    expect(await app.ctx.db.getSession(id)).toBeNull()
+    expect(await app.ctx.blobs.get(`${id}/image`)).toBeNull()
+    expect(await app.ctx.db.listMarketingOptins('demo')).toHaveLength(0)
+    expect((await app.call('GET', `/g/${id}`)).status).toBe(404)
+    // the booth retries after a dropped connection: asking again is fine and says nothing was left
+    const again = await app.call('DELETE', url, { headers: auth(v.apiKey) })
+    expect(again.status).toBe(200); expect(await again.json()).toEqual({ ok: true, deleted: false })
+  })
+  it('one venue’s booth cannot delete, or learn about, another venue’s photo', async () => {
+    const { app, id } = await setup(); const other = await seedVenue(app, 'other')
+    const r = await app.call('DELETE', `/api/v1/sessions/${id}?venue=other`, { headers: auth(other.apiKey) })
+    expect(r.status).toBe(200); expect(await r.json()).toEqual({ ok: true, deleted: false }) // same answer as for a photo that never existed
+    expect(await app.ctx.db.getSession(id)).not.toBeNull()
+    expect((await app.call('GET', `/g/${id}`)).status).toBe(200)
+    // the other venue's key with this venue's name is refused outright
+    expect((await app.call('DELETE', `/api/v1/sessions/${id}?venue=demo`, { headers: auth(other.apiKey) })).status).toBe(401)
+    expect((await app.call('DELETE', `/api/v1/sessions/not-an-id?venue=other`, { headers: auth(other.apiKey) })).status).toBe(404)
+  })
   it('no-js delete form works', async () => {
     const { app, id } = await setup(); const t = await deleteTokenOf(app, id)
     const r = await app.call('POST', `/g/${id}/delete`, { headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `t=${t}` })

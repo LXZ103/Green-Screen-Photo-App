@@ -22,7 +22,7 @@ export function renderText(text: string, maxW: number, height: number, color = '
     }
     if (!ctx) return null
     let size = Math.floor(h * 0.7)
-    const font = (s: number) => `${weight} ${s}px "Helvetica Neue", Arial, sans-serif`
+    const font = (s: number) => `${weight} ${s}px Poppins, "Helvetica Neue", Arial, sans-serif`
     ctx.font = font(size)
     const tw = ctx.measureText(text).width
     if (tw > w) { size = Math.max(6, Math.floor(size * (w / tw))); ctx.font = font(size) }

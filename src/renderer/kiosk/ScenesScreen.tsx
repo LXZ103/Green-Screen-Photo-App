@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { assetUrl } from './assets'
 import SceneCanvas from './SceneCanvas'
+import { photoShape } from '../print/sheet'
 import type { Cfg, Shot } from './types'
 import { Icon } from '../theme/Icon'
 
@@ -20,12 +21,13 @@ export default function ScenesScreen({ cfg, shots, sceneId, frameId, onPickScene
   const frame = cfg.frames.find(f => f.id === frameId)
   const list = cfg.scenes.filter(s => cat === 'all' || s.category === cat)
   const n = shots.length
+  const shape = useMemo(() => photoShape(cfg.layout, scene, { footerText: cfg.settings.venueName }), [cfg, scene])
 
   return (
     <main className="k-screen k-scenes">
-      <div className="scenes-stage im-card" data-count={n} data-wide={scene?.orientation === 'landscape' || undefined}>
+      <div className="scenes-stage im-card" data-count={n} data-wide={shape[0] > shape[1] || undefined}>
         {shots.map((s, i) => (
-          <SceneCanvas key={i} keyed={s.keyed} scene={scene} frameFile={frame?.file} className="scenes-canvas" />
+          <SceneCanvas key={i} keyed={s.keyed} scene={scene} frameFile={frame?.file} shape={shape} autoSize={cfg.settings.autoSize} className="scenes-canvas" />
         ))}
       </div>
       <div className="scenes-panel">

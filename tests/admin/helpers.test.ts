@@ -30,7 +30,8 @@ describe('settings import', () => {
     expect(validateSettingsImport(null).ok).toBe(false)
     expect(validateSettingsImport([]).ok).toBe(false)
     const r = validateSettingsImport({ adminPin: 'abc', brand: { accent: 'red' }, idleTimeoutSec: 'x' })
-    expect(r.ok).toBe(false); expect(r.errors.length).toBe(3)
+    // the admin pin is never read from a file (it is listed as skipped), so only the other two are errors
+    expect(r.ok).toBe(false); expect(r.errors.length).toBe(2); expect(r.skipped.map(x => x.key)).toContain('adminPin')
   })
   it('accepts and clamps key.stage margins; an all-zero stage is dropped', () => {
     const r = validateSettingsImport({ key: { mode: 'auto', stage: { left: 0.1, right: 9, top: -1, bottom: 0.2 } } })
@@ -167,7 +168,7 @@ describe('operating mode / staff options', () => {
   })
   it('names keys for people', () => {
     expect(captureKeyLabel(' ')).toBe('space'); expect(captureKeyLabel('Enter')).toBe('enter'); expect(captureKeyLabel('B')).toBe('b')
-    expect(isReservedCaptureKey('Escape')).toBe(true); expect(isReservedCaptureKey('5')).toBe(true); expect(isReservedCaptureKey('b')).toBe(false)
+    expect(isReservedCaptureKey('Escape')).toBe(true); expect(isReservedCaptureKey('5')).toBe(true); expect(isReservedCaptureKey('g')).toBe(false)
   })
   it('settings import understands mode + staff', () => {
     const r = validateSettingsImport({ mode: 'kiosk', staff: { autoPrint: true, copies: 2, ticketPrefix: 'z', captureKey: 'Enter', countdownSec: 0 } })

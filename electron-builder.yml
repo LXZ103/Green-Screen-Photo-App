@@ -17,6 +17,9 @@ extraResources:
     to: models
   - from: resources/logos
     to: logos
+  # photo backdrops for each exhibition: registered on first run, used in place
+  - from: resources/exhibits
+    to: exhibits
 asarUnpack:
   - node_modules/sharp/**
   - node_modules/@img/**

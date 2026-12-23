@@ -1,8 +1,9 @@
 // In-memory BoothAPI for plain-browser use (dev + the public web demo). No Electron, no backend.
 // Webcam is handled by the kiosk (getUserMedia, falling back to a canvas-drawn green-screen person);
 // camera.capture() here returns a synthetic still for DSLR-style flows.
-import type { BoothAPI, BackgroundScene, Exhibit, FrameOverlay, PrintLayout, Session, VenueSettings, ImageData64 } from '../shared/types'
-import { GENERAL_EXHIBIT, exhibitOf } from '../shared/exhibits'
+import type { BoothAPI, BackgroundScene, Exhibit, FrameOverlay, PrintJobEvent, PrintLayout, Session, VenueSettings, ImageData64 } from '../shared/types'
+import { dayCsv, dayKey, dayReport } from '../shared/report'
+import { GENERAL_EXHIBIT, IMAGE_EXT, exhibitOf, parseManifest, sceneForImage, slugify } from '../shared/exhibits'
 import { DEFAULT_SETTINGS } from '../shared/types'
 import { syntheticStillDataUrl } from './kiosk/syntheticCamera'
 
@@ -119,6 +120,32 @@ function sceneImages(): Record<string, string> {
 const SCENE_LIST = (): BackgroundScene[] => SCENES.map(({ s }) => ({
   ...s, file: 'mock:' + s.id, enabled: true, anchor: { x: 0.5, y: 1, scale: 0.78 }
 }))
+
+// ─── the photo backdrops that come with the desktop app ───
+/** one built-in pack as the web build carries it (see vite.config.ts): its own exhibit.json and each picture's size */
+interface DemoPack { folder: string; manifest: unknown; sizes: Record<string, [number, number]> }
+const PACKS = 'exhibits/'
+/** worker threads load pictures too, so the address is a full one */
+const packUrl = (rel: string) => new URL(rel, document.baseURI).href
+/** what one pack adds, made with the same shared code the desktop library uses: the demo lists what a fresh install lists */
+function packContents(p: DemoPack): { exhibit?: Exhibit; scenes: BackgroundScene[] } {
+  const m = parseManifest(p.manifest), id = slugify(m.name ?? p.folder), general = id === GENERAL_EXHIBIT.id
+  const scenes = Object.keys(m.scenes).filter(f => p.sizes[f]).map(f => {
+    const base = f.replace(IMAGE_EXT, '')
+    const scene = sceneForImage({ id: `${id}-${slugify(base)}`, exhibitId: id, fileName: f, file: `${PACKS}${p.folder}/${f}`, thumb: `${PACKS}${p.folder}/thumbs/${base}.jpg`, width: p.sizes[f][0], height: p.sizes[f][1], detectedCrop: null, entry: m.scenes[f] })
+    if (general) delete scene.exhibitId
+    return scene
+  })
+  return { scenes, ...(general ? {} : { exhibit: { id, name: m.name ?? p.folder, ...(m.location ? { location: m.location } : {}), folder: p.folder, builtIn: true } }) }
+}
+/** Empty when this build carries no pictures (the drawn scenes above stand in). */
+async function loadPacks(): Promise<DemoPack[]> {
+  try {
+    const r = await fetch(packUrl(PACKS + 'index.json'))
+    const list = r.ok ? await r.json() : []
+    return Array.isArray(list) ? list : []
+  } catch { return [] }
+}
 const FRAMES: FrameOverlay[] = [
   { id: 'red', name: 'imagine red', file: 'mock:frame-red', enabled: true },
   { id: 'white', name: 'clean white', file: 'mock:frame-white', enabled: true }
@@ -153,6 +180,15 @@ function showVirtualPrint(dataUrl: string, label: string) {
   setTimeout(() => el.remove(), 5000)
 }
 
+/** the browser's own "save file" */
+function download(name: string, data: string | Blob): string {
+  const url = typeof data === 'string' ? data : URL.createObjectURL(data)
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
+  if (typeof data !== 'string') setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  return name
+}
+const DESKTOP_ONLY = 'this part works in the desktop app. the web demo cannot open files or folders on your computer.'
+
 // ─── the API ───
 export function createMockBooth(): BoothAPI {
   const sessions = new Map<string, Session>()
@@ -166,6 +202,20 @@ export function createMockBooth(): BoothAPI {
   let scenes: BackgroundScene[] | null = null
   const allScenes = () => (scenes ??= SCENE_LIST())
   const exhibits: Exhibit[] = []
+  // the photo backdrops arrive once, right at the start; every library call waits for them
+  let packs: DemoPack[] = []
+  const removedPacks = new Set<string>()
+  const addPack = (p: DemoPack) => {
+    const c = packContents(p), list = allScenes()
+    if (c.exhibit && !exhibits.some(e => e.id === c.exhibit!.id)) exhibits.push(c.exhibit)
+    for (const sc of c.scenes) if (!list.some(x => x.id === sc.id)) list.push(sc)
+  }
+  const ready = loadPacks().then(list => {
+    packs = list.filter(p => packContents(p).scenes.length)
+    if (!packs.length) return
+    scenes = [] // real photos replace the drawn stand-ins
+    for (const p of packs) addPack(p)
+  })
   const layouts: PrintLayout[] = LAYOUTS.map(l => ({ ...l }))
   const newShareId = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)
   const stats = { sessions: 0, prints: 0, byScene: {} as Record<string, number>, byDay: {} as Record<string, number> }
@@ -175,24 +225,61 @@ export function createMockBooth(): BoothAPI {
   settings = { ...settings, mode: settings.mode ?? 'staff', staff: withStaff(settings.staff) }
   const persist = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(settings)) } catch { /* ignore */ } }
   const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
-  const today = () => new Date().toISOString().slice(0, 10)
+  const today = () => dayKey(Date.now())
+  // a pretend printer that behaves like the real queue: one job at a time, with the same progress events
+  const jobSubs = new Set<(e: PrintJobEvent) => void>()
+  const jobs: { e: PrintJobEvent; practice: boolean }[] = []
+  let printing = false, jobSeq = 0
+  const tell = (e: PrintJobEvent) => { for (const cb of [...jobSubs]) { try { cb({ ...e }) } catch { /* a listener failed */ } } }
+  const pump = async () => {
+    if (printing) return
+    printing = true
+    while (jobs.length) {
+      const j = jobs[0]
+      tell({ ...j.e, status: 'printing', attempt: 1 }); await wait(j.practice ? 500 : 1500)
+      jobs.shift()
+      const s = sessions.get(j.e.sessionId), img = composites.get(j.e.sessionId)
+      if (!s || !img) { tell({ ...j.e, status: 'failed', attempt: 1, code: 'failed', error: 'this photo was deleted before it printed.' }); continue }
+      if (!j.practice) {
+        s.printed += j.e.copies; stats.prints += j.e.copies
+        if (settings.paper) { settings = { ...settings, paper: { ...settings.paper, left: Math.max(0, settings.paper.left - j.e.copies) } }; persist() }
+        showVirtualPrint(img, `virtual print · ${j.e.copies} ${j.e.copies === 1 ? 'copy' : 'copies'}`)
+      }
+      tell({ ...j.e, status: 'done', attempt: 1, printer: 'demo printer', virtual: j.practice })
+    }
+    printing = false
+  }
 
   return {
     camera: {
       list: async () => [{ id: 'demo-webcam', label: 'demo camera', kind: 'webcam' as const }],
       connect: async () => {},
-      capture: async () => syntheticStillDataUrl()
+      capture: async () => syntheticStillDataUrl(),
+      status: async () => ({ state: 'ready' as const, kind: 'webcam' as const, live: false }),
+      retry: async () => ({ state: 'ready' as const, kind: 'webcam' as const, live: false }),
+      onStatus: () => () => {},
+      startLive: async () => false,
+      stopLive: async () => {},
+      onFrame: () => () => {},
+      onPhoto: () => () => {}
     },
     printer: {
       list: async () => [{ name: 'virtual', displayName: 'virtual printer (demo)', isDefault: true, status: 'ready' as const }],
-      async print(sessionId, copies) {
-        await wait(1800)
-        const s = sessions.get(sessionId); const img = composites.get(sessionId)
-        if (!s || !img) throw new Error('nothing to print yet')
-        s.printed += copies; stats.prints += copies
-        showVirtualPrint(img, `virtual print · ${copies} ${copies === 1 ? 'copy' : 'copies'}`)
-        return { jobId: 'demo-' + Date.now() }
-      }
+      async print(sessionId, copies, opts) {
+        if (!sessions.get(sessionId) || !composites.get(sessionId)) throw new Error('nothing to print yet')
+        const e: PrintJobEvent = { jobId: `demo-${++jobSeq}`, sessionId, copies, status: 'queued', attempt: 0 }
+        jobs.push({ e, practice: !!opts?.practice }); tell(e)
+        void pump()
+        return { jobId: e.jobId }
+      },
+      async cancel(jobId) {
+        const i = jobs.findIndex(j => j.e.jobId === jobId)
+        if (i < 1) return false // unknown, or already at the printer
+        const [j] = jobs.splice(i, 1); tell({ ...j.e, status: 'cancelled' }); return true
+      },
+      onStatus(cb) { jobSubs.add(cb); return () => { jobSubs.delete(cb) } },
+      health: async () => ({ name: 'virtual', label: 'demo printer', state: 'ready' as const, waiting: jobs.reduce((n, j) => n + j.e.copies, 0) }),
+      testPage: async () => { await wait(600); return { printer: 'demo printer', virtual: true } }
     },
     session: {
       async start() {
@@ -204,21 +291,42 @@ export function createMockBooth(): BoothAPI {
       // extra (same shape as the Electron main's session:update): scene/frame/ticket/label/test, merged into the session
       async update(id: string, patch: Partial<Session>) {
         const s = sessions.get(id); if (!s) throw new Error('no such session')
-        for (const k of ['sceneId', 'frameId', 'emailed', 'test', 'ticket', 'label'] as const) if (patch[k] !== undefined) (s as unknown as Record<string, unknown>)[k] = patch[k]
+        for (const k of ['sceneId', 'frameId', 'emailed', 'test', 'ticket', 'label', 'removed', 'variant', 'sale'] as const) {
+          if (!(k in patch) || patch[k] === undefined) continue
+          if (patch[k] === null || (k === 'removed' && !patch[k])) delete s[k]; else (s as unknown as Record<string, unknown>)[k] = patch[k]
+        }
         return s
       },
-      async saveComposite(id, dataUrl) {
+      async saveComposite(id, dataUrl, photo) {
         const s = sessions.get(id)!; composites.set(id, dataUrl); s.composite = `mem:comp:${id}:${++fileSeq}`; files.set(s.composite, dataUrl)
+        if (photo) { s.photo = `mem:photo:${id}:${++fileSeq}`; files.set(s.photo, photo) } else delete s.photo
         const shareId = shareIds.get(id)
-        if (shareId) setTimeout(() => void storeDemoPhoto(shareId, dataUrl), 1500) // background, deferred so it never lands on a capture
+        if (shareId) setTimeout(() => void storeDemoPhoto(shareId, photo ?? dataUrl), 1500) // background, deferred so it never lands on a capture
         return s
+      },
+      async duplicate(id) {
+        const a = sessions.get(id); if (!a) throw new Error('this photo is no longer here')
+        const b: Session = {
+          id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), createdAt: Date.now(), shots: structuredClone(a.shots), printed: 0,
+          variantOf: a.variantOf ?? a.id, ...(a.ticket !== undefined ? { ticket: a.ticket } : {}), ...(a.label ? { label: a.label } : {}), ...(a.test ? { test: true } : {})
+        }
+        sessions.set(b.id, b); return b
+      },
+      async remove(id) {
+        const s = sessions.get(id); if (!s) return
+        sessions.delete(id); composites.delete(id)
+        const used = new Set([...sessions.values()].flatMap(o => o.shots.flatMap(x => [x.raw, x.keyed])))
+        for (const f of [s.composite, s.photo, ...s.shots.flatMap(x => [x.raw, x.keyed])]) if (f && !used.has(f)) files.delete(f)
+        const shareId = shareIds.get(id)
+        if (shareId) { shareIds.delete(id); try { localStorage.removeItem(DEMO_PHOTO_PREFIX + shareId) } catch { /* storage blocked */ } }
       },
       get: async id => sessions.get(id),
       list: async (limit = 50) => [...sessions.values()].slice(-limit).reverse()
-    } as BoothAPI['session'],
+    },
     library: {
-      scenes: async () => structuredClone(allScenes()),
+      scenes: async () => { await ready; return structuredClone(allScenes()) },
       async saveScene(s, img) {
+        await ready
         if (s.exhibitId && s.exhibitId !== GENERAL_EXHIBIT.id && !exhibits.some(e => e.id === s.exhibitId)) throw new Error('unknown exhibit')
         const next = structuredClone(s)
         if (next.exhibitId === GENERAL_EXHIBIT.id) delete next.exhibitId
@@ -231,24 +339,52 @@ export function createMockBooth(): BoothAPI {
         }
         if (i >= 0) list[i] = next; else list.push(next)
       },
-      async deleteScene(id) { scenes = allScenes().filter(s => s.id !== id) },
-      exhibits: async () => [{ ...GENERAL_EXHIBIT }, ...structuredClone(exhibits)],
+      async deleteScene(id) { await ready; scenes = allScenes().filter(s => s.id !== id) },
+      exhibits: async () => { await ready; return [{ ...GENERAL_EXHIBIT }, ...structuredClone(exhibits)] },
       async saveExhibit(e) {
+        await ready
         if (!/^[A-Za-z0-9_-]+$/.test(e.id) || e.id === GENERAL_EXHIBIT.id) throw new Error('invalid exhibit id')
         if (!e.name?.trim()) throw new Error('exhibit needs a name')
         const i = exhibits.findIndex(x => x.id === e.id)
-        if (i >= 0) exhibits[i] = { ...e }; else exhibits.push({ ...e })
+        // like the desktop library: where an exhibit came from is not something a rename changes
+        const kept = i >= 0 ? { ...(exhibits[i].folder ? { folder: exhibits[i].folder } : {}), ...(exhibits[i].builtIn ? { builtIn: true } : {}) } : {}
+        const next: Exhibit = { id: e.id, name: e.name.trim().slice(0, 80), ...(e.location?.trim() ? { location: e.location.trim().slice(0, 120) } : {}), ...kept }
+        if (i >= 0) exhibits[i] = next; else exhibits.push(next)
       },
       async deleteExhibit(id) {
+        await ready
         if (id === GENERAL_EXHIBIT.id) throw new Error('the general set cannot be removed')
-        const i = exhibits.findIndex(x => x.id === id); if (i >= 0) exhibits.splice(i, 1)
+        const i = exhibits.findIndex(x => x.id === id)
+        if (i >= 0) { const [gone] = exhibits.splice(i, 1); if (gone.builtIn && gone.folder) removedPacks.add(gone.folder) }
         scenes = allScenes().filter(s => exhibitOf(s) !== id)
       },
       frames: async () => frames.map(f => ({ ...f })),
-      saveFrame: async f => { const i = frames.findIndex(x => x.id === f.id); if (i >= 0) frames[i] = { ...f }; else frames.push({ ...f }) },
+      saveFrame: async (f, img) => {
+        const next = { ...f }
+        if (img) { next.file = `mem:frame:${f.id}:${++fileSeq}`; files.set(next.file, img) }
+        const i = frames.findIndex(x => x.id === f.id); if (i >= 0) frames[i] = next; else frames.push(next)
+      },
+      deleteFrame: async id => { const i = frames.findIndex(x => x.id === id); if (i >= 0) frames.splice(i, 1) },
       layouts: async () => layouts.map(l => ({ ...l, footerText: settings.venueName })),
       saveLayout: async l => { const i = layouts.findIndex(x => x.id === l.id); if (i >= 0) layouts[i] = { ...l }; else layouts.push({ ...l }) },
-      imageUrl: async file => files.get(file) ?? sceneImages()[file] ?? ''
+      deleteLayout: async id => { if (layouts.length < 2) throw new Error('keep at least one print layout'); const i = layouts.findIndex(x => x.id === id); if (i >= 0) layouts.splice(i, 1) },
+      saveAsset: async (kind, id, d) => { const f = `mem:${kind}:${id}:${++fileSeq}`; files.set(f, d); return f },
+      exportExhibit: async () => { throw new Error(DESKTOP_ONLY) },
+      importExhibit: async () => { throw new Error(DESKTOP_ONLY) },
+      // a built-in exhibit that was removed, or some of its pictures, can be brought back: same as on the desktop
+      removedBuiltIn: async () => {
+        await ready
+        const have = new Set(allScenes().map(s => s.id))
+        return packs.flatMap(p => {
+          const c = packContents(p), n = removedPacks.has(p.folder) ? c.scenes.length : c.scenes.filter(s => !have.has(s.id)).length
+          return n ? [{ folder: p.folder, name: c.exhibit?.name ?? GENERAL_EXHIBIT.name, scenes: n }] : []
+        })
+      },
+      restoreBuiltIn: async folder => {
+        await ready
+        for (const p of packs) if (!folder || p.folder === folder) { removedPacks.delete(p.folder); addPack(p) }
+      },
+      imageUrl: async file => file.startsWith(PACKS) ? packUrl(file) : files.get(file) ?? sceneImages()[file] ?? ''
     },
     settings: {
       get: async () => settings,
@@ -257,7 +393,15 @@ export function createMockBooth(): BoothAPI {
         persist(); return settings
       }
     },
-    stats: { summary: async () => ({ ...stats }) },
+    stats: {
+      summary: async () => ({ ...stats }),
+      day: async d => { await ready; return dayReport(d ?? today(), [...sessions.values()].filter(s => dayKey(s.createdAt) === (d ?? today())), allScenes()) },
+      saveDay: async d => {
+        await ready
+        const day = d ?? today()
+        return download(`imagine-booth-${day}.csv`, new Blob([dayCsv([...sessions.values()].filter(s => dayKey(s.createdAt) === day), allScenes(), settings.staff?.ticketPrefix)], { type: 'text/csv' }))
+      }
+    },
     // web demo: a real in-browser person cutout (onnxruntime-web + u2netp, lazy, self-hosted). Electron builds drop this branch entirely.
     ai: {
       cutout: async d => {
@@ -276,6 +420,13 @@ export function createMockBooth(): BoothAPI {
       // demo: nothing is stored or sent anywhere
       async email(_shareId, _email, consent) { await wait(900); if (!consent) throw new Error('consent required'); return { queued: true } },
       status: async () => ({ pending: 0, failed: 0, total: 0 })
+    },
+    system: {
+      info: async () => ({ version: 'web demo', platform: 'web', screens: 1, displayOpen: false, dataDir: '', hotFolder: '' }),
+      openFolder: async () => { throw new Error(DESKTOP_ONLY) },
+      pickFolder: async () => null,
+      savePicture: async (name, d) => download(`${name}.${/^data:image\/png/.test(d) ? 'png' : 'jpg'}`, d),
+      autoStart: async () => false
     }
   }
 }

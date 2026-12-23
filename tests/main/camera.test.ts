@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { parseAutoDetect, captureArgs, classifyError, GPhoto2Camera } from '../../src/main/camera/gphoto2'
-import { parseList, captureArgs as dccArgs, resolveDigiCamPath, DigiCamControlCamera } from '../../src/main/camera/digicam'
+import { parseSerials, parseCameraName, classifyReply, captureArgs as dccArgs, resolveDigiCamPath, DigiCamControlCamera } from '../../src/main/camera/digicam'
 import { CameraManager } from '../../src/main/camera/manager'
 import { SimulatedCamera } from '../../src/main/camera/simulated'
 import type { Runner } from '../../src/main/camera/exec'
@@ -55,11 +55,16 @@ describe('gphoto2', () => {
 })
 
 describe('digiCamControl', () => {
-  it('args/path/list', () => {
+  it('args/path/replies', () => {
     expect(dccArgs('C:\\t\\a.jpg')).toEqual(['/filename', 'C:\\t\\a.jpg', '/capture'])
     expect(resolveDigiCamPath('X.exe')).toBe('X.exe')
     expect(resolveDigiCamPath(undefined, () => false)).toContain('digiCamControl')
-    expect(parseList('1: Canon EOS 700D\nNo camera found\n')).toEqual([{ id: 'digicam:Canon EOS 700D', label: 'Canon EOS 700D', kind: 'dslr' }])
+    expect(parseSerials('123456\n987654\n')).toEqual(['123456', '987654'])
+    expect(parseSerials('OK')).toEqual([]); expect(parseSerials('')).toEqual([])
+    expect(parseSerials('Unknow parameter cameras')).toBeNull()
+    expect(parseCameraName('camera.mode=M\ncamera.displayname=Canon EOS R50\n')).toBe('Canon EOS R50')
+    expect(parseCameraName('camera.mode=M')).toBeUndefined()
+    expect([classifyReply('No camera connected'), classifyReply('Device is busy'), classifyReply('Unable to focus')]).toEqual(['no-device', 'busy', 'failed'])
   })
   it('captures the file the tool writes', async () => {
     const root = await tmp()

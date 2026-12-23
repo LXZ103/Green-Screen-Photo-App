@@ -153,6 +153,7 @@ async function route(ctx: AppContext, req: Request): Promise<Response> {
   if (p === '/api/v1/sessions' && m === 'POST') return createSession(ctx, req)
   if ((r = /^\/api\/v1\/sessions\/([^/]+)\/(image|thumb)$/.exec(p)) && m === 'PUT') return putImage(ctx, req, r[1], r[2] as 'image' | 'thumb')
   if ((r = /^\/api\/v1\/sessions\/([^/]+)\/email$/.exec(p)) && m === 'POST') return postEmail(ctx, req, r[1])
+  if ((r = /^\/api\/v1\/sessions\/([^/]+)$/.exec(p)) && m === 'DELETE') return boothDelete(ctx, req, r[1])
   if ((r = /^\/api\/v1\/venues\/([^/]+)$/.exec(p)) && m === 'PUT') return putVenue(ctx, req, r[1])
   if ((r = /^\/api\/v1\/venues\/([^/]+)\/optins\.csv$/.exec(p)) && m === 'GET') return optinsCsv(ctx, req, r[1])
   if ((r = /^\/api\/v1\/venues\/([^/]+)\/purge$/.exec(p)) && m === 'POST') return purgeVenue(ctx, req, r[1])
@@ -250,6 +251,18 @@ async function putImage(ctx: AppContext, req: Request, id: string, kind: 'image'
   await ctx.blobs.put(blobKey(id, kind), bytes, type)
   await ctx.db.updateSession(id, kind === 'image' ? { hasImage: true, imageType: type, imageBytes: bytes.length } : { hasThumb: true })
   return json(200, { ok: true, bytes: bytes.length, type })
+}
+
+/** The booth deleted this party's photo: take the online copy (and any address linked to it) down too. Idempotent. */
+async function boothDelete(ctx: AppContext, req: Request, id: string) {
+  if (!isValidId(id)) return err(404, 'not_found')
+  const venueId = new URL(req.url).searchParams.get('venue') ?? ''
+  const venue = venueId ? await ctx.db.getVenue(venueId) : null
+  if (!venue || !(await venueKeyOk(ctx, req, venue))) return err(401, 'unauthorized')
+  const s = await ctx.db.getSession(id)
+  if (!s || s.venueId !== venue.id) return json(200, { ok: true, deleted: false }) // already gone, or not this venue's: say nothing about it
+  await deleteSessionFully(ctx, id)
+  return json(200, { ok: true, deleted: true })
 }
 
 // ---------- gallery ----------

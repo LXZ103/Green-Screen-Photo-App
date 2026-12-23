@@ -1,11 +1,12 @@
-import type { BackgroundScene, FrameOverlay, PrintLayout, VenueSettings, ImageData64, CameraDevice } from '../../shared/types'
+import type { BackgroundScene, FrameOverlay, PrintLayout, VenueSettings, ImageData64 } from '../../shared/types'
 
 export interface Cfg {
   settings: VenueSettings
   scenes: BackgroundScene[]
   frames: FrameOverlay[]
   layout: PrintLayout
-  camera?: CameraDevice
+  /** how many photos the print needs */
+  photos: number
 }
 
 export type { Reservation } from './ShareScreen'

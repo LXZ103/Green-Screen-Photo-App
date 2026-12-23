@@ -199,3 +199,98 @@ describe('stage (garbage matte)', () => {
     expect(a[50 * 100 + 46]).toBe(255) // centre kept
   })
 })
+
+describe('leftovers far from the group', () => {
+  // a 400 x 300 matte: one solid person in the middle, and things around them
+  const W = 400, H = 300
+  const matte = () => {
+    const a = new Uint8Array(W * H)
+    const box = (x0: number, y0: number, x1: number, y1: number, v: number) => { for (let y = y0; y < y1; y++) a.fill(v, y * W + x0, y * W + x1) }
+    box(170, 60, 230, 280, 255) // the person
+    return { a, box, at: (x: number, y: number) => a[y * W + x] }
+  }
+
+  it('removes a faint crease in the cloth that is nowhere near anybody', async () => {
+    const { dropStrays } = await import('../../src/core/keying/chromaKey')
+    const m = matte()
+    for (let i = 0; i < 60; i++) m.box(20 + i, 200 + i, 23 + i, 201 + i, 110) // thin diagonal stroke, half transparent
+    dropStrays(m.a, W, H)
+    expect(m.at(50, 230)).toBe(0)
+    expect(m.at(200, 150)).toBe(255)
+  })
+
+  it('keeps soft parts close to somebody (hair, a shadow at the feet) and solid things further away (a ball, a hat)', async () => {
+    const { dropStrays } = await import('../../src/core/keying/chromaKey')
+    const m = matte()
+    m.box(233, 70, 237, 74, 90)      // a wisp just beside the head
+    m.box(40, 40, 52, 52, 250)       // a ball in the air
+    m.box(330, 20, 390, 120, 120)    // something large and see-through
+    m.box(300, 250, 302, 252, 255)   // a speck too small to be a thing
+    dropStrays(m.a, W, H)
+    expect(m.at(234, 71)).toBe(90)
+    expect(m.at(45, 45)).toBe(250)
+    expect(m.at(350, 60)).toBe(120)
+    expect(m.at(300, 250)).toBe(0)
+  })
+
+  it('leaves an empty stage empty and a matte without leftovers untouched', async () => {
+    const { dropStrays } = await import('../../src/core/keying/chromaKey')
+    const empty = new Uint8Array(W * H)
+    dropStrays(empty, W, H)
+    expect(empty.some(v => v > 0)).toBe(false)
+    const m = matte(), before = m.a.slice()
+    dropStrays(m.a, W, H)
+    expect(Buffer.from(m.a).equals(Buffer.from(before))).toBe(true)
+  })
+
+  it('a dark fold on the screen does not end up in the cut-out', () => {
+    // green screen with a person, and a thin, nearly black fold far to the left (cloth meeting the floor)
+    const s = synth(480, 320)
+    for (let i = 0; i < 70; i++) for (let t = 0; t < 3; t++) s.img.data.set([14, 34, 18, 255], ((210 + i) * 480 + 24 + Math.round(i * 0.5) + t) * 4)
+    const o = chromaKey(s.img, { ...P, edgeShrink: 0 })
+    let left = 0
+    for (let y = 200; y < 290; y++) for (let x = 10; x < 80; x++) left += o.data[(y * 480 + x) * 4 + 3]
+    expect(left).toBe(0)
+  })
+
+  describe('in the live preview (a small copy of the matte, looked at a few times a second)', () => {
+    it('hides the crease and its rim, never the person, and says nothing when there is nothing to hide', async () => {
+      const { strayMask } = await import('../../src/core/keying/chromaKey')
+      expect(strayMask(matte().a, W, H)).toBeUndefined()
+      expect(strayMask(new Uint8Array(W * H), W, H)).toBeUndefined()
+      const m = matte()
+      for (let i = 0; i < 60; i++) m.box(20 + i, 200 + i, 23 + i, 201 + i, 110)
+      const before = m.a.slice(), k = strayMask(m.a, W, H)!
+      expect(Buffer.from(m.a).equals(Buffer.from(before))).toBe(true) // the matte it was given is not changed
+      expect(k[230 * W + 50]).toBe(0)   // on the stroke
+      expect(k[229 * W + 50]).toBe(0)   // one cell beside it: the soft rim
+      expect(k[225 * W + 50]).toBe(255) // further off
+      for (let y = 60; y < 280; y++) for (let x = 169; x < 231; x++) expect(k[y * W + x]).toBe(255)
+    })
+
+    it('a small solid thing away from the group shows, as it will in the photo', async () => {
+      const { strayMask } = await import('../../src/core/keying/chromaKey')
+      const m = matte()
+      m.box(40, 40, 46, 46, 250) // a ball: 36 cells here, a few hundred pixels of the frame
+      for (let i = 0; i < 60; i++) m.box(20 + i, 200 + i, 23 + i, 201 + i, 110)
+      const k = strayMask(m.a, W, H)!
+      expect(k[43 * W + 43]).toBe(255)
+      expect(k[230 * W + 50]).toBe(0)
+    })
+
+    it('a place hidden last time stays hidden while nothing is there, and shows at once when somebody steps into it', async () => {
+      const { strayMask } = await import('../../src/core/keying/chromaKey')
+      const m = matte()
+      for (let i = 0; i < 60; i++) m.box(20 + i, 200 + i, 23 + i, 201 + i, 110)
+      const first = strayMask(m.a, W, H)!
+      // the next look misses the faint stroke altogether (camera noise): it must not pop back in
+      const second = strayMask(matte().a, W, H, first)!
+      expect(second[230 * W + 50]).toBe(0)
+      // somebody now stands where the stroke was
+      const moved = matte()
+      moved.box(30, 150, 90, 290, 255)
+      const third = strayMask(moved.a, W, H, second)
+      for (let y = 150; y < 290; y++) for (let x = 29; x < 91; x++) expect(third?.[y * W + x] ?? 255).toBe(255)
+    })
+  })
+})

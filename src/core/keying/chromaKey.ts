@@ -205,6 +205,130 @@ function cleanup(a: Uint8Array, w: number, h: number): void {
   }
 }
 
+/**
+ * Take away small, see-through leftovers that are nowhere near anybody: the dark fold where the cloth meets the floor, a
+ * crease, a shadow in a corner of the screen. People and the things they hold are solid; these are thin and half
+ * transparent, and each would show in the print as a grey stroke beside the group (and pull the group off centre).
+ * Kept: every part that is solid and of visible size, every large part, and whatever lies close to one of those (wisps of
+ * hair, a soft shadow at the feet). Works in place on the finished matte.
+ */
+export function dropStrays(a: Uint8Array, w: number, h: number, visibleFloor = 48): void {
+  const n = w * h, T = 16
+  let cap = 4096
+  let rs = new Int32Array(cap), re = new Int32Array(cap), ra = new Int32Array(cap)
+  const rowStart = new Int32Array(h + 1)
+  let nr = 0
+  for (let y = 0; y < h; y++) {
+    rowStart[y] = nr
+    const row = y * w
+    for (let x = 0; x < w; x++) {
+      if (a[row + x] < T) continue
+      let e = x, sum = 0
+      while (e < w && a[row + e] >= T) sum += a[row + e++]
+      if (nr === cap) {
+        cap *= 2
+        const s2 = new Int32Array(cap), e2 = new Int32Array(cap), a2 = new Int32Array(cap)
+        s2.set(rs); e2.set(re); a2.set(ra); rs = s2; re = e2; ra = a2
+      }
+      rs[nr] = x; re[nr] = e; ra[nr] = sum; nr++
+      x = e
+    }
+  }
+  rowStart[h] = nr
+  if (!nr) return
+  const parent = new Int32Array(nr)
+  for (let k = 0; k < nr; k++) parent[k] = k
+  const find = (k: number) => { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k] } return k }
+  // parts touch when their runs overlap or meet corner to corner (a thin diagonal line stays one part)
+  for (let y = 1; y < h; y++) {
+    let p = rowStart[y - 1]
+    const pEnd = rowStart[y]
+    for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+      while (p < pEnd && re[p] < rs[k]) p++
+      for (let q = p; q < pEnd && rs[q] <= re[k]; q++) {
+        const r1 = find(q), r2 = find(k)
+        if (r1 !== r2) { if (r1 < r2) parent[r2] = r1; else parent[r1] = r2 }
+      }
+    }
+  }
+  const size = new Int32Array(nr), sum = new Float64Array(nr)
+  const x0 = new Int32Array(nr).fill(w), x1 = new Int32Array(nr), y0 = new Int32Array(nr).fill(h), y1 = new Int32Array(nr)
+  for (let y = 0; y < h; y++) for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+    const r = find(k)
+    size[r] += re[k] - rs[k]; sum[r] += ra[k]
+    if (rs[k] < x0[r]) x0[r] = rs[k]
+    if (re[k] > x1[r]) x1[r] = re[k]
+    if (y < y0[r]) y0[r] = y
+    y1[r] = y + 1
+  }
+  const large = n * 0.015, visible = Math.max(visibleFloor, n * 0.0002)
+  // 1 = somebody or something real, 0 = a leftover unless it is close to one. A real thing is large, or it is solid and
+  // has some body to it: a fold or a seam is a long thin line however dark it is.
+  const real = new Uint8Array(nr)
+  let doubt = false
+  for (let k = 0; k < nr; k++) {
+    if (parent[k] !== k) continue
+    const long = Math.max(x1[k] - x0[k], y1[k] - y0[k])
+    if (size[k] >= large || (size[k] >= visible && sum[k] >= size[k] * 180 && size[k] >= long * long * 0.1)) real[k] = 1; else doubt = true
+  }
+  if (!doubt) return
+  const cell = Math.max(8, Math.round(Math.max(w, h) * 0.02))
+  const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell)
+  const occupied = new Uint8Array(gw * gh)
+  for (let y = 0; y < h; y++) {
+    const gy = ((y / cell) | 0) * gw
+    for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+      if (!real[find(k)]) continue
+      for (let c = (rs[k] / cell) | 0, c1 = ((re[k] - 1) / cell) | 0; c <= c1; c++) occupied[gy + c] = 1
+    }
+  }
+  const near = new Uint8Array(gw * gh)
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    if (!occupied[y * gw + x]) continue
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy
+      if (xx >= 0 && yy >= 0 && xx < gw && yy < gh) near[yy * gw + xx] = 1
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const gy = ((y / cell) | 0) * gw
+    for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+      const r = find(k)
+      if (real[r]) continue
+      for (let c = (rs[k] / cell) | 0, c1 = ((re[k] - 1) / cell) | 0; c <= c1; c++) if (near[gy + c]) { real[r] = 2; break }
+    }
+  }
+  for (let y = 0; y < h; y++) for (let k = rowStart[y]; k < rowStart[y + 1]; k++) {
+    if (!real[find(k)]) a.fill(0, y * w + rs[k], y * w + re[k])
+  }
+}
+
+/**
+ * For the live preview, which cannot afford dropStrays on every frame: given a small copy of the matte (each cell the
+ * strongest alpha of the pixels under it), say where the leftovers are that the finished photo will not have.
+ * 255 = show, 0 = hide. Hidden cells are grown by one so the soft rim of a stroke goes too, and a place hidden last time
+ * (`before`) stays hidden until something real stands there, so a faint fold does not flicker in and out. Nothing is ever
+ * hidden on, or right next to, a part that is kept. Undefined when there is nothing to hide.
+ */
+export function strayMask(a: Uint8Array, w: number, h: number, before?: Uint8Array): Uint8Array | undefined {
+  const kept = a.slice()
+  // a cell here stands for several pixels of the frame, so "of visible size" starts lower than on the full picture
+  dropStrays(kept, w, h, 16)
+  const out = new Uint8Array(w * h).fill(255)
+  let any = false
+  const around = (i: number, hit: (j: number) => void) => {
+    const x = i % w, y = (i - x) / w
+    for (let yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1); yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) hit(yy * w + xx)
+  }
+  for (let i = 0; i < kept.length; i++) if (a[i] >= 16 && kept[i] < 16) around(i, j => { if (kept[j] < 16) { out[j] = 0; any = true } })
+  if (before && before.length === out.length) {
+    const taken = new Uint8Array(w * h)
+    for (let i = 0; i < kept.length; i++) if (kept[i] >= 16) around(i, j => { taken[j] = 1 })
+    for (let i = 0; i < out.length; i++) if (!before[i] && !taken[i]) { out[i] = 0; any = true }
+  }
+  return any ? out : undefined
+}
+
 /** Zero the matte outside the 'stage' rectangle (everything the camera sees beyond the green screen). */
 export function applyStage(a: Uint8Array, w: number, h: number, st: KeyParams['stage']): void {
   if (!st) return
@@ -488,6 +612,7 @@ export function chromaKey(img: RGBAImage, p: KeyParams): RGBAImage {
     }
   }
   applyStage(alpha, w, h, p.stage)
+  dropStrays(alpha, w, h)
 
   // optional choke (admin "edge shrink")
   let a: Uint8Array = alpha
@@ -546,7 +671,71 @@ export function chromaKey(img: RGBAImage, p: KeyParams): RGBAImage {
       out[j] = px[0]; out[j + 1] = px[1]; out[j + 2] = px[2]
     }
   }
+  colourFromInside(out, a, qd, toHard, w, h, scale, colourBlur(data, dI, hard, w, h))
   return { data: out, width: w, height: h }
+}
+
+/** how much tighter a soft edge next to a solid part is made, and how far it moves in (measured against drawn people with exact edges) */
+export const CRISP_GAIN = 1.5, CRISP_IN = 0.12
+
+/**
+ * How much blurrier the picture's colour is than its brightness, 0..1, measured along the outline: about 1 for webcams and
+ * video dongles (colour at half resolution), 0 for a big camera photo scaled down, or where the outline itself is soft.
+ */
+function colourBlur(data: ArrayLike<number>, dI: Int16Array, hard: Uint8Array, w: number, h: number): number {
+  let sc = 0, sy = 0, m = 0
+  const step = Math.max(1, Math.floor(h / 540))
+  const Y = (j: number) => 0.299 * data[j] + 0.587 * data[j + 1] + 0.114 * data[j + 2]
+  for (let y = 0; y < h; y += step) for (let x = 3, i = y * w + 3; x < w - 4; x++, i++) {
+    if (hard[i] === hard[i + 1]) continue
+    const c = Math.abs(dI[i + 3] - dI[i - 3]); if (c < 40) continue
+    const j = i * 4, l = Math.abs(Y(j + 12) - Y(j - 12)); if (l < 30) continue
+    sc += Math.min(1, Math.abs(dI[i + 1] - dI[i - 1]) / c); sy += Math.min(1, Math.abs(Y(j + 4) - Y(j - 4)) / l); m++
+  }
+  return m < 24 ? 0 : clamp01((sy - sc) / m / 0.18)
+}
+
+/**
+ * Edge colour, from the inside out. Cameras store colour at half (or a quarter of) the resolution of brightness, so a rim a
+ * few pixels wide carries some of the screen's colour even where the subject is solid: a thin teal line around a blue
+ * shirt. Each rim pixel keeps its own brightness (that part is sharp) and takes its colour from the nearest pixel well
+ * inside the subject.
+ */
+function colourFromInside(out: Uint8ClampedArray, a: Uint8Array, qd: Uint8Array, toHard: Uint8Array, w: number, h: number, scale: number, tighten: number): void {
+  const n = w * h
+  const inside = Math.max(2, Math.round(4 * scale)), full = Math.max(1, 1.5 * scale), reach = Math.min(250, Math.max(6, Math.round(26 * scale))), crisp = inside + Math.max(2, Math.round(4 * scale))
+  const near = new Int32Array(n).fill(-1), dist = new Uint8Array(n).fill(255)
+  const go = (i: number, k: number) => { if (near[k] >= 0 && dist[k] + 1 < dist[i]) { dist[i] = dist[k] + 1; near[i] = near[k] } }
+  for (let y = 0; y < h; y++) for (let x = 0, i = y * w; x < w; x++, i++) {
+    if (qd[i] > inside) { near[i] = i; dist[i] = 0; continue }
+    if (toHard[i] > reach) continue
+    if (x > 0) go(i, i - 1)
+    if (y > 0) { go(i, i - w); if (x > 0) go(i, i - w - 1); if (x < w - 1) go(i, i - w + 1) }
+  }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1, i = y * w + x; x >= 0; x--, i--) {
+    if (dist[i] === 0 || toHard[i] > reach) continue
+    if (x < w - 1) go(i, i + 1)
+    if (y < h - 1) { go(i, i + w); if (x < w - 1) go(i, i + w + 1); if (x > 0) go(i, i + w - 1) }
+    const d = dist[i]
+    if (a[i] === 0 || near[i] < 0 || d > reach) continue
+    // next to a solid part the soft edge is then wider than the real one too: tighten it. Hair is further out.
+    let al = a[i]
+    if (tighten > 0 && al < 255 && d <= crisp) {
+      const s = (d <= inside ? 1 : 1 - (d - inside) / (crisp - inside + 1)) * tighten
+      const v = (al / 255 - 0.5) * CRISP_GAIN + 0.5 - CRISP_IN
+      al = Math.max(0, Math.min(255, Math.round(al + ((v < 0 ? 0 : v > 1 ? 1 : v) * 255 - al) * s)))
+      out[i * 4 + 3] = al
+      if (al === 0) continue
+    }
+    const j = i * 4, c = near[i] * 4
+    const r = out[c], g = out[c + 1], b = out[c + 2]
+    const yc = 0.299 * r + 0.587 * g + 0.114 * b, yp = 0.299 * out[j] + 0.587 * out[j + 1] + 0.114 * out[j + 2]
+    // the thinner the pixel, the less its unmixed brightness can be trusted
+    const t = al / 255, want = yc + (yp - yc) * (0.25 + 0.75 * t)
+    const mul = want < yc && yc > 1 ? want / yc : 1, add = want > yc ? want - yc : 0
+    const k = (d < full ? d / full : 1) * (d > reach * 0.5 ? 1 - (d - reach * 0.5) / (reach * 0.5) : 1)
+    out[j] += (r * mul + add - out[j]) * k; out[j + 1] += (g * mul + add - out[j + 1]) * k; out[j + 2] += (b * mul + add - out[j + 2]) * k
+  }
 }
 
 /** Box sum over a small grid (radius r cells). */

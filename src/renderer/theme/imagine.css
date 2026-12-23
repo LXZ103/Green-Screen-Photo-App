@@ -60,10 +60,9 @@ body { background: var(--im-ink); color: var(--im-white); font-family: var(--im-
 .im-card { background: #000; border-radius: var(--im-radius); overflow: hidden; }
 .im-dot { color: var(--im-red); } /* the red dot in the wordmark — use sparingly */
 
-/* the imagine wordmark (Wordmark.tsx): lowercase type, red dot over the i */
-.wordmark { font-weight: 700; letter-spacing: -.03em; line-height: 1; display: inline-flex; align-items: baseline; color: #fff; }
-.wm-i { position: relative; display: inline-block; }
-.wm-dot { position: absolute; left: calc(50% + .02em); top: .05em; width: .17em; height: .17em; margin-left: -.085em; border-radius: 50%; background: var(--im-red); box-shadow: 0 0 .35em var(--im-red-glow); }
+/* the imagine logo (Wordmark.tsx). 693 x 199 px of the 792 x 306 picture; the accent of the second i sits between 63.6% and 69.6% */
+.wordmark { flex: none; display: inline-block; width: 4.04em; height: 1.16em; line-height: 1; background: linear-gradient(90deg, #fff 63.6%, #d3082f 63.6% 69.6%, #fff 69.6%);
+  -webkit-mask: no-repeat 49.5% 49.5% / 114.29% auto; mask: no-repeat 49.5% 49.5% / 114.29% auto; }
 
 /* small-caps section label, used by every surface */
 .im-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .12em; color: var(--im-t3); text-transform: uppercase; }

@@ -1,10 +1,13 @@
 // Exhibit packs: pure helpers shared by the main process (folder sync) and the renderer (import, filtering).
-import type { BackgroundScene, Exhibit, SceneCrop } from './types'
+import type { BackgroundScene, Exhibit, SceneCrop, SceneLook } from './types'
 
 /** Scenes without an exhibitId belong to this built-in set. It always exists and cannot be deleted. */
 export const GENERAL_EXHIBIT: Exhibit = { id: 'general', name: 'General' }
 export const MANIFEST_FILE = 'exhibit.json'
 export const IMAGE_EXT = /\.(jpe?g|png|webp)$/i
+/** 'wall.front.png' next to 'wall.jpg' = the part of that backdrop that goes in front of the guests */
+export const FRONT_EXT = /\.front\.png$/i
+export const frontNameFor = (file: string): string => file.replace(IMAGE_EXT, '') + '.front.png'
 
 export const exhibitOf = (s: Pick<BackgroundScene, 'exhibitId'>): string => s.exhibitId || GENERAL_EXHIBIT.id
 
@@ -46,6 +49,14 @@ export function sanitizeCrop(c: unknown): SceneCrop | undefined {
   return r.left || r.right || r.top || r.bottom ? r : undefined
 }
 
+/** each 0..1; nothing set = the booth's defaults */
+export function sanitizeLook(v: unknown): SceneLook | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const o = v as Record<string, unknown>, r: SceneLook = {}
+  for (const k of ['shadow', 'wall', 'wrap', 'match'] as const) if (typeof o[k] === 'number' && Number.isFinite(o[k])) r[k] = clamp(o[k], 0, 1, 0)
+  return Object.keys(r).length ? r : undefined
+}
+
 /** Per-image settings an exhibit.json may carry, so placement tuned once ships to every site running the exhibit. */
 export interface ManifestScene {
   name?: string
@@ -54,6 +65,7 @@ export interface ManifestScene {
   anchor?: { x?: number; y?: number; scale?: number }
   crop?: SceneCrop
   focus?: { x?: number; y?: number }
+  look?: SceneLook
 }
 export interface ExhibitManifest { name?: string; location?: string; scenes: Record<string, ManifestScene> }
 
@@ -64,7 +76,7 @@ export function parseManifest(raw: unknown): ExhibitManifest {
   const scenes: Record<string, ManifestScene> = {}
   const src = o.scenes && typeof o.scenes === 'object' ? o.scenes as Record<string, unknown> : {}
   for (const [file, v] of Object.entries(src)) {
-    if (!IMAGE_EXT.test(file) || !v || typeof v !== 'object') continue
+    if (!IMAGE_EXT.test(file) || FRONT_EXT.test(file) || !v || typeof v !== 'object') continue
     const e = v as Record<string, unknown>
     const a = e.anchor && typeof e.anchor === 'object' ? e.anchor as Record<string, unknown> : undefined
     const f = e.focus && typeof e.focus === 'object' ? e.focus as Record<string, unknown> : undefined
@@ -74,7 +86,8 @@ export function parseManifest(raw: unknown): ExhibitManifest {
       orientation: e.orientation === 'landscape' || e.orientation === 'portrait' ? e.orientation : undefined,
       anchor: a ? { x: clamp(a.x, 0, 1, 0.5), y: clamp(a.y, 0.2, 1, 0.97), scale: clamp(a.scale, 0.2, 1.2, 0.8) } : undefined,
       crop: sanitizeCrop(e.crop),
-      focus: f ? { x: clamp(f.x, 0, 1, 0.5), y: clamp(f.y, 0, 1, 0.5) } : undefined
+      focus: f ? { x: clamp(f.x, 0, 1, 0.5), y: clamp(f.y, 0, 1, 0.5) } : undefined,
+      look: sanitizeLook(e.look)
     }
   }
   return { name: str(o.name), location: str(o.location), scenes }
@@ -88,7 +101,7 @@ export function orientationFor(width: number, height: number, crop?: SceneCrop):
 
 /** Build the scene record for one exhibit image. Manifest values win; then the detected trim; then defaults. */
 export function sceneForImage(o: {
-  id: string; exhibitId: string; fileName: string; file: string; thumb?: string
+  id: string; exhibitId: string; fileName: string; file: string; thumb?: string; foreground?: string
   width: number; height: number; detectedCrop?: SceneCrop | null; entry?: ManifestScene
 }): BackgroundScene {
   const e = o.entry ?? {}
@@ -102,7 +115,9 @@ export function sceneForImage(o: {
     enabled: e.enabled ?? true,
     orientation: e.orientation ?? orientationFor(o.width, o.height, crop),
     ...(crop ? { crop } : {}),
-    ...(e.focus ? { focus: { x: e.focus.x ?? 0.5, y: e.focus.y ?? 0.5 } } : {})
+    ...(e.focus ? { focus: { x: e.focus.x ?? 0.5, y: e.focus.y ?? 0.5 } } : {}),
+    ...(o.foreground ? { foreground: o.foreground } : {}),
+    ...(e.look ? { look: e.look } : {})
   }
 }
 
@@ -113,7 +128,7 @@ export function manifestFor(ex: Exhibit, scenes: BackgroundScene[], fileNameOf: 
     if (exhibitOf(s) !== ex.id) continue
     out.scenes[fileNameOf(s)] = {
       name: s.name, enabled: s.enabled, orientation: s.orientation ?? 'portrait', anchor: { ...s.anchor },
-      ...(s.crop ? { crop: { ...s.crop } } : {}), ...(s.focus ? { focus: { ...s.focus } } : {})
+      ...(s.crop ? { crop: { ...s.crop } } : {}), ...(s.focus ? { focus: { ...s.focus } } : {}), ...(s.look ? { look: { ...s.look } } : {})
     }
   }
   return out

@@ -14,6 +14,14 @@ export async function prepareForPrint(input: string | Buffer, size: PrintSize): 
   return { png, jpeg, width: w, height: h }
 }
 
+/** Two copies of a 2x6 strip side by side on one 4x6 sheet, with a hairline where to cut. */
+export async function twoStrips(input: string | Buffer): Promise<Buffer> {
+  const { png, width, height } = await prepareForPrint(input, '2x6-strip')
+  const cut = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="2" height="${height}"><rect width="1" height="14" fill="#999"/><rect y="${height - 14}" width="1" height="14" fill="#999"/></svg>`)
+  return sharp({ create: { width: width * 2, height, channels: 3, background: '#ffffff' } })
+    .composite([{ input: png, left: 0, top: 0 }, { input: png, left: width, top: 0 }, { input: cut, left: width, top: 0 }]).png().toBuffer()
+}
+
 /** Minimal single-page PDF embedding a JPEG at exact physical size (points = inches*72). */
 export function jpegToPdf(jpeg: Buffer, pxW: number, pxH: number, inW: number, inH: number): Buffer {
   const pw = +(inW * 72).toFixed(2), ph = +(inH * 72).toFixed(2)

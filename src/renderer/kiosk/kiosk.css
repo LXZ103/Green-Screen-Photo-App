@@ -140,9 +140,17 @@
 /* printing / thanks */
 .print-card { display: flex; flex-direction: column; gap: calc(var(--u) * 3); align-items: center; max-width: calc(var(--u) * 70); }
 .print-card p { color: var(--im-t2); font-size: calc(var(--u) * 2.6); }
-.print-card .ask { color: #fff; font-weight: 700; background: var(--im-s2); box-shadow: inset 0 0 0 1px var(--im-line); padding: calc(var(--u) * 1.4) calc(var(--u) * 3); border-radius: 999px; }
+.print-card .ask { color: #fff; font-weight: 700; background: var(--im-s2); box-shadow: inset 0 0 0 1px var(--im-line); padding: calc(var(--u) * 1.4) calc(var(--u) * 3); border-radius: calc(var(--u) * 3); }
 .kiosk .bar { width: calc(var(--u) * 60); max-width: 100%; height: calc(var(--u) * 1.6); background: var(--im-s2); border-radius: 999px; overflow: hidden; }
 .kiosk .bar div { height: 100%; background: var(--im-red); border-radius: 999px; transition: width .25s linear; box-shadow: 0 0 20px var(--im-red-glow); }
+.print-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: calc(var(--u) * 1.2); width: calc(var(--u) * 62); max-width: 100%; }
+.print-steps li { flex: 1; display: flex; flex-direction: column; gap: calc(var(--u) * 1.2); color: var(--im-t3); font-size: calc(var(--u) * 2); font-weight: 700; letter-spacing: .04em; }
+.print-steps i { display: block; height: calc(var(--u) * 1.4); border-radius: 999px; background: var(--im-s2); overflow: hidden; position: relative; }
+.print-steps .done { color: var(--im-t2); } .print-steps .done i { background: #fff; }
+.print-steps .now { color: #fff; } .print-steps .now i { background: color-mix(in srgb, var(--im-red) 45%, var(--im-s2)); }
+.print-steps .now i::after { content: ''; position: absolute; inset: 0; width: 45%; border-radius: inherit; background: var(--im-red); box-shadow: 0 0 20px var(--im-red-glow); animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(225%); } }
+@media (prefers-reduced-motion: reduce) { .print-steps .now i::after { animation: none; width: 100%; } }
 .printer-anim { display: flex; gap: calc(var(--u) * 1.4); }
 .printer-anim i { width: calc(var(--u) * 2); height: calc(var(--u) * 6); border-radius: 999px; background: var(--im-red); animation: bounce 1s ease-in-out infinite; }
 .printer-anim i:nth-child(2) { animation-delay: .15s; } .printer-anim i:nth-child(3) { animation-delay: .3s; }
@@ -156,6 +164,9 @@
 @keyframes shrink { from { width: 100%; } to { width: 0; } }
 
 /* misc */
+.pose-off { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; gap: calc(var(--u) * 1.5); align-items: center; justify-content: center; text-align: center; padding: calc(var(--u) * 4); }
+.pose-off h3 { margin: 0; font-size: calc(var(--u) * 4.4); }
+.pose-off p { margin: 0; color: var(--im-t2); font-size: calc(var(--u) * 2.8); }
 .k-spin-wrap { position: absolute; inset: 0; display: flex; flex-direction: column; gap: calc(var(--u) * 2); align-items: center; justify-content: center; color: var(--im-t2); z-index: 1; }
 .k-spin { width: calc(var(--u) * 6); height: calc(var(--u) * 6); border-radius: 50%; border: calc(var(--u) * .7) solid var(--im-s3); border-top-color: #fff; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
