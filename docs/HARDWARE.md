@@ -52,6 +52,9 @@ Dye-sub printers install as normal OS printers; the app prints silently through 
 - Choose the printer in the **booth check** (press **B** in staff mode) or in admin. With no printer chosen, prints are saved as PNG + PDF
   files in `<userData>/prints/` and the staff screen says so. A printer that is off, unplugged or asking for attention is reported in
   plain words; the photo is kept and **print again** sends it once the printer is back.
+  **Not on Windows since the move to Electron 45:** Electron no longer passes on the printer's state there, so the printer line reads
+  *…is chosen, but this computer does not say how it is doing. print a test page to be sure.* and a printer that is off or out of
+  paper is not announced. When a print does not come out, look at the printer itself and at its queue in Windows.
 - **Print a test page** in the booth check: a page with the paper's edges, colour bars and the date. Borders must be even and nothing
   cut off. On Windows some drivers ignore a paper size sent by a program: set the size you print (for example 4x6, borderless) as the
   driver's default in *Printing Preferences*, then print the test page again.
@@ -104,7 +107,7 @@ The public web demo runs the same u2netp model in the browser with `onnxruntime-
 | photos nearly black/white | set manual exposure on the body; auto modes drift and break keying |
 | green halo / bad key | even lighting on the screen, subject 1.5 m+ from it; then *admin → green screen*: hold a picture, press *try it on this picture* and follow what the page suggests |
 | prints scaled/with borders | driver is set to fit-to-page/borders; select the exact media size and disable borders |
-| print goes to PDF folder | no printer is chosen: pick one in the booth check. A chosen printer that is unplugged is reported on screen instead |
+| print goes to PDF folder | no printer is chosen: pick one in the booth check. A chosen printer that is unplugged is reported on screen instead (not on Windows: see *Printers* above) |
 | "only raw files arrived in the folder" | the camera software saves RAW only: switch it to JPEG or RAW + JPEG |
 | digiCamControl: photos work, no live picture | its web server is off (*settings → webserver → enable* and *allow interaction*), or the program is closed |
 | the camera's live picture stops after a quiet spell | that is the rest that keeps the camera cool (ten minutes with nobody at the booth); the first press of capture wakes it |

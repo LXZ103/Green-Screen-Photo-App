@@ -123,7 +123,8 @@ function createWindow(): void {
     }
   })
   const wc = win.webContents
-  wc.setVisualZoomLevelLimits(1, 1) // no pinch zoom
+  // no pinch zoom (electron's default, said out loud). asked once a page is there: on a window that has loaded nothing yet the call is rejected
+  wc.on('did-finish-load', () => { wc.setVisualZoomLevelLimits(1, 1).catch(() => undefined) })
   win.once('ready-to-show', () => { if (!kioskFlag) win?.maximize(); win?.show(); void autoGuestScreen() })
   win.on('close', e => {
     const n = services?.printQueue.waiting ?? 0

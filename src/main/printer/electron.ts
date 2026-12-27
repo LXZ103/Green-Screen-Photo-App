@@ -30,6 +30,8 @@ img { display:block; width:${w}in; height:${h}in; object-fit:cover }
 }
 
 // Windows: PRINTER_INFO_2 status bits (winspool.h). Many photo-printer drivers set none of them, so "ready" only means "nothing reported".
+// Electron 36 and later no longer pass `status` (or `isDefault`) for a printer. On Windows nothing else carries the state, so there
+// readStatus answers 'unknown' for every printer until the state is read some other way. On macOS and Linux it is read from the CUPS options below.
 const WIN_TROUBLE: [number, string][] = [
   [0x8, 'the paper is jammed'], [0x10, 'it is out of paper'], [0x40000, 'the ribbon or ink has run out'], [0x400000, 'a cover is open'],
   [0x40, 'there is a problem with the paper'], [0x800, 'the output tray is full'], [0x100000, 'it is asking for help on its own display'],
