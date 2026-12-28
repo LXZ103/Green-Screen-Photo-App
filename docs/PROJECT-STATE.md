@@ -1,6 +1,6 @@
 # imagine booth — project state & handoff
 
-_Last updated 2026-12-28. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`._
+_Last updated 2026-12-28. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`, and for the tickets app `ticketing/README.md` and `TICKETS-DECISIONS.md` (what was chosen without asking)._
 
 ## What this is
 Green-screen photo software for museums, exhibits and events, themed for **Imagine** (theimagineteam.com: red `#B80021`,
@@ -53,6 +53,8 @@ tickets window → ticket lookup → package used → undone).
 **NOT verified for tickets:** real card payments (none exist), real email sending, a real iPad, phone, kiosk screen, camera or
 handheld scanner, printing tickets on paper, Windows, load beyond a small concurrency check, a native speaker's read of the
 Spanish, legal and tax wording.
+
+Everything that was chosen without asking the owner is listed in `TICKETS-DECISIONS.md`, for the owner to confirm or change.
 
 **Next for tickets, in order:** choose a payment company and write its adapter; real email; replace the examples with real
 venues, dates and prices; legal check of terms, refunds, privacy and tax; a native Spanish check; a trial at one venue on real
