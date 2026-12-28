@@ -64,7 +64,10 @@
 - [ ] **hardware → print a test page…** on the real printer: it asks first, one sheet comes out, borders and colours are whole,
       and the paper counter goes down by one
 - [ ] **hardware**: with the real printer chosen, the printer line tells the truth in each state (ready, printing, lid open or
-      out of paper, switched off). If it says "this computer does not say how it is doing", write down the printer and driver
+      out of paper, switched off). If it says "this computer does not say how it is doing", write down the printer and driver.
+      On Windows give it about fifteen seconds after each change: the state is asked from Windows every ten seconds
+      (see HARDWARE.md, *Printers*). This has never run against a real printer on Windows, so check every state, and that
+      **print anyway** still prints when the line wrongly says the printer is off
 - [ ] **green screen**: save two lighting setups (one with a fixed part of the picture, one without); switch between them in the
       booth check under *lighting*, and the picker shows the one in use each time
 - [ ] **scenes**: make an exhibit with your own pictures (*new exhibit*, *add pictures…*), move where guests stand, put it on the

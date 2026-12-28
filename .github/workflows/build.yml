@@ -46,6 +46,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      # the one check that needs a real Windows: asking it how its printers are doing (docs/HARDWARE.md, Printers).
+      # it prints what Windows answered and never stops the build.
+      - name: ask this Windows about its printers
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: npx vitest run tests/main/printer-winstate.test.ts
       - run: npx electron-vite build
       # unsigned builds: no certificates needed. Windows shows 'unknown publisher', macOS needs right-click > open the first time.
       # macOS runners can fail 'hdiutil detach ... resource busy' while building the .dmg (background scanner holds the volume).

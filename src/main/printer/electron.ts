@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import type { PrinterDevice, PrinterDriver, PrintSize } from '@shared/types'
 import { prepareForPrint, twoStrips } from './image'
 import { MEDIA_NAME, PRINT_INCHES, printMicrons } from './sizes'
+import { watchWinPrinters, withWinState } from './winstate'
 
 export interface HostPrinterInfo { name: string; displayName?: string; isDefault?: boolean; status?: number; options?: Record<string, unknown> }
 export interface PrintOptions {
@@ -30,6 +31,9 @@ img { display:block; width:${w}in; height:${h}in; object-fit:cover }
 }
 
 // Windows: PRINTER_INFO_2 status bits (winspool.h). Many photo-printer drivers set none of them, so "ready" only means "nothing reported".
+// Electron 36 and later no longer pass `status` (or `isDefault`) for a printer. On Windows the print host below fills both in from Windows
+// itself (winstate.ts); when that question cannot be asked, status stays undefined and readStatus answers 'unknown'. On macOS and Linux the
+// state is read from the CUPS options below.
 const WIN_TROUBLE: [number, string][] = [
   [0x8, 'the paper is jammed'], [0x10, 'it is out of paper'], [0x40000, 'the ribbon or ink has run out'], [0x400000, 'a cover is open'],
   [0x40, 'there is a problem with the paper'], [0x800, 'the output tray is full'], [0x100000, 'it is asking for help on its own display'],
@@ -105,12 +109,18 @@ interface AskWindow { isDestroyed(): boolean; webContents: { getPrintersAsync():
  */
 export async function createElectronPrintHost(mainWindow: () => AskWindow | undefined = () => undefined): Promise<PrintHost> {
   const { BrowserWindow } = await import('electron')
+  const winState = process.platform === 'win32' ? watchWinPrinters() : undefined
+  const ask = async (): Promise<HostPrinterInfo[]> => {
+    const main = mainWindow()
+    if (main && !main.isDestroyed()) return (await main.webContents.getPrintersAsync()) as HostPrinterInfo[]
+    const win = new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { sandbox: true, javascript: false } })
+    try { return (await win.webContents.getPrintersAsync()) as unknown as HostPrinterInfo[] } finally { win.destroy() }
+  }
   return {
     async getPrinters() {
-      const main = mainWindow()
-      if (main && !main.isDestroyed()) return (await main.webContents.getPrintersAsync()) as HostPrinterInfo[]
-      const win = new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { sandbox: true, javascript: false } })
-      try { return (await win.webContents.getPrintersAsync()) as unknown as HostPrinterInfo[] } finally { win.destroy() }
+      if (!winState) return ask()
+      const [list, states] = await Promise.all([ask(), winState.get()])
+      return withWinState(list, states)
     },
     async printHtmlFile(htmlFile, _html, inW, inH, opts) {
       const dpi = 96
