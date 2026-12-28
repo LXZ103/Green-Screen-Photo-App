@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import sharp from 'sharp'
 import { DEFAULT_PAPER, type CameraDriver, type DayReport, type PrinterDriver, type PrintSize, type Session, type SystemFolder, type SystemInfo } from '@shared/types'
 import { dayCsv, dayKey, dayReport } from '@shared/report'
+import { ticketsAddress, ticketsMessage } from '@shared/tickets'
 import { CameraManager } from './camera/manager'
 import { SimulatedCamera } from './camera/simulated'
 import { GPhoto2Camera } from './camera/gphoto2'
@@ -18,6 +19,7 @@ import { SessionStore, scheduleDaily } from './store/sessions'
 import { EXHIBITS_DIR, LibraryStore } from './store/library'
 import { AiCutout } from './ai/cutout'
 import { ShareService } from './shareService'
+import { TicketsClient, type TicketsFetch } from './tickets/client'
 import { parseDataUrl } from './util'
 import { log } from './logger'
 
@@ -28,6 +30,8 @@ export interface DesktopHost {
   openPath(path: string): Promise<void>
   autoStart(on?: boolean): boolean
   info(): { version: string; screens: number; displayOpen: boolean }
+  /** show the ticketing server's staff page in its own window (the caller has checked the address). A shell without windows leaves it out. */
+  openTickets?(to: { url: string; origin: string }): Promise<void>
 }
 const NO_DESKTOP: DesktopHost = {
   saveDialog: async () => null, openDialog: async () => null, openPath: async () => undefined, autoStart: () => false, info: () => ({ version: '0', screens: 1, displayOpen: false })
@@ -42,10 +46,14 @@ export interface ServiceOptions {
   simulated?: CameraDriver
   printRetryDelayMs?: number
   host?: DesktopHost
+  /** tests talk to a stand-in ticketing server through this */
+  ticketsFetch?: TicketsFetch
 }
 export interface Services {
   settings: SettingsStore; sessions: SessionStore; library: LibraryStore
   cameras: CameraManager; printQueue: PrintQueue; cutout: AiCutout; share: ShareService
+  /** imagination station: the ticketing server named in the settings */
+  tickets: TicketsClient
   tools: Tools
   /** connect the camera the venue chose; call again after its settings changed */
   applyCamera(): Promise<void>
@@ -64,6 +72,8 @@ export interface Tools {
   savePicture(name: string, dataUrl: string): Promise<string | null>
   removeSession(id: string): Promise<void>
   autoStart(on?: boolean): Promise<boolean>
+  /** open the ticketing window. Says in plain words when there is no address yet, or one that cannot be used. */
+  openTickets(): Promise<void>
 }
 
 /** Pick the paper size whose aspect matches the composite (either orientation); else the default layout's size. */
@@ -117,6 +127,7 @@ export function createServices(o: ServiceOptions): Services {
     if (n) log.info(`retention: purged files of ${n} sessions older than ${days}d`)
   }, e => log.error('retention cleanup failed', e))
   const share = new ShareService({ dataDir: o.dataDir, settings, sessions })
+  const tickets = new TicketsClient(async () => (await settings.get()).tickets, o.ticketsFetch)
 
   const today = (d?: string) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : dayKey(Date.now()))
   const dirs: Record<SystemFolder, () => Promise<string>> = {
@@ -173,13 +184,18 @@ export function createServices(o: ServiceOptions): Services {
       return file
     },
     autoStart: async on => host.autoStart(on),
+    async openTickets() {
+      const a = ticketsAddress((await settings.get()).tickets?.url)
+      if (!a.ok) throw new Error(ticketsMessage(a.reason === 'empty' ? 'no-address' : 'bad-address', { doing: 'open' }))
+      await host.openTickets?.({ url: a.staffUrl, origin: a.origin })
+    },
     async removeSession(id) {
       const gone = await sessions.remove(id)
       if (gone) await share.onRemove(gone).catch(e => log.error('could not queue the online copy for deletion', e))
     }
   }
   return {
-    settings, sessions, library, cameras, printQueue, cutout, share, tools,
+    settings, sessions, library, cameras, printQueue, cutout, share, tickets, tools,
     applyCamera: async () => cameras.use((await settings.get()).cameraId),
     stopCleanup: () => { stopCleanup(); void cameras.stop() }
   }

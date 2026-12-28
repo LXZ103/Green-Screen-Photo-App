@@ -147,6 +147,8 @@ export interface SettingsHandle {
   save(edit: (fresh: AdminSettings) => AdminSettings): Promise<AdminSettings>
   reload(): Promise<AdminSettings | undefined>
 }
+/** sent on `window` after every save (detail: the settings as they are now), for whatever sits outside the page that saved */
+export const SETTINGS_SAVED = 'imagine:settings-saved'
 /** `pollMs`: also read the settings again this often, for things the booth changes by itself (the paper count). */
 export function useSettings(pollMs = 0): SettingsHandle {
   const [saved, setSaved] = useState<AdminSettings>()
@@ -175,6 +177,7 @@ export function useSettings(pollMs = 0): SettingsHandle {
     const next = Object.keys(patch).length ? await window.booth.settings.set(patch) as AdminSettings : fresh
     gen.current++
     if (live.current) setSaved(next)
+    try { window.dispatchEvent(new CustomEvent(SETTINGS_SAVED, { detail: next })) } catch { /* nobody has to hear it */ }
     return next
   }, [])
   return { saved, error, save, reload }

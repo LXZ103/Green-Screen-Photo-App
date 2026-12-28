@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BackgroundScene } from '../../shared/types'
 import { cleanError } from '../../shared/friendly'
+import { packageContents } from '../../shared/tickets'
 import { isEmail } from '../kiosk/ShareScreen'
 import { Icon } from '../theme/Icon'
 import { QrTile } from '../theme/Qr'
@@ -18,9 +19,12 @@ export interface DetailProps {
   /** put it on the guest screen, or take it off again; undefined when none is open */
   onShow?: () => void
   showing?: boolean
+  /** an address to put in the email box for this photo (the email on the guest's ticket order). `onMailToUsed` once it is in the box */
+  mailTo?: string
+  onMailToUsed?: () => void
 }
 
-export function DetailPanel({ item, pipe, cfg, scenes, categories, category, onCategory, adding, onAdding, onScene, onSelect, onClose, onPrint, onRetake, onShow, showing }: DetailProps) {
+export function DetailPanel({ item, pipe, cfg, scenes, categories, category, onCategory, adding, onAdding, onScene, onSelect, onClose, onPrint, onRetake, onShow, showing, mailTo, onMailToUsed }: DetailProps) {
   const [full, setFull] = useState<string>()
   const [confirm, setConfirm] = useState(false)
   const [label, setLabel] = useState(item.label)
@@ -118,7 +122,14 @@ export function DetailPanel({ item, pipe, cfg, scenes, categories, category, onC
               </div>
             )}
 
-            {cfg.shareEnabled && !item.practice && <SendToGuest key={item.key} item={item} pipe={pipe} venue={cfg.settings.venueName} />}
+            {item.prepaid && (
+              <div className="st-group">
+                <span className="im-eyebrow">prepaid with the ticket</span>
+                <div className="st-strip st-prepaid"><Icon name="ticket" size={18} /><span>{item.prepaid.label || 'photo package'}<small>{[packageContents(item.prepaid), `order ${item.prepaid.order}`].filter(Boolean).join(' · ')}</small></span></div>
+              </div>
+            )}
+
+            {cfg.shareEnabled && !item.practice && <SendToGuest key={item.key} item={item} pipe={pipe} venue={cfg.settings.venueName} suggest={mailTo} onSuggestUsed={onMailToUsed} />}
 
             {cfg.frames.length > 0 && (
               <div className="st-group">
@@ -143,7 +154,7 @@ export function DetailPanel({ item, pipe, cfg, scenes, categories, category, onC
               <button className="st-btn ghost" onClick={onRetake}><Icon name="retake" size={18} /> retake <kbd>r</kbd></button>
               <button className="st-btn ghost danger" onClick={() => setConfirm(true)}><Icon name="trash" size={18} /> delete</button>
             </>) : (<>
-              <span className="st-confirm" role="alert">delete {ticket} for good?{item.shareId ? ' the online copy goes too.' : ''}</span>
+              <span className="st-confirm" role="alert">delete {ticket} for good?{item.shareId ? ' the online copy goes too.' : ''}{item.prepaid ? ' its prepaid package stays used.' : ''}</span>
               <button className="st-btn danger" onClick={() => { void pipe.erase(item.key); onClose() }}>yes, delete</button>
               <button className="st-btn ghost" onClick={() => setConfirm(false)}>keep it</button>
             </>)}
@@ -154,26 +165,44 @@ export function DetailPanel({ item, pipe, cfg, scenes, categories, category, onC
   )
 }
 
-/** QR on the counter's screen, or the link by email. The address lives in this box only and is gone as soon as it is sent. */
-function SendToGuest({ item, pipe, venue }: { item: Item; pipe: Pipeline; venue: string }) {
+/**
+ * QR on the counter's screen, or the link by email. The address lives in this box only and is gone as soon as it is sent.
+ * `suggest`: an address to put in the box (the email on the guest's ticket order), so nobody has to type it. It is only filled
+ * in: the guest still has to agree, and staff still press send.
+ */
+function SendToGuest({ item, pipe, venue, suggest, onSuggestUsed }: { item: Item; pipe: Pipeline; venue: string; suggest?: string; onSuggestUsed?: () => void }) {
   const [email, setEmail] = useState('')
   const [consent, setConsent] = useState(false)
   const [news, setNews] = useState(false)
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | string>('idle')
+  const [filled, setFilled] = useState(false)
+  /** how many times an address was filled in from a ticket */
+  const [fills, setFills] = useState(0)
+  const box = useRef<HTMLInputElement>(null)
+  const group = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!suggest) return
+    setEmail(suggest.replace(/\s/g, '')); setState('idle'); setFilled(true); setFills(n => n + 1)
+    box.current?.focus({ preventScroll: true })
+    onSuggestUsed?.() // taken over once: it is not put back after it was sent, or when the photo is selected again
+  }, [suggest]) // eslint-disable-line react-hooks/exhaustive-deps
+  // once the words under the box are there, the whole group comes into view: the box, the two ticks and the button, so nobody has to scroll to send
+  useEffect(() => { if (fills) group.current?.scrollIntoView({ block: 'nearest' }) }, [fills])
   const ok = isEmail(email) && consent && state !== 'sending' && !!item.compositePath
   const send = async () => {
     if (!ok) return
     setState('sending')
-    try { await pipe.email(item.key, email.trim(), news); setState('sent'); setEmail(''); setConsent(false); setNews(false) }
+    try { await pipe.email(item.key, email.trim(), news); setState('sent'); setEmail(''); setConsent(false); setNews(false); setFilled(false) }
     catch (e) { setState(cleanError(e, 'that didn’t send. check the address and try again.')) }
   }
   return (
-    <div className="st-group">
+    <div className="st-group" ref={group}>
       <span className="im-eyebrow">give it to the guest</span>
       <div className="st-send">
         {item.guestUrl ? <div className="st-send-qr"><QrTile text={item.guestUrl} px={360} /><small>scan with a phone</small></div> : <div className="st-send-qr"><span className="st-ph" /><small>getting the link…</small></div>}
         <form onSubmit={e => { e.preventDefault(); void send() }}>
-          <input type="email" autoComplete="off" spellCheck={false} placeholder="guest’s email" aria-label="guest’s email" value={email} onChange={e => { setEmail(e.target.value.replace(/\s/g, '')); if (state !== 'sending') setState('idle') }} />
+          <input ref={box} type="email" autoComplete="off" spellCheck={false} placeholder="guest’s email" aria-label="guest’s email" value={email} onChange={e => { setEmail(e.target.value.replace(/\s/g, '')); setFilled(false); if (state !== 'sending') setState('idle') }} />
+          {filled && email && <p className="st-dim" role="status">from the guest’s ticket. ask them, tick the box, then send.</p>}
           <label className="st-tick"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /><span>the guest agrees to get this photo by email</span></label>
           <label className="st-tick"><input type="checkbox" checked={news} onChange={e => setNews(e.target.checked)} /><span>and wants news from {venue}</span></label>
           <button className="st-btn ghost sm" disabled={!ok}><Icon name="mail" size={18} /> {state === 'sending' ? 'sending…' : 'send the link'}</button>

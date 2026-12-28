@@ -9,14 +9,22 @@ export interface StoredSettings extends VenueSettings {
 }
 export const DEFAULT_RETENTION_DAYS = 30
 
+/** only a real object is merged in: a settings file edited by hand may hold anything */
+const part = (v: unknown): object => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
+
 export function mergeSettings(base: StoredSettings, patch: Partial<StoredSettings> | undefined): StoredSettings {
   const p = patch ?? {}
-  return {
+  const next: StoredSettings = {
     ...base, ...p,
     key: { ...base.key, ...(p.key ?? {}) },
     brand: { ...base.brand, ...(p.brand ?? {}) },
     staff: { ...(base.staff as object), ...(p.staff ?? {}) } as StoredSettings['staff']
   }
+  // imagination station: merged one level deep as well, so a file from before these existed gets the defaults,
+  // and saving a new tickets address keeps the key that is already there
+  if (base.suite || p.suite) next.suite = { ...part(base.suite), ...part(p.suite) } as StoredSettings['suite']
+  if (base.tickets || p.tickets) next.tickets = { ...part(base.tickets), ...part(p.tickets) } as StoredSettings['tickets']
+  return next
 }
 
 export class SettingsStore {

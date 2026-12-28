@@ -60,6 +60,15 @@ export class SessionStore {
       if (p.variant !== undefined) s.variant = p.variant
       if (p.sale === null) delete s.sale
       else if (p.sale) s.sale = { name: String(p.sale.name).slice(0, 80), price: Math.max(0, Number(p.sale.price) || 0), at: p.sale.at || this.now(), ...(p.sale.packageId ? { packageId: p.sale.packageId } : {}) }
+      // paid with a ticket order: remembered so the day's numbers can count prepaid photos. null takes it off again (the use was undone)
+      if (p.prepaid === null) delete s.prepaid
+      else if (p.prepaid) {
+        const t = p.prepaid, id = (v: unknown) => String(v ?? '').slice(0, 120)
+        if (id(t.entitlementId) && id(t.redemptionId)) s.prepaid = {
+          order: id(t.order), entitlementId: id(t.entitlementId), redemptionId: id(t.redemptionId), label: String(t.label ?? '').slice(0, 80),
+          prints: Math.max(0, Math.floor(Number(t.prints) || 0)), digital: t.digital === true, at: Number(t.at) || this.now()
+        }
+      }
     })
   }
 

@@ -188,6 +188,7 @@ function download(name: string, data: string | Blob): string {
   return name
 }
 const DESKTOP_ONLY = 'this part works in the desktop app. the web demo cannot open files or folders on your computer.'
+const NO_TICKETS = 'tickets is not set up here. it works in the desktop app, once the tickets address and this booth’s key are in admin, settings.'
 
 // ─── the API ───
 export function createMockBooth(): BoothAPI {
@@ -222,7 +223,12 @@ export function createMockBooth(): BoothAPI {
   let settings: VenueSettings = { ...DEFAULT_SETTINGS, venueName: 'the imagine museum', idleTimeoutSec: 45 }
   const withStaff = (st?: Partial<VenueSettings['staff']>) => ({ ...DEFAULT_SETTINGS.staff!, ...(st ?? {}) })
   try { const raw = localStorage.getItem(LS_KEY); if (raw) settings = { ...settings, ...JSON.parse(raw) } } catch { /* storage blocked */ }
-  settings = { ...settings, mode: settings.mode ?? 'staff', staff: withStaff(settings.staff) }
+  // imagination station is part of the desktop app: the demo keeps the settings so the pages work, but never a key, so nothing is ever "set up"
+  const withSuite = (s: Partial<VenueSettings>): Pick<VenueSettings, 'suite' | 'tickets'> => ({
+    suite: { startOn: s.suite?.startOn === 'booth' ? 'booth' : 'home' },
+    tickets: { url: typeof s.tickets?.url === 'string' ? s.tickets.url : '', deviceToken: '' }
+  })
+  settings = { ...settings, mode: settings.mode ?? 'staff', staff: withStaff(settings.staff), ...withSuite(settings) }
   const persist = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(settings)) } catch { /* ignore */ } }
   const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
   const today = () => dayKey(Date.now())
@@ -291,7 +297,7 @@ export function createMockBooth(): BoothAPI {
       // extra (same shape as the Electron main's session:update): scene/frame/ticket/label/test, merged into the session
       async update(id: string, patch: Partial<Session>) {
         const s = sessions.get(id); if (!s) throw new Error('no such session')
-        for (const k of ['sceneId', 'frameId', 'emailed', 'test', 'ticket', 'label', 'removed', 'variant', 'sale'] as const) {
+        for (const k of ['sceneId', 'frameId', 'emailed', 'test', 'ticket', 'label', 'removed', 'variant', 'sale', 'prepaid'] as const) {
           if (!(k in patch) || patch[k] === undefined) continue
           if (patch[k] === null || (k === 'removed' && !patch[k])) delete s[k]; else (s as unknown as Record<string, unknown>)[k] = patch[k]
         }
@@ -390,6 +396,7 @@ export function createMockBooth(): BoothAPI {
       get: async () => settings,
       set: async patch => {
         settings = { ...settings, ...patch, ...(patch.staff ? { staff: withStaff({ ...settings.staff, ...patch.staff }) } : {}) }
+        settings = { ...settings, ...withSuite({ suite: { ...settings.suite, ...patch.suite } as VenueSettings['suite'], tickets: { ...settings.tickets, ...patch.tickets } as VenueSettings['tickets'] }) }
         persist(); return settings
       }
     },
@@ -427,6 +434,14 @@ export function createMockBooth(): BoothAPI {
       pickFolder: async () => null,
       savePicture: async (name, d) => download(`${name}.${/^data:image\/png/.test(d) ? 'png' : 'jpg'}`, d),
       autoStart: async () => false
+    },
+    // no ticketing server in the web demo: every call says so in plain words, and the home screen and the ticket button never show
+    tickets: {
+      open: async () => { throw new Error(NO_TICKETS) },
+      ping: async () => { throw new Error(NO_TICKETS) },
+      lookup: async () => { throw new Error(NO_TICKETS) },
+      redeem: async () => { throw new Error(NO_TICKETS) },
+      unredeem: async () => { throw new Error(NO_TICKETS) }
     }
   }
 }

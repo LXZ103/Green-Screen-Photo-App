@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { DEFAULT_PAPER, DEFAULT_SETTINGS, type PrintLayout, type VenueSettings } from '../../shared/types'
 import { GENERAL_EXHIBIT, scenesForExhibit } from '../../shared/exhibits'
 import { cleanError, printerShort } from '../../shared/friendly'
+import { ticketsSetup } from '../../shared/tickets'
 import PinPad from '../kiosk/PinPad'
 import Wordmark from '../kiosk/Wordmark'
 import { clearAssetCache } from '../kiosk/assets'
@@ -15,6 +16,7 @@ import { HelpOverlay, QueuePanel, SceneStrip, Toggle } from './Panels'
 import { CheckPanel } from './CheckPanel'
 import { DayPanel } from './DayPanel'
 import { DetailPanel } from './Detail'
+import { TicketPanel } from './TicketPanel'
 import { Pipeline, type Config, type Frame, type Item } from './pipeline'
 import { createDisplayPublisher } from './displayBus'
 import { useBoothHealth } from './useBoothHealth'
@@ -54,9 +56,10 @@ function StatusLight({ icon, label, value, tone, title, onClick }: { icon: IconN
   )
 }
 
-type Overlay = 'check' | 'today' | 'help' | 'pin' | null
+type Overlay = 'check' | 'today' | 'help' | 'pin' | 'ticket' | null
 
-export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onAdmin(): void; onSwitchToKiosk(): void; demoSwitch?: ReactNode }) {
+/** `onHome`: imagination station's home screen can be gone back to (the control shows while the booth is set to start on it) */
+export default function StaffApp({ onAdmin, onHome, onSwitchToKiosk, demoSwitch }: { onAdmin(): void; onHome?(): void; onSwitchToKiosk(): void; demoSwitch?: ReactNode }) {
   const pipe = useMemo(() => new Pipeline(), [])
   const items = useSyncExternalStore(pipe.subscribe, pipe.getItems)
   const publisher = useMemo(() => createDisplayPublisher(), [])
@@ -88,6 +91,8 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
   const [testing, setTesting] = useState(false)
   /** the photo staff put on the guest screen */
   const [shownKey, setShownKey] = useState<string>()
+  /** the email on a guest's ticket order, on its way into that photo's email box */
+  const [mailTo, setMailTo] = useState<{ key: string; email: string }>()
   const stage = useRef<StageHandle>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const cancel = useRef(false)
@@ -122,6 +127,8 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
   const scene = scenes.find(s => s.id === sceneId)
   const frame = cfg?.frames.find(f => f.id === frameId)
   const selected = items.find(i => i.key === selectedKey)
+  // imagination station: the ticket button and its key exist only once this booth has a tickets address and a key
+  const ticketsOn = ticketsSetup(settings?.tickets) === 'ready'
   const listed = useMemo(() => items.filter(i => i.key !== testKey), [items, testKey])
   const filtered = useMemo(() => viewItems(filterItems(listed, query, staff.ticketPrefix), view), [listed, query, view, staff.ticketPrefix])
   const camera = useCamera(!!cfg && !resting, settings)
@@ -289,8 +296,11 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
     const typing = (t: EventTarget | null) => { const e = t as HTMLElement | null; return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' || e.isContentEditable) }
     const down = (e: KeyboardEvent) => {
       if (overlay === 'pin' || e.ctrlKey || e.metaKey || e.altKey) return
+      // the ticket panel: every key belongs to its box (a scanner types the code there), so only esc closes it
+      if (overlay === 'ticket') { if (e.key === 'Escape') { e.preventDefault(); closeOverlay() } return }
       const a = actionForKey(e.key, staff.captureKey, typing(e.target))
-      if (!a) return
+      // on a booth that is not linked to tickets the ticket key is no key at all, exactly as before there was one
+      if (!a || (a.type === 'ticket' && !ticketsOn)) return
       if (overlay) { // a dialog is open: only its own key and esc do something
         const own = overlay === 'check' ? 'check' : overlay === 'today' ? 'today' : 'help'
         if (a.type === 'escape' || a.type === own) { e.preventDefault(); closeOverlay() }
@@ -307,6 +317,7 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
         case 'help': setOverlay('help'); break
         case 'check': setOverlay('check'); break
         case 'today': setOverlay('today'); break
+        case 'ticket': if (!busy.current) setOverlay('ticket'); break
         case 'print': if (!e.repeat) printSel(); break
         case 'retake': if (!e.repeat) retake(); break
         case 'queueStep': step(a.dir); break
@@ -324,7 +335,7 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
     const up = (e: KeyboardEvent) => { if (e.key === staff.captureKey && !typing(e.target) && !overlay) e.preventDefault() }
     window.addEventListener('keydown', down); window.addEventListener('keyup', up)
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up) }
-  }, [staff.captureKey, capture, overlay, closeOverlay, selected, selectedKey, select, shown, sceneId, chooseScene, sceneForSelected, printSel, retake, step, pipe])
+  }, [staff.captureKey, capture, overlay, closeOverlay, selected, selectedKey, select, shown, sceneId, chooseScene, sceneForSelected, printSel, retake, step, pipe, ticketsOn])
 
   // ─── what needs a hand: one line at a time, the most urgent first ───
   const alerts = useMemo(() => {
@@ -358,6 +369,7 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
     <div className={`st-app${practice ? ' practising' : ''}`} style={settings.brand?.accent ? ({ '--im-red': settings.brand.accent } as React.CSSProperties) : undefined}>
       <header className="st-bar">
         <div className="st-brand">
+          {onHome && settings.suite?.startOn !== 'booth' && <button className="st-bar-btn icon st-home" onClick={onHome} disabled={phase !== 'idle'} aria-label="imagination station home screen" title="home screen: photo booth and tickets"><Icon name="home" /></button>}
           <Wordmark size={28} />
           <span className="st-venue">{settings.venueName}</span>
         </div>
@@ -369,6 +381,7 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
         </div>
         {demoSwitch}
         <div className="st-bar-actions">
+          {ticketsOn && <button className="st-bar-btn" onClick={() => setOverlay('ticket')} disabled={phase !== 'idle'} title="the guest’s ticket: what they prepaid, and their email (k)"><Icon name="ticket" /> <span>ticket</span></button>}
           <button className="st-bar-btn" onClick={() => setOverlay('today')} title="today's numbers (t)"><Icon name="chart" /> <span>today</span></button>
           <button className={`st-bar-btn${practice ? ' on' : ''}`} aria-pressed={practice} onClick={togglePractice} title="practice: nothing is counted, no paper is used"><Icon name="flask" /> <span>practice</span></button>
           <button className="st-bar-btn icon" onClick={() => setOverlay('help')} aria-label="keyboard shortcuts" title="keyboard shortcuts (?)"><Icon name="keyboard" /></button>
@@ -443,7 +456,8 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
           {selected && (
             <DetailPanel item={selected} pipe={pipe} cfg={cfg} scenes={shown} categories={categories} category={category} onCategory={setCategory}
               adding={adding} onAdding={setAdding} onScene={sceneForSelected} onSelect={select} onClose={() => select(undefined)} onPrint={printSel} onRetake={retake}
-              showing={shownKey === selected.key} onShow={displayOpen ? () => void toggleShow(selected) : undefined} />
+              showing={shownKey === selected.key} onShow={displayOpen ? () => void toggleShow(selected) : undefined}
+              mailTo={mailTo?.key === selected.key ? mailTo.email : undefined} onMailToUsed={() => setMailTo(undefined)} />
           )}
         </div>
       </main>
@@ -454,7 +468,9 @@ export default function StaffApp({ onAdmin, onSwitchToKiosk, demoSwitch }: { onA
       {overlay === 'check' && <CheckPanel cfg={cfg} camera={camera} health={booth} green={green} displayOpen={displayOpen} test={items.find(i => i.key === testKey)} onTest={() => void testPhoto()} testing={testing}
         save={save} onExhibit={id => void chooseExhibit(id)} onDisplay={openDisplay} onClose={closeOverlay} />}
       {overlay === 'today' && <DayPanel currency={settings.currency} onClose={closeOverlay} onNote={setStatus} />}
-      {overlay === 'help' && <HelpOverlay captureKey={staff.captureKey} onClose={closeOverlay} />}
+      {overlay === 'help' && <HelpOverlay captureKey={staff.captureKey} onClose={closeOverlay} tickets={ticketsOn} />}
+      {overlay === 'ticket' && <TicketPanel item={selected} pipe={pipe} shareEnabled={cfg.shareEnabled} onClose={closeOverlay}
+        onSendTo={email => { if (!selected) return; setMailTo({ key: selected.key, email }); setOverlay(null); setStatus('the email from the ticket is filled in. ask the guest, tick the box, then send.') }} />}
       {overlay === 'pin' && <PinPad onCancel={() => setOverlay(null)} onOk={() => { setOverlay(null); onAdmin() }} />}
     </div>
   )

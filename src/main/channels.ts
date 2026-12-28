@@ -57,7 +57,12 @@ export const CH = {
   systemOpenFolder: 'booth:system:openFolder',
   systemPickFolder: 'booth:system:pickFolder',
   systemSavePicture: 'booth:system:savePicture',
-  systemAutoStart: 'booth:system:autoStart'
+  systemAutoStart: 'booth:system:autoStart',
+  ticketsOpen: 'booth:tickets:open',
+  ticketsPing: 'booth:tickets:ping',
+  ticketsLookup: 'booth:tickets:lookup',
+  ticketsRedeem: 'booth:tickets:redeem',
+  ticketsUnredeem: 'booth:tickets:unredeem'
 } as const
 
 /** sent by the main process, never asked for */

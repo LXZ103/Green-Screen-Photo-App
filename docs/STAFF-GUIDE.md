@@ -5,7 +5,7 @@ You line a group up in front of the green screen, press **capture**, and wave th
 ## 1. start of the day (5 minutes)
 
 1. Hang the green screen flat and light it **evenly**: no shadows, no wrinkles. Stand the group **2 big steps in front of it**.
-2. Switch the camera on and open imagine booth. The middle of the screen shows the live picture, already in the scene.
+2. Switch the camera on and open imagine booth. If it opens on a home screen with two tiles, choose **photo booth** (section 10). The middle of the screen shows the live picture, already in the scene.
 3. Press **B** (or tap **camera** or **printer** at the top) to open the **booth check**. It walks down the list for you:
    - **exhibit**: which exhibit's backdrops guests get today.
    - **camera**: which camera takes the photo, and which webcam gives the live picture if the camera has none.
@@ -78,6 +78,7 @@ Plug in a second screen or projector facing the line and press **open the guest 
 | F | find a ticket |
 | B | booth check |
 | T | today's numbers |
+| K | the guest's ticket, on a booth that is linked to tickets (section 10) |
 | Esc | close what is open, stop a countdown |
 | ? | shortcuts |
 
@@ -98,7 +99,7 @@ The booth says what is wrong in plain words and offers one button. The common on
 
 ## 9. admin
 
-Tap **admin** at the top right and enter the PIN (`1234` until someone changes it). **back to the booth** at the top right returns to the staff screen. A page with changes you have not saved asks before it lets you leave.
+Tap **admin** at the top right and enter the PIN (`1234` until someone changes it). **back to the booth** at the top right returns to the staff screen. **home screen**, next to it, goes to the home screen of section 10 (it shows while the app is set to start there). A page with changes you have not saved asks before it lets you leave.
 
 | page | what it is for |
 |---|---|
@@ -108,7 +109,44 @@ Tap **admin** at the top right and enter the PIN (`1234` until someone changes i
 | **scenes** | Pick an exhibit on the left and press **show this exhibit on the booth**. Switch single backdrops on and off. Click a picture to drag where guests stand and how they blend in. **add pictures…** or **add from a zip…** for your own artwork. Backdrops that came with the app, or that sit in your own exhibit folder, can be removed and are brought back under **removed scenes**; a picture added by hand is deleted for good, and the page says so first. |
 | **layouts** | What goes on the paper around the photo: paper size, photos on a sheet, border or edge to edge, logo, words, ticket number, the code for the guest's phone, your own artwork. **use this layout on the booth** switches. The picture on the right is the real print. |
 | **sharing** | Off until someone switches it on. Needs the server address, venue name and booth key from whoever set the photo server up. |
-| **settings** | With staff or self-serve, print straight away or look first, copies, countdown, ticket letters, the capture key, what the counter sells, how long photos are kept, the PIN, and copying this setup to another booth. Nothing changes until **save changes**. |
+| **settings** | With staff or self-serve, print straight away or look first, copies, countdown, ticket letters, the capture key, what the counter sells, how long photos are kept, the PIN, and copying this setup to another booth. Under **imagination station**: what the app starts on, the tickets address and this booth's key (section 10). Nothing changes until **save changes**. |
 | **test lab** | **run the booth test** takes a photo and sends it through the whole chain without using paper. Below it is a list of things only a person can judge, to tick off before the first day with guests. |
 
 **self-serve** (in settings, or the button at the top of the staff screen) hands the screen to guests until an admin switches back.
+
+## 10. imagination station: the home screen and tickets
+
+With imagination station one computer runs two things: the **photo booth** (the rest of this guide) and **tickets**, where staff sell, scan and look up tickets.
+
+### the home screen
+
+The app opens on two big tiles: **photo booth** and **tickets**. Tap one, or press **1** or **2**. The arrow keys move between them and **Enter** opens the one with the white ring. The second line of the photo booth tile says how the booth runs today: *staff console* or *self-serve booth*.
+
+- **Back to the home screen** from the staff screen: the small house at the top left.
+- **From self-serve** there is no button, on purpose: guests must not get there. Tap the top-left corner 5 times within 3 seconds, enter the PIN, then press **home screen** at the top right of admin.
+- **A self-serve booth never opens on the home screen.** While the booth is set to self-serve it starts straight on the booth, whatever **start on** says, so a restart never puts the home screen in front of a guest. Staff still get there the way described above.
+- **A booth that only takes photos** can skip the home screen: in admin, settings, under **imagination station**, set **start on** to **photo booth**. The house and the **home screen** button then go away, and tickets can no longer be opened on this computer.
+
+### opening tickets
+
+Choose **tickets** on the home screen. It opens in a window of its own and the photo booth stays open behind it. Sign in there as you do on the tickets site. The window may use the camera, to scan tickets at the door. It gets nothing else: no microphone, and none of the photo booth's photos or settings. It only ever shows your tickets site: a link to another website opens in the computer's own browser, or not at all.
+
+- **The tile says "not set up yet" or "the tickets address can't be used"**: the address is missing or wrong. Tap the tile and enter the admin PIN: settings opens at the right box.
+- **The window says "can't reach tickets"**: check the internet connection, then press **try again**.
+- **The window says "tickets is somewhere else"**: the tickets address passes on to another website, and the window does not follow it. Tell an admin: the address in settings is probably not the right one.
+
+### using a ticket at the booth
+
+Once an admin has saved the tickets address and this booth's key, the staff screen has a **ticket** button at the top.
+
+1. Tap the guest's photo in the list.
+2. Press **K** (or **ticket**). Scan the ticket with the hand scanner, or type the ticket code, the order number or the photo pass code and press **Enter**.
+3. The panel shows who bought it, their email, the exhibition and the visit, how many tickets, and each **prepaid photo package** with how many are left. A package sold at the box office shows up the same way.
+4. **use for A014** takes one from the package and marks the photo as prepaid. The copies are set to what the package includes. Wrong photo? Press **undo** in the same panel and the package gets it back.
+5. **send this photo to…** (when sharing is set up for your venue) puts the email from the order into *give it to the guest*, so nobody types an address. Ask the guest, tick the box and press send, as with any other email.
+
+If tickets says no (none left, no ticket with that code, the order was refunded, no connection), nothing changes on the photo and the message says why. A retake keeps its prepaid mark; a second backdrop made with **make another** is a new photo and is not prepaid. Deleting a prepaid photo does not give the package back: press **undo** first if the guest should keep it.
+
+### setting it up (admin)
+
+In admin, settings, under **imagination station**: type the **tickets address** (the web address of your tickets site) and **this booth's key** (from whoever set tickets up; every booth has its own), then press **test the connection**. It says who it reached, or what is wrong. Once saved, the key is never shown again, only its last four characters. A booth that has nothing to do with tickets leaves both boxes empty and starts on the **photo booth**: it then works exactly as it did before there were tickets.

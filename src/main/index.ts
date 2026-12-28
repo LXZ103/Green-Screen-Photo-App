@@ -4,6 +4,7 @@ import { initLogger, log } from './logger'
 import { createServices, type DesktopHost, type Services } from './services'
 import { registerIpc } from './ipc'
 import { ElectronPrinter, createElectronPrintHost } from './printer/electron'
+import { closeTicketsWindow, openTicketsWindow } from './tickets/window'
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL
 const kioskFlag = process.argv.includes('--kiosk')
@@ -36,7 +37,8 @@ const host: DesktopHost = {
     if (on !== undefined && app.isPackaged) app.setLoginItemSettings({ openAtLogin: on })
     return app.isPackaged && app.getLoginItemSettings().openAtLogin
   },
-  info: () => ({ version: app.getVersion(), screens: screen.getAllDisplays().length, displayOpen: !!guestWin && !guestWin.isDestroyed() })
+  info: () => ({ version: app.getVersion(), screens: screen.getAllDisplays().length, displayOpen: !!guestWin && !guestWin.isDestroyed() }),
+  async openTickets(to) { openTicketsWindow(to, isDev) }
 }
 
 async function start(): Promise<void> {
@@ -135,7 +137,7 @@ function createWindow(): void {
     })
     if (choice === 0) e.preventDefault(); else quitAnyway = true
   })
-  win.on('closed', () => { win = undefined; if (guestWin && !guestWin.isDestroyed()) guestWin.close() })
+  win.on('closed', () => { win = undefined; if (guestWin && !guestWin.isDestroyed()) guestWin.close(); closeTicketsWindow() })
 
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return

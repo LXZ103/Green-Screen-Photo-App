@@ -88,6 +88,13 @@ const booth: BoothAPIExt = {
     pickFolder: title => inv(CH.systemPickFolder, title),
     savePicture: (name, d) => inv(CH.systemSavePicture, name, d),
     autoStart: on => inv(CH.systemAutoStart, on)
+  },
+  tickets: {
+    open: () => inv(CH.ticketsOpen),
+    ping: draft => inv(CH.ticketsPing, draft),
+    lookup: code => inv(CH.ticketsLookup, code),
+    redeem: (entitlementId, reference) => inv(CH.ticketsRedeem, entitlementId, reference),
+    unredeem: redemptionId => inv(CH.ticketsUnredeem, redemptionId)
   }
 }
 

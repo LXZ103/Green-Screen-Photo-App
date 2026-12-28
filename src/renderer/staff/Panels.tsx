@@ -168,7 +168,8 @@ export function QueuePanel({ items, all, view, onView, selectedKey, onSelect, qu
 }
 
 // ─── help ───
-export function HelpOverlay({ captureKey, onClose }: { captureKey: string; onClose(): void }) {
+/** `tickets`: this booth is linked to tickets, so the ticket key does something */
+export function HelpOverlay({ captureKey, onClose, tickets }: { captureKey: string; onClose(): void; tickets?: boolean }) {
   const rows: [string, string, string][] = [
     [keyLabel(captureKey), 'capture the group', 'big capture button'],
     ['1 – 9', 'pick a scene', 'tap a scene'],
@@ -179,6 +180,7 @@ export function HelpOverlay({ captureKey, onClose }: { captureKey: string; onClo
     ['f', 'find a ticket number', 'tap the search box'],
     ['b', 'booth check', 'camera or printer button at the top'],
     ['t', 'today’s numbers', 'today button at the top'],
+    ...(tickets ? [['k', 'the guest’s ticket: what they prepaid, and their email', 'ticket button at the top'] as [string, string, string]] : []),
     ['esc', 'close what is open, stop a countdown', 'close button']
   ]
   return (
