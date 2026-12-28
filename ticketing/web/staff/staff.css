@@ -1,0 +1,18 @@
+/* the staff home. Each staff area brings its own file; shared pieces for all of them are here. */
+.staff-home { min-height: 100dvh; }
+.staff-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; }
+.staff-run { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px; border-radius: var(--im-radius); background: linear-gradient(120deg, var(--tint, #262626), var(--im-s1) 70%); border: 1px solid var(--im-line); }
+.staff-run h1 { font-size: clamp(24px, 4vw, 36px); }
+.staff-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.staff-tile { display: flex; flex-direction: column; gap: 8px; padding: 28px 24px; min-height: 180px; border-radius: var(--im-radius); background: var(--im-s1); border: 1px solid var(--im-line); text-decoration: none; transition: background .12s, border-color .12s, transform .12s; }
+.staff-tile:active { transform: scale(.98); }
+@media (hover: hover) { .staff-tile:hover { background: var(--im-s2); border-color: var(--im-line-2); } }
+.staff-tile-label { font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin-top: auto; }
+.staff-runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.staff-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; padding: 20px; border-radius: var(--im-r3); border: 1px solid var(--im-line); background: linear-gradient(120deg, var(--tint, #262626), var(--im-s1) 75%); cursor: pointer; min-height: 120px; }
+@media (hover: hover) { .staff-pick:hover { border-color: var(--im-line-2); } }
+
+/* the bar at the top of a staff area: back to the staff home on the left, the area's name, room for its own buttons */
+.staff-bar { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--im-line); position: sticky; top: 0; z-index: 10; background: var(--im-ink); }
+.staff-bar h1 { font-size: 20px; }
+.staff-bar .grow { min-width: 0; }

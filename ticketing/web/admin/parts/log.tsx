@@ -1,0 +1,73 @@
+import type { ActivityRow } from '../../../shared/api-admin'
+import { dayYear, money, provider, time } from './words'
+
+// How an entry of the activity log is put into words. The log keeps short facts ("status: on sale → paused"); this shows them in words.
+
+const isChange = (v: unknown): v is { from: unknown; to: unknown } => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 2 && 'from' in v && 'to' in v
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{2}:\d{2}$/.test(v)
+
+/** amounts the log keeps in the smallest unit of a currency */
+const MONEY = new Set(['total', 'amount', 'price', 'weekend_price', 'peak_price', 'price_per_head', 'fee_per_ticket', 'unit_price', 'change', 'was'])
+/** values that are one of a fixed set of words, kept with underscores */
+const WORDS = new Set(['status', 'role', 'kind', 'access', 'scope', 'fee_display', 'tax_display'])
+
+function plain(v: unknown): string {
+  if (v === null || v === undefined || v === '') return 'nothing'
+  if (v === true) return 'yes'
+  if (v === false) return 'no'
+  if (isDate(v)) return dayYear(v).toLowerCase()
+  if (isTime(v)) return time(v)
+  if (Array.isArray(v)) return v.length ? v.map(plain).join(', ') : 'nothing'
+  return typeof v === 'object' ? JSON.stringify(v) : String(v)
+}
+
+/** "order.refunded" → "order refunded" */
+export const actionWords = (action: string): string => action.replace(/[._]/g, ' ')
+
+/**
+ * The facts kept with an entry, in words: money as money (when the currency is known), dates and times as people say them, yes and no.
+ * "skip" leaves out what the page around it already says.
+ */
+export function Detail({ detail, currency, skip }: { detail: unknown; currency?: string | null; skip?: string[] }) {
+  if (detail === null || detail === undefined) return null
+  if (typeof detail !== 'object' || Array.isArray(detail)) return <span className="bo-detail">{plain(detail)}</span>
+  const all = detail as Record<string, unknown>
+  const cur = currency ?? (typeof all.currency === 'string' ? all.currency : null)
+  const kind = isChange(all.kind) ? all.kind.to : all.kind
+  const one = (key: string, v: unknown): string => {
+    if (typeof v === 'number' && cur && MONEY.has(key)) return money(v, cur)
+    if (typeof v === 'number' && key === 'value' && kind === 'percent') return `${v}%`
+    if (typeof v === 'number' && key === 'value' && kind === 'amount' && cur) return money(v, cur)
+    if (key === 'by' && Array.isArray(v)) return v.map(x => provider(String(x))).join(', ')
+    if (typeof v === 'string' && WORDS.has(key)) return v.replace(/_/g, ' ')
+    return plain(v)
+  }
+  // the currency is left out only where the amounts beside it already say it ("$12"); on its own it is a fact like any other
+  const priced = Object.entries(all).some(([key, v]) => (MONEY.has(key) || key === 'value') && (typeof v === 'number' || isChange(v)))
+  const entries = Object.entries(all).filter(([key]) => !skip?.includes(key) && !(key === 'currency' && cur && priced))
+  // the database hands the facts back in its own order: "from" reads better before "to"
+  const from = entries.findIndex(([key]) => key === 'from'), to = entries.findIndex(([key]) => key === 'to')
+  if (from > to && to >= 0) entries.splice(to, 0, ...entries.splice(from, 1))
+  if (!entries.length) return null
+  return (
+    <span className="bo-detail">
+      {entries.map(([key, v], i) => (
+        <span key={key}>{i ? ' · ' : ''}<b>{key.replace(/_/g, ' ')}:</b> {isChange(v) ? `${one(key, v.from)} → ${one(key, v.to)}` : v === 'changed' ? 'changed' : one(key, v)}</span>
+      ))}
+    </span>
+  )
+}
+
+/** what an entry is about, when it can be opened */
+export function linkFor(row: Pick<ActivityRow, 'entity' | 'entity_id'>): string | null {
+  if (!row.entity_id) return null
+  switch (row.entity) {
+    case 'order': return `/admin/orders/${row.entity_id}`
+    case 'run': return `/admin/runs/${row.entity_id}`
+    case 'exhibition': return `/admin/exhibitions/${row.entity_id}`
+    case 'venue': return `/admin/venues/${row.entity_id}`
+    case 'email': return `/admin/emails/${row.entity_id}`
+    default: return null
+  }
+}

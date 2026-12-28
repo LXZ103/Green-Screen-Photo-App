@@ -1,0 +1,194 @@
+/* pieces the back-office pages in overview, orders, setup and people share. Everything here starts with "bo-" so it cannot collide with the frame's own classes. */
+
+/* two texts side by side: english and spanish */
+.bo-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
+.bo-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
+@media (max-width: 700px) { .bo-two, .bo-three { grid-template-columns: 1fr; } }
+
+/* a block of a form, or of a page of facts */
+.bo-card { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.bo-card > h3 { font-size: 16px; }
+.bo-card.flush { padding: 6px 8px; gap: 0; }
+.bo-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bo-section-head p { color: var(--im-t3); font-size: 14px; margin-top: 4px; max-width: 70ch; }
+.bo-group-label { font-size: 14px; font-weight: 600; color: var(--im-t1); }
+.bo-help { color: var(--im-t3); font-size: 13px; max-width: 75ch; }
+.bo-lang { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--im-t3); font-weight: 600; }
+
+/* the bar at the foot of a form: what went wrong, and the one red button */
+.bo-savebar { position: sticky; bottom: 0; z-index: 5; margin: 0 calc(-1 * clamp(16px, 3vw, 36px)) -64px; padding: 14px clamp(16px, 3vw, 36px) calc(14px + env(safe-area-inset-bottom)); background: rgba(24, 24, 24, .94); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-top: 1px solid var(--im-line); display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
+.bo-savebar .bo-says { flex: 1; min-width: 220px; font-size: 14px; color: var(--im-t2); }
+/* a passing message ("saved") shows above the save bar, not over what the bar says */
+body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom)); }
+.bo-savebar .bo-says.bad { color: var(--im-bad); }
+.bo-dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.bo-dialog-foot .bo-says { flex: 1; min-width: 180px; font-size: 14px; color: var(--im-bad); }
+/* the foot of a dialog stays in view while a long form moves under it, so the red button and what went wrong are never off the screen */
+.bo-dialog > .bo-dialog-foot:last-child { position: sticky; bottom: calc(-24px - env(safe-area-inset-bottom)); z-index: 2; margin: 6px -20px calc(-24px - env(safe-area-inset-bottom)); padding: 14px 20px calc(20px + env(safe-area-inset-bottom)); background: var(--im-s1); border-top: 1px solid var(--im-line); }
+@media (min-width: 640px) { .bo-dialog > .bo-dialog-foot:last-child { bottom: -28px; margin: 6px -28px -28px; padding: 16px 28px 24px; } }
+.bo-dialog { display: flex; flex-direction: column; gap: 16px; }
+.bo-problem { font-size: 13px; color: var(--im-bad); }
+
+/* on or off: white when on */
+.bo-switch { display: inline-flex; align-items: center; gap: 12px; background: none; border: 0; padding: 4px 0; cursor: pointer; text-align: left; color: inherit; min-height: 44px; }
+.bo-switch > i { flex: none; width: 46px; height: 28px; border-radius: 99px; background: var(--im-s3); position: relative; transition: background .15s; }
+.bo-switch > i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--im-t2); transition: transform .15s, background .15s; }
+.bo-switch[aria-checked='true'] > i { background: #fff; }
+.bo-switch[aria-checked='true'] > i::after { transform: translateX(18px); background: #000; }
+.bo-switch:disabled { opacity: .45; cursor: not-allowed; }
+.bo-switch .bo-switch-words { display: flex; flex-direction: column; gap: 2px; font-size: 15px; font-weight: 500; }
+.bo-switch .bo-switch-words small { font-size: 13px; color: var(--im-t3); font-weight: 400; }
+/* in a two-column form a switch sits level with the field beside it, not with that field's label */
+@media (min-width: 701px) { .admin-form > .bo-switch { align-self: start; margin-top: 30px; } }
+
+/* the parts of one thing, as a row of links: the one you are on is white */
+.bo-tabs { display: flex; gap: 2px; overflow-x: auto; background: var(--im-sunk); border-radius: 999px; padding: 4px; max-width: 100%; align-self: flex-start; scrollbar-width: none; }
+.bo-tabs::-webkit-scrollbar { display: none; }
+.bo-tabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 999px; font-weight: 600; font-size: 14px; color: var(--im-t2); text-decoration: none; white-space: nowrap; }
+@media (hover: hover) { .bo-tabs a:hover { color: #fff; } }
+.bo-tabs a[aria-current='page'] { background: #fff; color: #000; }
+
+/* facts: a word and what it is */
+.bo-facts { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); gap: 8px 18px; font-size: 14px; margin: 0; }
+.bo-facts dt { color: var(--im-t3); }
+.bo-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* lists that are tables on a wide screen */
+.bo-table-card { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); overflow: hidden; }
+.bo-table-card .table th:first-child, .bo-table-card .table td:first-child { padding-left: 20px; }
+.bo-table-card .table th:last-child, .bo-table-card .table td:last-child { padding-right: 20px; }
+.bo-table-card .table tr:first-child td { border-top-color: var(--im-line); }
+.bo-table-card .table a { text-decoration: none; }
+.bo-table-card .table a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.bo-two-line { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bo-two-line small { color: var(--im-t3); font-size: 13px; overflow-wrap: anywhere; }
+.bo-nowrap { white-space: nowrap; }
+.bo-off td { color: var(--im-t3); }
+@media (max-width: 1000px) { .bo-wide-only { display: none; } }
+
+/* filters above a list: small fields with their names above them */
+.bo-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; align-items: end; }
+.bo-filters .field > .label { font-size: 12px; }
+.bo-filters .bo-span-2 { grid-column: span 2; }
+.bo-search { position: relative; }
+.bo-search > svg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--im-t3); pointer-events: none; }
+.bo-search > .input { padding-left: 46px; }
+.bo-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 14px; color: var(--im-t2); }
+
+/* a row of small removable things: dates, amounts */
+.bo-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bo-chip { display: inline-flex; align-items: center; gap: 2px; background: var(--im-s2); border-radius: 999px; padding: 0 0 0 14px; font-size: 14px; font-weight: 500; }
+/* the cross looks small, the part that takes a finger is 44 px */
+.bo-chip button { border: 0; background: none; color: #fff; width: 44px; height: 44px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; font-size: 18px; }
+@media (hover: hover) { .bo-chip button:hover { background: var(--im-s3); } }
+.bo-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bo-inline .input { width: auto; }
+.bo-with-unit { position: relative; display: block; }
+.bo-with-unit > .input, .bo-inline .bo-with-unit > .input { width: 100%; padding-right: 62px; }
+.bo-with-unit > span { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--im-t3); font-size: 14px; pointer-events: none; text-transform: none; }
+
+/* opening hours: a row for each weekday */
+.bo-hours { display: flex; flex-direction: column; }
+.bo-hours-day { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--im-line); }
+.bo-hours-day:first-child { border-top: 0; padding-top: 0; }
+.bo-hours-day > .day { font-weight: 600; padding-top: 10px; }
+.bo-hours-pair { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bo-hours-pair .input { width: 152px; min-height: 44px; }
+.bo-hours-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+@media (max-width: 560px) { .bo-hours-day { grid-template-columns: 1fr; gap: 6px; } .bo-hours-day > .day { padding-top: 0; } }
+
+/* today: a card for each run on sale */
+.bo-runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.bo-run { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.bo-run h3 { font-size: 17px; }
+.bo-run .big { font-size: 26px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.bo-run-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.bo-run-nums > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bo-run-nums .n { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bo-run-nums .l { font-size: 12px; color: var(--im-t3); }
+.bo-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; list-style: none; margin: 0; padding: 0; }
+.bo-week li { display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: center; font-size: 11px; color: var(--im-t3); line-height: 1.2; }
+.bo-week .num { font-size: 13px; font-weight: 600; color: var(--im-t1); }
+.bo-week .bar { height: 26px; display: flex; align-items: flex-end; border-bottom: 1px solid var(--im-line-2); }
+.bo-week .bar > i { display: block; width: 100%; height: calc(var(--part, 0) * 100%); background: #fff; border-radius: 3px 3px 0 0; }
+.bo-week .shut .num { color: var(--im-t3); font-weight: 400; }
+/* money in several currencies, side by side and never added up */
+.bo-taken { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px 20px; list-style: none; margin: 0; padding: 0; }
+.bo-taken li { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.bo-taken b { font-size: 18px; font-weight: 700; white-space: nowrap; }
+.bo-taken small { font-size: 12px; color: var(--im-t3); text-transform: uppercase; letter-spacing: .06em; }
+.bo-attention { display: flex; flex-direction: column; gap: 8px; }
+.bo-attention a { display: flex; align-items: center; gap: 12px; text-decoration: none; background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r2); padding: 12px 16px; font-size: 15px; }
+@media (hover: hover) { .bo-attention a:hover { border-color: var(--im-line-2); } }
+.bo-attention a > span:first-of-type { flex: 1; min-width: 0; }
+
+/* an order: what was bought on the left, the people and the paper trail on the right */
+.bo-split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.bo-split > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+@media (max-width: 1100px) { .bo-split { grid-template-columns: 1fr; } }
+.bo-lines { display: flex; flex-direction: column; font-size: 15px; }
+.bo-lines > div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--im-line); }
+.bo-lines > div:first-child { border-top: 0; padding-top: 0; }
+.bo-lines > div.sum { border-top: 0; padding: 3px 0; color: var(--im-t2); font-size: 14px; }
+.bo-lines > div.total { border-top: 1px solid var(--im-line-2); margin-top: 8px; padding-top: 12px; font-weight: 700; font-size: 17px; }
+.bo-lines .num { white-space: nowrap; }
+.bo-rows { display: flex; flex-direction: column; }
+.bo-rows > * { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 11px 0; border-top: 1px solid var(--im-line); font-size: 14px; text-decoration: none; }
+.bo-rows > *:first-child { border-top: 0; padding-top: 0; }
+.bo-rows > *:last-child { padding-bottom: 0; }
+.bo-notes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; text-transform: none; }
+.bo-log { display: flex; flex-direction: column; }
+.bo-log > li { list-style: none; padding: 10px 0; border-top: 1px solid var(--im-line); font-size: 14px; display: flex; flex-direction: column; gap: 3px; }
+.bo-log > li:first-child { border-top: 0; padding-top: 0; }
+.bo-log { margin: 0; padding: 0; }
+.bo-detail { font-size: 13px; color: var(--im-t2); overflow-wrap: anywhere; text-transform: none; }
+.bo-detail b { font-weight: 500; color: var(--im-t3); }
+
+/* refund: the amount that goes back, large, before anything happens */
+.bo-back { background: var(--im-sunk); border-radius: var(--im-r2); padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; min-height: 132px; }
+.bo-back .amount { font-size: 34px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.05; }
+.bo-back ul { margin: 0; padding-left: 18px; font-size: 14px; color: var(--im-t2); display: flex; flex-direction: column; gap: 3px; }
+.bo-pick { display: flex; flex-direction: column; gap: 6px; }
+.bo-pick label { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--im-r2); background: var(--im-sunk); border: 1.5px solid transparent; cursor: pointer; font-size: 14px; }
+.bo-pick label:has(input:checked) { border-color: #fff; }
+.bo-pick input { width: 20px; height: 20px; accent-color: #fff; flex: none; margin: 0; }
+.bo-pick .grow { display: flex; flex-direction: column; gap: 1px; }
+
+/* entry times to choose from, and to look after */
+.bo-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.bo-time { border: 1.5px solid var(--im-line-2); background: var(--im-sunk); border-radius: var(--im-r2); padding: 9px 8px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px; font-weight: 600; }
+.bo-time small { font-weight: 400; font-size: 12px; color: var(--im-t3); }
+.bo-time[aria-pressed='true'] { background: #fff; color: #000; border-color: #fff; }
+.bo-time[aria-pressed='true'] small { color: rgba(0, 0, 0, .6); }
+.bo-time:disabled { opacity: .35; cursor: not-allowed; }
+.bo-cap-row { display: grid; grid-template-columns: 104px minmax(120px, 1fr) minmax(0, 150px) auto; gap: 16px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--im-line); font-size: 14px; }
+.bo-cap-row:first-child { border-top: 0; }
+.bo-cap-row .time { font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
+.bo-cap-row .acts { display: flex; gap: 8px; justify-content: flex-end; }
+.bo-cap-row.shut .time, .bo-cap-row.gone .time { color: var(--im-t3); }
+.bo-cap-count { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+@media (max-width: 760px) { .bo-cap-row { grid-template-columns: 64px minmax(0, 1fr) auto; } .bo-cap-row .state { display: none; } }
+
+/* a key shown once */
+.bo-key { background: var(--im-sunk); border: 1.5px solid var(--im-line-2); border-radius: var(--im-r2); padding: 16px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 15px; text-transform: none; overflow-wrap: anywhere; user-select: all; line-height: 1.5; }
+.bo-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--im-t2); }
+
+/* an email, shown safely in its own frame */
+.bo-mail { width: 100%; height: min(74dvh, 900px); border: 0; border-radius: var(--im-r3); background: #fff; display: block; }
+.bo-mail-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; text-transform: none; background: var(--im-sunk); border-radius: var(--im-r3); padding: 20px; margin: 0; font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+
+/* a small picture beside the address it comes from */
+.bo-pic { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: center; }
+.bo-pic .thumb { width: 72px; height: 52px; border-radius: 10px; background: var(--im-sunk); border: 1px solid var(--im-line-2); overflow: hidden; display: grid; place-items: center; color: var(--im-t3); font-size: 11px; }
+.bo-pic .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.bo-colour { display: flex; gap: 10px; align-items: center; }
+.bo-colour input[type='color'] { width: 52px; height: 52px; padding: 0; border: 1.5px solid var(--im-line-2); border-radius: var(--im-r2); background: var(--im-sunk); cursor: pointer; flex: none; }
+.bo-list-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+.bo-list-row.qa { grid-template-columns: minmax(0, 1fr) auto; padding: 14px; background: var(--im-sunk); border-radius: var(--im-r2); }
+@media (max-width: 700px) { .bo-list-row { grid-template-columns: minmax(0, 1fr) auto; } .bo-list-row > :nth-child(2) { grid-row: 2; } }
+
+/* the two arrows that put a list in order */
+.bo-mover { display: inline-flex; gap: 2px; }
+.bo-mover .btn { min-height: 44px; width: 44px; padding: 0; }
+.bo-flip svg { transform: rotate(180deg); }
+

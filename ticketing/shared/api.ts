@@ -1,0 +1,213 @@
+// What the server and the web app say to each other: the guest side of the platform.
+// Staff screens add their own shapes in api-staff.ts, the back office in api-admin.ts.
+
+export type Locale = 'en' | 'es'
+export const LOCALES: Locale[] = ['en', 'es']
+/** a text in each language */
+export type L = { en: string; es: string }
+export type Access = 'timed' | 'day' | 'open'
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+export const WEEKDAYS: Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']   // index = Date#getUTCDay()
+export type Weekly = Record<Weekday, [string, string][]>
+
+export interface TaxRule { mode: 'none' | 'included' | 'added'; rate_bps: number; label: L }
+export interface FeeRule { per_ticket: number; display: 'included' | 'added' }
+export interface Art { hero: string; card: string; tall: string; voucher: string }
+
+/** every error the API answers with */
+export interface ApiError { error: { code: string; message: string; fields?: Record<string, string> } }
+
+export interface PublicConfig {
+  org: string
+  /** true while no real money can move: payments are pretend and emails are kept instead of sent */
+  practice: boolean
+  hold_minutes: number
+}
+
+export interface VenueView { name: string; city: string; region: string | null; country: string; address: string; timezone: string }
+
+/** an exhibition at a venue, as a card in a list */
+export interface RunCard {
+  slug: string
+  exhibition: string
+  name: string
+  short: string
+  tagline: L
+  tint: string
+  art: Art
+  venue: VenueView
+  starts_on: string
+  ends_on: string
+  /** soon = not open yet (tickets may already be on sale) · open · ended */
+  state: 'soon' | 'open' | 'ended'
+  currency: string
+  /** the store opens in this language for this venue */
+  locale: Locale
+  from_price: number | null
+  access: Access[]
+  /** false while sales are paused */
+  on_sale: boolean
+  /** gift vouchers are sold for it */
+  gift: boolean
+  is_example: boolean
+}
+
+export interface TicketTypeView {
+  id: string; code: string; name: L; description: L | null; access: Access
+  price: number; weekend_price: number | null; peak_price: number | null; admits: number
+}
+export interface AddonView { id: string; code: string; kind: string; name: L; description: L; price: number; photo: { prints: number; digital: boolean } | null }
+export interface ProgrammeView { id: string; code: string; kind: 'school' | 'group'; name: L; description: L; price_per_head: number; min_size: number }
+export interface VoucherDesign { title: L; blurb: L; amounts: number[] }
+
+export interface RunDetail extends RunCard {
+  id: string
+  description: L
+  highlights: L[]
+  ages: L
+  duration_minutes: number
+  good_to_know: L[]
+  faq: { q: L; a: L }[]
+  weekly: Weekly
+  tax: TaxRule
+  fee: FeeRule
+  /** guests can move their own booking until this many hours before it; null = ask staff */
+  reschedule_cutoff_hours: number | null
+  tickets: TicketTypeView[]
+  addons: AddonView[]
+  programmes: ProgrammeView[]
+  voucher: VoucherDesign | null
+  /** today's date at the venue */
+  today: string
+}
+
+export type Availability = 'available' | 'low' | 'sold_out' | 'closed' | 'past'
+export interface CalendarDay { date: string; state: Availability; weekend: boolean; peak: boolean; left: number | null }
+export interface CalendarView { month: string; access: Access; days: CalendarDay[]; first_available: string | null; last_date: string }
+export interface SlotView { time: string; left: number; capacity: number; state: Availability }
+export interface DayView {
+  date: string
+  hours: [string, string][]
+  /** entry times, when the run sells timed tickets */
+  slots: SlotView[]
+  /** day tickets left, when the run sells them */
+  day: { left: number; capacity: number; state: Availability } | null
+  /** open tickets left, when the run sells them */
+  open: { left: number; capacity: number; state: Availability } | null
+  /** what each ticket type costs on this date, by ticket type id */
+  prices: Record<string, number>
+}
+
+export interface QuoteInput {
+  run: string
+  access: Access
+  date?: string
+  time?: string
+  tickets: { id: string; qty: number }[]
+  addons: { id: string; qty: number }[]
+  promo?: string
+}
+
+export interface PriceLine { kind: 'ticket' | 'addon' | 'voucher'; id: string; code: string; name: L; qty: number; unit: number; total: number; admits: number }
+export interface Pricing {
+  currency: string
+  lines: PriceLine[]
+  subtotal: number
+  discount: number
+  promo: { code: string; label: L } | null
+  /** booking fees added on top; 0 when the fee is inside the ticket price */
+  fees: number
+  tax: number
+  tax_mode: TaxRule['mode']
+  tax_rate_bps: number
+  tax_label: L
+  total: number
+  /** how many people this lets in */
+  places: number
+}
+export type PromoProblem = 'unknown' | 'not_yet' | 'ended' | 'used_up' | 'other_exhibition' | 'no_tickets'
+export interface Quote { pricing: Pricing; promo_problem: PromoProblem | null }
+
+export interface Buyer { name: string; email: string; phone?: string }
+/** a kiosk (a request carrying a kiosk's key) may leave the buyer out, or give only part of it */
+export interface CreateOrderInput extends QuoteInput { buyer: Buyer; locale: Locale; marketing?: boolean }
+export interface CreateVoucherOrderInput {
+  run: string
+  amount: number
+  buyer: Buyer
+  locale: Locale
+  recipient_name: string
+  recipient_email: string
+  message?: string
+}
+
+export interface TicketView {
+  code: string; label: L; admits: number; access: Access
+  visit_date: string | null; visit_time: string | null
+  status: 'valid' | 'used' | 'void'; used_at: string | null
+}
+export interface PackageView { id: string; label: L; prints: number; digital: boolean; qty: number; used: number }
+export interface VoucherView {
+  code: string; currency: string; initial: number; balance: number; status: 'active' | 'void'
+  recipient_name: string | null; recipient_email: string | null; message: string | null; design: string | null; expires_on: string | null
+}
+export interface PaymentView { kind: 'charge' | 'refund'; provider: string; amount: number; at: string }
+
+export interface OrderView {
+  number: string
+  token: string
+  kind: 'tickets' | 'photos' | 'voucher'
+  status: 'pending' | 'paid' | 'cancelled' | 'expired' | 'refunded'
+  channel: 'online' | 'box_office' | 'kiosk' | 'group'
+  locale: Locale
+  currency: string
+  buyer: { name: string | null; email: string | null }
+  run: { slug: string; name: string; short: string; tint: string; art: Art; venue: VenueView; duration_minutes: number }
+  access: Access | null
+  visit_date: string | null
+  visit_time: string | null
+  pricing: Pricing
+  paid: number
+  refunded: number
+  hold_expires_at: string | null
+  created_at: string
+  paid_at: string | null
+  tickets: TicketView[]
+  packages: PackageView[]
+  voucher: VoucherView | null
+  payments: PaymentView[]
+  /** the guest may move this booking themselves right now */
+  can_move: boolean
+  /** … until this moment */
+  move_until: string | null
+  practice: boolean
+}
+
+export interface PayInput {
+  /** practice mode only: what the pretend card should do */
+  outcome: 'approve' | 'decline'
+  /** gift voucher codes to spend first */
+  vouchers?: string[]
+}
+
+/** what a ticket's QR code opens */
+export interface TicketPage {
+  ticket: TicketView
+  order_number: string | null
+  run: OrderView['run']
+  practice: boolean
+}
+
+export interface GroupRequestInput {
+  run: string
+  programme: string
+  group_name: string
+  contact_name: string
+  contact_email: string
+  contact_phone?: string
+  size: number
+  preferred_date?: string
+  preferred_time?: string
+  notes?: string
+  locale: Locale
+}

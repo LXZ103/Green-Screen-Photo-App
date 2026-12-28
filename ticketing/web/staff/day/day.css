@@ -1,0 +1,19 @@
+/* the day's totals */
+.staff-day-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.staff-day-date .input { width: auto; min-width: 180px; }
+.staff-day-h { font-size: 26px; }
+.staff-day-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.staff-day-tile { display: flex; flex-direction: column; gap: 4px; padding: 18px 20px; min-width: 0; }
+.staff-day-tile strong { font-size: clamp(28px, 4.2vw, 40px); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; overflow-wrap: anywhere; }
+.staff-day-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.staff-day-table { font-size: 15px; }
+.staff-day-table td:first-child, .staff-day-table th:first-child { padding-left: 0; }
+.staff-day-table td:last-child, .staff-day-table th:last-child { padding-right: 0; }
+.staff-day-table td { white-space: nowrap; }
+.staff-day-table td:first-child { white-space: normal; }
+.staff-day-table tfoot td { border-top: 1px solid var(--im-line-2); }
+.staff-day-table tfoot tr + tr td { border-top: 0; padding-top: 0; }
+@media (max-width: 760px) {
+  .staff-day-tiles { grid-template-columns: minmax(0, 1fr); }
+  .staff-day-cols { grid-template-columns: minmax(0, 1fr); }
+}

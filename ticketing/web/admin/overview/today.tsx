@@ -1,0 +1,144 @@
+import { useEffect, type CSSProperties } from 'react'
+import type { TodayRun, TodayView } from '../../../shared/api-admin'
+import { api, qs } from '../../lib/api'
+import { useLoad } from '../../lib/hooks'
+import { Link, navigate } from '../../lib/router'
+import { Icon } from '../../ui/kit'
+import { OPS_PAGES } from '../ops/pages'
+import { Bar, MainButton, Page, Section, Waiting } from '../parts/parts'
+import { day, dayYear, hoursText, money, people, plural } from '../parts/words'
+
+/** what is happening today, run by run, and what is waiting for someone */
+export default function Today() {
+  const today = useLoad(() => api.get<TodayView>('/api/admin/today'), [])
+  // the numbers move all day: ask again every minute, and whenever the page is looked at again
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === 'visible') today.reload() }
+    const timer = setInterval(again, 60_000)
+    document.addEventListener('visibilitychange', again)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', again) }
+  }, [today.reload])
+  return (
+    <Page title="today" sub="every run on sale: who is booked, who has come in, and what has been taken">
+      <Waiting of={today}>{t => <Loaded view={t} />}</Waiting>
+    </Page>
+  )
+}
+
+function Loaded({ view }: { view: TodayView }) {
+  const { runs, attention } = view
+  if (!runs.length) {
+    return (
+      <>
+        <Attention view={view} />
+        <div className="admin-empty stack" style={{ alignItems: 'center', gap: 14 }}>
+          <p>{view.runs_total ? 'no run is on sale right now.' : 'nothing is set up yet. a run puts an exhibition on sale at a venue.'}</p>
+          {view.runs_total ? <Link className="btn" to="/admin/runs">see the runs</Link> : <MainButton onClick={() => navigate('/admin/runs/new')}>set up a run</MainButton>}
+        </div>
+      </>
+    )
+  }
+  const booked = runs.reduce((n, r) => n + r.booked, 0)
+  const admitted = runs.reduce((n, r) => n + r.admitted, 0)
+  // money in different currencies is never added together
+  const taken = new Map<string, { amount: number; country: string }>()
+  for (const r of runs) taken.set(r.currency, { amount: (taken.get(r.currency)?.amount ?? 0) + r.taken, country: taken.get(r.currency)?.country ?? r.country })
+  const all = [...taken.entries()]
+  const one = all.length === 1 ? all[0] : null
+  // with many currencies, only those where money moved today are worth a place
+  const moved = all.filter(([, v]) => v.amount !== 0)
+  const waiting = attention.group_requests + attention.failed_emails + attention.ending.length
+  return (
+    <>
+      <div className="admin-kpis">
+        <div className="admin-kpi"><span className="value">{booked}</span><span className="label">people booked for today</span></div>
+        <div className="admin-kpi"><span className="value">{admitted}</span><span className="label">let in so far</span></div>
+        <div className="admin-kpi"><span className="value">{runs.length}</span><span className="label">{runs.length === 1 ? 'run' : 'runs'} on sale</span></div>
+        {one ? <div className="admin-kpi"><span className="value bo-nowrap">{money(one[1].amount, one[0], one[1].country)}</span><span className="label">taken today</span></div> : null}
+      </div>
+      {one ? null : (
+        <div className="bo-card" style={{ gap: 12 }}>
+          <span className="small muted">taken today, in each currency</span>
+          {moved.length
+            ? <ul className="bo-taken">{moved.map(([currency, v]) => <li key={currency}><b className="num">{money(v.amount, currency, v.country)}</b><small>{currency}</small></li>)}</ul>
+            : <span className="faint small">nothing has been taken or refunded yet today</span>}
+        </div>
+      )}
+      {waiting ? <Attention view={view} /> : null}
+      <Section title="runs on sale" hint="today is each venue's own today. money taken is what was paid today less what was refunded today; gift vouchers spent and free tickets are not money.">
+        <div className="bo-runs">{runs.map(r => <RunCard key={r.id} run={r} />)}</div>
+      </Section>
+    </>
+  )
+}
+
+function Attention({ view }: { view: TodayView }) {
+  const a = view.attention
+  if (!a.group_requests && !a.failed_emails && !a.ending.length) return null
+  // groups are looked after on someone else's page: link to it only when it exists
+  const groups = OPS_PAGES.find(p => /group/.test(p.path))
+  const groupWords = <span><b className="strong">{plural(a.group_requests, 'group request')}</b> waiting for an answer</span>
+  return (
+    <Section title="needs someone">
+      <div className="bo-attention">
+        {a.group_requests ? (groups
+          ? <Link to={`/admin/${groups.path}`}><Icon name="users" />{groupWords}<Icon name="chevron-right" size={18} /></Link>
+          : <a aria-disabled="true" style={{ cursor: 'default' }}><Icon name="users" />{groupWords}</a>) : null}
+        {a.failed_emails ? (
+          <Link to={`/admin/emails${qs({ status: 'failed' })}`}><Icon name="mail" /><span><b className="strong">{plural(a.failed_emails, 'email')}</b> could not be sent</span><Icon name="chevron-right" size={18} /></Link>
+        ) : null}
+        {a.ending.map(e => (
+          <Link key={e.id} to={`/admin/runs/${e.id}`}>
+            <Icon name="calendar" />
+            <span><b className="strong">{e.name}</b> in {e.city} {e.days_left <= 0 ? 'ends today' : e.days_left === 1 ? 'ends tomorrow' : `ends in ${e.days_left} days`} <span className="faint">· {dayYear(e.ends_on)}</span></span>
+            <Icon name="chevron-right" size={18} />
+          </Link>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+function RunCard({ run: r }: { run: TodayRun }) {
+  const fmt = (n: number) => money(n, r.currency, r.country)
+  const open = r.state === 'open' && r.hours.length > 0 && r.capacity > 0
+  // the week's bars are drawn against its busiest day, so the shape of the week shows even when the hall is far from full
+  const most = Math.max(0, ...r.days.map(d => (d.open ? d.booked : 0)))
+  return (
+    <article className="bo-run">
+      <div className="bo-two-line">
+        <h3><Link to={`/admin/runs/${r.id}`} style={{ textDecoration: 'none' }}>{r.short}</Link></h3>
+        <small>{r.venue}, {r.city}</small>
+        <small>{day(r.today)} · {r.state === 'soon' ? `opens ${day(r.starts_on)}` : r.state === 'ended' ? `ended ${day(r.ends_on)}` : r.hours.length ? `open ${hoursText(r.hours)}` : 'closed today'}</small>
+      </div>
+      <div className="stack" style={{ gap: 8 }}>
+        <div className="row between" style={{ alignItems: 'baseline' }}>
+          <span className="big">{r.booked}<span className="faint" style={{ fontSize: 15, fontWeight: 500 }}>{r.capacity ? ` of ${r.capacity}` : ''}</span></span>
+          <span className="muted small">booked today</span>
+        </div>
+        <Bar part={r.capacity ? r.booked / r.capacity : 0} label={`${r.booked} of ${r.capacity} places booked today`} />
+      </div>
+      <div className="bo-run-nums">
+        <div><span className="n">{r.admitted}</span><span className="l">let in so far</span></div>
+        <div><span className="n">{open ? Math.max(0, r.capacity - r.booked) : '—'}</span><span className="l">places left today</span></div>
+        <div><span className="n" title={fmt(r.taken)}>{fmt(r.taken)}</span><span className="l">taken today</span></div>
+      </div>
+      <div className="stack" style={{ gap: 8 }}>
+        <span className="tiny faint">people booked, the next seven days</span>
+        <ol className="bo-week">
+          {r.days.map(d => (
+            <li key={d.date} className={d.open ? '' : 'shut'} title={d.open ? `${dayYear(d.date)}: ${people(d.booked)} booked of ${d.capacity}` : `${dayYear(d.date)}: closed`}>
+              <span className="num">{d.open ? d.booked : '—'}</span>
+              <span className="bar"><i style={{ '--part': d.open && most ? d.booked / most : 0 } as CSSProperties} /></span>
+              <span>{day(d.date).split(' ')[0]}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="row wrapping" style={{ gap: 8 }}>
+        <Link className="btn small" to={`/admin/orders${qs({ run: r.id, visit_from: r.today, visit_to: r.today })}`}>today's orders</Link>
+        <Link className="btn small ghost" to={`/admin/runs/${r.id}/capacity${qs({ date: r.today })}`}>capacity</Link>
+      </div>
+    </article>
+  )
+}

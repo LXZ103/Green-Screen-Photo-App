@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-server
+.vercel
+.data
+# made from resources/exhibits by scripts/art.mjs
+public/exhibits
+.env
+.env.*
+!.env.example
+*.log

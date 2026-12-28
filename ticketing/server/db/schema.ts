@@ -1,0 +1,477 @@
+import { sql, type Db } from './index'
+
+// The whole database. Rules that keep the two engines (Postgres and the embedded one) answering alike:
+// money is an integer in the currency's smallest unit, calendar dates and clock times are text ('2027-01-15', '14:30'),
+// exact moments are timestamptz, ids are text. Every table that belongs to a company carries its org_id.
+
+/**
+ * Raise this number whenever TABLES below changes. A database that already carries the number is left alone on start;
+ * one with an older number gets TABLES run again, which only ever adds what is missing (every statement is "if not exists").
+ * A change that "if not exists" cannot express (a new column on a table that exists, a changed type) needs its own
+ * "alter table … add column if not exists" line at the end of TABLES.
+ * 2: indexes for partner sellers' imported tickets.
+ */
+export const SCHEMA_VERSION = 2
+
+const TABLES = /* sql */ `
+create table if not exists meta (
+  key text primary key,
+  value jsonb not null
+);
+
+create table if not exists orgs (
+  id text primary key,
+  slug text not null unique,
+  name text not null,
+  settings jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists staff (
+  id text primary key,
+  org_id text not null references orgs(id),
+  email text not null unique,
+  name text not null,
+  role text not null check (role in ('owner','manager','box_office','door')),
+  password_hash text not null,
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  last_login_at timestamptz
+);
+
+create table if not exists sessions (
+  token_hash text primary key,
+  staff_id text not null references staff(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  user_agent text
+);
+
+-- a booth computer or a self-serve kiosk; signs in with a key that is stored only as a hash
+create table if not exists devices (
+  id text primary key,
+  org_id text not null references orgs(id),
+  kind text not null check (kind in ('booth','kiosk')),
+  name text not null,
+  token_hash text not null unique,
+  token_hint text not null default '',
+  run_id text,
+  active boolean not null default true,
+  last_seen_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists exhibitions (
+  id text primary key,
+  org_id text not null references orgs(id),
+  slug text not null,
+  name text not null,
+  short text not null,
+  content jsonb not null,
+  art jsonb not null,
+  tint text not null default '#181818',
+  duration_minutes int not null default 60,
+  voucher jsonb,
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now(),
+  unique (org_id, slug)
+);
+
+create table if not exists venues (
+  id text primary key,
+  org_id text not null references orgs(id),
+  name text not null,
+  city text not null,
+  region text,
+  country text not null,
+  address text not null default '',
+  timezone text not null,
+  currency text not null,
+  locale text not null default 'en',
+  tax jsonb not null,
+  created_at timestamptz not null default now()
+);
+
+-- one exhibition at one venue for a stretch of dates: the thing tickets are sold for
+create table if not exists runs (
+  id text primary key,
+  org_id text not null references orgs(id),
+  exhibition_id text not null references exhibitions(id),
+  venue_id text not null references venues(id),
+  slug text not null,
+  status text not null default 'on_sale' check (status in ('draft','on_sale','paused','ended')),
+  starts_on text not null,
+  ends_on text not null,
+  weekly jsonb not null,
+  closed_dates jsonb not null default '[]'::jsonb,
+  peak_dates jsonb not null default '[]'::jsonb,
+  slot_minutes int not null default 30,
+  slot_capacity int not null default 60,
+  last_entry_minutes int not null default 60,
+  day_capacity int,
+  open_capacity int,
+  fee_per_ticket int not null default 0,
+  fee_display text not null default 'included' check (fee_display in ('included','added')),
+  reschedule_cutoff_hours int,
+  early_minutes int not null default 15,
+  late_minutes int not null default 30,
+  is_example boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (org_id, slug)
+);
+
+-- places that can be sold. kind 'slot' = one entry time, 'day' = day tickets for a date, 'open' = open tickets for the run.
+-- A row appears the first time it is needed; until then the run's own numbers apply.
+create table if not exists slots (
+  id text primary key,
+  run_id text not null references runs(id),
+  kind text not null check (kind in ('slot','day','open')),
+  date text not null default '',
+  time text not null default '',
+  capacity_override int,
+  sold int not null default 0 check (sold >= 0),
+  held int not null default 0 check (held >= 0),
+  closed boolean not null default false,
+  unique (run_id, kind, date, time)
+);
+
+create table if not exists ticket_types (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text not null references runs(id),
+  code text not null,
+  name jsonb not null,
+  description jsonb,
+  access text not null check (access in ('timed','day','open')),
+  price int not null check (price >= 0),
+  weekend_price int,
+  peak_price int,
+  admits int not null default 1 check (admits >= 1),
+  online boolean not null default true,
+  active boolean not null default true,
+  sort int not null default 0,
+  unique (run_id, code)
+);
+
+create table if not exists addons (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text not null references runs(id),
+  code text not null,
+  kind text not null,
+  name jsonb not null,
+  description jsonb not null,
+  price int not null check (price >= 0),
+  photo jsonb,
+  active boolean not null default true,
+  sort int not null default 0,
+  unique (run_id, code)
+);
+
+create table if not exists programmes (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text not null references runs(id),
+  code text not null,
+  kind text not null check (kind in ('school','group')),
+  name jsonb not null,
+  description jsonb not null,
+  price_per_head int not null,
+  min_size int not null default 10,
+  active boolean not null default true,
+  unique (run_id, code)
+);
+
+create table if not exists promo_codes (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text references runs(id),
+  code text not null,
+  label jsonb not null,
+  kind text not null check (kind in ('percent','amount')),
+  value int not null check (value > 0),
+  max_uses int,
+  used int not null default 0,
+  starts_at timestamptz,
+  ends_at timestamptz,
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (org_id, code)
+);
+
+create table if not exists orders (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text not null references runs(id),
+  number text not null unique,
+  token text not null unique,
+  kind text not null default 'tickets' check (kind in ('tickets','photos','voucher')),
+  status text not null check (status in ('pending','paid','cancelled','expired','refunded')),
+  channel text not null check (channel in ('online','box_office','kiosk','group')),
+  locale text not null default 'en',
+  currency text not null,
+  buyer_name text,
+  buyer_email text,
+  buyer_phone text,
+  marketing boolean not null default false,
+  access text check (access in ('timed','day','open')),
+  slot_id text references slots(id),
+  visit_date text,
+  visit_time text,
+  places int not null default 0,
+  subtotal int not null,
+  discount int not null default 0,
+  fees int not null default 0,
+  tax int not null default 0,
+  total int not null,
+  pricing jsonb not null,
+  promo_code_id text,
+  promo_code text,
+  paid int not null default 0,
+  refunded int not null default 0,
+  hold_expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  paid_at timestamptz,
+  closed_at timestamptz,
+  staff_id text,
+  device_id text,
+  group_booking_id text,
+  moved int not null default 0,
+  notes text
+);
+create index if not exists orders_run_date on orders (run_id, visit_date);
+create index if not exists orders_email on orders (lower(buyer_email));
+create index if not exists orders_pending on orders (run_id, hold_expires_at) where status = 'pending';
+create index if not exists orders_paid_at on orders (org_id, paid_at);
+
+create table if not exists order_items (
+  id text primary key,
+  order_id text not null references orders(id) on delete cascade,
+  kind text not null check (kind in ('ticket','addon','voucher')),
+  ref_id text,
+  code text,
+  name jsonb not null,
+  qty int not null check (qty > 0),
+  unit_price int not null,
+  total int not null,
+  admits int not null default 1,
+  meta jsonb
+);
+create index if not exists order_items_order on order_items (order_id);
+
+-- money in and out. provider: practice, cash, card_terminal, comp, voucher, invoice
+create table if not exists payments (
+  id text primary key,
+  org_id text not null references orgs(id),
+  order_id text not null references orders(id),
+  kind text not null check (kind in ('charge','refund')),
+  provider text not null,
+  amount int not null check (amount >= 0),
+  currency text not null,
+  status text not null default 'succeeded' check (status in ('succeeded','failed')),
+  reference text,
+  detail jsonb,
+  staff_id text,
+  created_at timestamptz not null default now()
+);
+create index if not exists payments_order on payments (order_id);
+create index if not exists payments_created on payments (org_id, created_at);
+
+create table if not exists tickets (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text not null references runs(id),
+  order_id text references orders(id),
+  order_item_id text,
+  ticket_type_id text,
+  code text not null unique,
+  label jsonb not null,
+  admits int not null default 1,
+  access text not null check (access in ('timed','day','open')),
+  slot_id text,
+  visit_date text,
+  visit_time text,
+  status text not null default 'valid' check (status in ('valid','used','void')),
+  source text not null default 'own' check (source in ('own','partner')),
+  partner_id text,
+  import_id text,
+  holder_name text,
+  used_at timestamptz,
+  used_by text,
+  created_at timestamptz not null default now()
+);
+create index if not exists tickets_order on tickets (order_id);
+create index if not exists tickets_run_date on tickets (run_id, visit_date);
+create index if not exists tickets_import on tickets (import_id) where import_id is not null;
+create index if not exists tickets_partner on tickets (partner_id) where partner_id is not null;
+
+-- every scan at the door, whether it let someone in or not
+create table if not exists checkins (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text,
+  ticket_id text,
+  code text not null,
+  result text not null,
+  staff_id text,
+  note text,
+  at timestamptz not null default now()
+);
+create index if not exists checkins_run_at on checkins (run_id, at);
+
+-- something already paid for that is collected later: photo packages at the booth
+create table if not exists entitlements (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text not null,
+  order_id text not null references orders(id),
+  order_item_id text,
+  addon_id text,
+  kind text not null default 'photo_package',
+  label jsonb not null,
+  prints int not null default 1,
+  digital boolean not null default true,
+  qty int not null,
+  used int not null default 0,
+  status text not null default 'active' check (status in ('active','void')),
+  created_at timestamptz not null default now()
+);
+create index if not exists entitlements_order on entitlements (order_id);
+
+create table if not exists redemptions (
+  id text primary key,
+  entitlement_id text not null references entitlements(id),
+  device_id text,
+  staff_id text,
+  reference text,
+  undone_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists vouchers (
+  id text primary key,
+  org_id text not null references orgs(id),
+  code text not null unique,
+  currency text not null,
+  initial int not null,
+  balance int not null check (balance >= 0),
+  status text not null default 'active' check (status in ('active','void')),
+  design text,
+  order_id text,
+  purchaser_name text,
+  purchaser_email text,
+  recipient_name text,
+  recipient_email text,
+  message text,
+  expires_on text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists voucher_tx (
+  id text primary key,
+  voucher_id text not null references vouchers(id),
+  order_id text,
+  kind text not null check (kind in ('issue','spend','refund','adjust')),
+  amount int not null,
+  staff_id text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists group_bookings (
+  id text primary key,
+  org_id text not null references orgs(id),
+  run_id text not null references runs(id),
+  reference text not null unique,
+  programme_id text,
+  kind text not null check (kind in ('school','group')),
+  status text not null default 'requested' check (status in ('requested','quoted','confirmed','declined','cancelled')),
+  group_name text not null,
+  contact_name text not null,
+  contact_email text not null,
+  contact_phone text,
+  size int not null,
+  locale text not null default 'en',
+  preferred_date text,
+  preferred_time text,
+  notes text,
+  price_per_head int,
+  staff_notes text,
+  order_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists partners (
+  id text primary key,
+  org_id text not null references orgs(id),
+  name text not null,
+  code text not null,
+  commission_bps int not null default 0,
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (org_id, code)
+);
+
+create table if not exists partner_imports (
+  id text primary key,
+  org_id text not null references orgs(id),
+  partner_id text not null references partners(id),
+  run_id text not null references runs(id),
+  filename text,
+  total int not null default 0,
+  created int not null default 0,
+  skipped int not null default 0,
+  problems jsonb not null default '[]'::jsonb,
+  staff_id text,
+  created_at timestamptz not null default now()
+);
+
+-- every email the platform writes. In practice mode nothing leaves: emails stay here to be read in the back office.
+create table if not exists emails (
+  id text primary key,
+  org_id text not null references orgs(id),
+  to_email text not null,
+  subject text not null,
+  html text not null,
+  body_text text not null,
+  kind text not null,
+  order_id text,
+  status text not null default 'outbox' check (status in ('outbox','sent','failed')),
+  error text,
+  created_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+create index if not exists emails_created on emails (org_id, created_at);
+
+create table if not exists audit_log (
+  id text primary key,
+  org_id text not null,
+  actor text not null,
+  staff_id text,
+  action text not null,
+  entity text,
+  entity_id text,
+  detail jsonb,
+  at timestamptz not null default now()
+);
+create index if not exists audit_at on audit_log (org_id, at);
+
+create table if not exists rate_limits (
+  key text primary key,
+  count int not null,
+  window_start timestamptz not null
+);
+`
+
+/** makes sure every table exists. Safe to run on every start. */
+export async function migrate(db: Db): Promise<void> {
+  const known = await db.one<{ ok: boolean }>(sql`select to_regclass('meta') is not null as ok`)
+  if (known?.ok) {
+    const v = await db.one<{ value: number }>(sql`select value from meta where key = 'schema'`)
+    if (v && Number(v.value) === SCHEMA_VERSION) return
+  }
+  await db.exec(TABLES)
+  await db.run(sql`insert into meta (key, value) values ('schema', ${JSON.stringify(SCHEMA_VERSION)}::jsonb)
+                   on conflict (key) do update set value = excluded.value`)
+}

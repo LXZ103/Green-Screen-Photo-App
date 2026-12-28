@@ -1,0 +1,78 @@
+/* the box office: what selling, finding an order and the day's totals share */
+.staff-bo { display: flex; flex-direction: column; }
+/* tablets: nothing to press is under 44 px, the kit's smaller pieces included */
+.staff-bo .btn.small { min-height: 44px; }
+.staff-bo .btn.icon.small { width: 44px; }
+.staff-bo .seg button { min-height: 44px; padding: 0 18px; font-size: 15px; }
+.staff-bo .stepper button { width: 48px; height: 48px; }
+.staff-bo .input.small { min-height: 44px; }
+.staff-bo-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.staff-bo-run { flex: none; max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 14px; border-radius: 999px; background: var(--im-s2); font-size: 14px; font-weight: 600; }
+.staff-bo-main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 16px; }
+.staff-bo-h { font-size: 18px; }
+/* something to put right: said in plain type with a small dot, never in red */
+.staff-bo-problem { display: flex; align-items: baseline; gap: 8px; }
+.staff-bo-problem::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--im-bad); transform: translateY(-1px); }
+
+/* one of several, as large buttons: what is chosen is white */
+.staff-bo-dates { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.staff-bo-chip { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 60px; min-width: 96px; padding: 8px 18px; border: 0; border-radius: 18px; background: var(--im-s2); color: #fff; cursor: pointer; line-height: 1.15; text-align: left; -webkit-tap-highlight-color: transparent; transition: background .12s, transform .12s; }
+.staff-bo-chip .small { color: var(--im-t2); }
+.staff-bo-chip:active { transform: scale(.97); }
+.staff-bo-chip[aria-pressed='true'] { background: #fff; color: #000; }
+.staff-bo-chip[aria-pressed='true'] .small { color: rgba(0, 0, 0, .62); }
+.staff-bo-chip:disabled { opacity: .35; cursor: not-allowed; }
+@media (hover: hover) { .staff-bo-chip:not([aria-pressed='true']):not(:disabled):hover { background: var(--im-s3); } }
+.staff-bo-otherdate { display: flex; flex-direction: column; justify-content: center; gap: 2px; flex: 0 1 190px; min-width: 150px; color: var(--im-t2); }
+.staff-bo-otherdate .input { min-height: 44px; }
+.staff-bo-otherdate.on .input { border-color: #fff; }
+
+.staff-bo-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.staff-bo-slot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 68px; padding: 8px 6px; border: 0; border-radius: 18px; background: var(--im-s2); color: #fff; cursor: pointer; line-height: 1.15; -webkit-tap-highlight-color: transparent; transition: background .12s, transform .12s; }
+.staff-bo-slot:active { transform: scale(.97); }
+.staff-bo-slot-time { font-size: 19px; font-weight: 700; white-space: nowrap; }
+.staff-bo-slot-left { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--im-t2); white-space: nowrap; }
+.staff-bo-slot-left.low::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--im-warn); }
+.staff-bo-slot[aria-pressed='true'] { background: #fff; color: #000; }
+.staff-bo-slot[aria-pressed='true'] .staff-bo-slot-left { color: rgba(0, 0, 0, .62); }
+.staff-bo-slot:disabled { opacity: .35; cursor: not-allowed; }
+@media (hover: hover) { .staff-bo-slot:not([aria-pressed='true']):not(:disabled):hover { background: var(--im-s3); } }
+
+/* an order added up */
+.staff-bo-lines { display: flex; flex-direction: column; gap: 8px; transition: opacity .12s; }
+.staff-bo-line { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.staff-bo-line > :last-child { white-space: nowrap; text-align: right; }
+.staff-bo-rule { width: 100%; border: 0; border-top: 1px solid var(--im-line); margin: 4px 0; }
+.staff-bo-total { font-size: 20px; font-weight: 700; }
+
+/* facts in two columns: what it is, then what it says */
+.staff-bo-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; align-items: baseline; }
+.staff-bo-kv dt { color: var(--im-t3); font-size: 14px; }
+.staff-bo-kv dd { margin: 0; overflow-wrap: anywhere; }
+
+/* paper: black on white, on the page all the time and only shown when printing */
+.staff-bo-print { display: none; }
+@media print {
+  .staff-bo { display: block; }
+  .staff-bo-print { display: block; color: #000; font-size: 11pt; line-height: 1.35; }
+  .staff-bo-print h1 { font-size: 20pt; margin-bottom: 2pt; }
+  .staff-bo-print h2 { font-size: 13pt; margin: 14pt 0 4pt; }
+  .staff-bo-print-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24pt; padding-bottom: 10pt; margin-bottom: 12pt; border-bottom: 1.5pt solid #000; }
+  .staff-bo-print-order { text-align: right; white-space: nowrap; }
+  .staff-bo-print-tickets { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; margin-bottom: 10pt; }
+  .staff-bo-print-ticket { display: flex; gap: 12pt; align-items: center; padding: 10pt; border: 1pt solid #000; border-radius: 10pt; break-inside: avoid; }
+  .staff-bo-print-ticket .qr { flex: none; padding: 0; border-radius: 0; }
+  .staff-bo-print > .staff-bo-print-ticket { margin-bottom: 10pt; }
+  .staff-bo-print-label { font-size: 14pt; font-weight: 700; }
+  .staff-bo-print-voucher { padding: 14pt; border: 1pt solid #000; border-radius: 10pt; margin: 10pt 0; break-inside: avoid; }
+  .staff-bo-print-code { font-size: 20pt; font-weight: 700; margin: 6pt 0; }
+  .staff-bo-print p { margin: 0 0 2pt; }
+  .staff-bo-print .staff-bo-print-note { margin-top: 12pt; font-size: 9pt; }
+  .staff-bo-print table { width: 100%; border-collapse: collapse; margin: 0 0 12pt; }
+  .staff-bo-print th { text-align: left; font-size: 8.5pt; letter-spacing: .08em; text-transform: uppercase; font-weight: 600; padding: 4pt 6pt; border-bottom: 1pt solid #000; }
+  .staff-bo-print td { padding: 4pt 6pt; border-bottom: .5pt solid #999; }
+  .staff-bo-print tfoot td { font-weight: 700; border-bottom: 0; border-top: 1pt solid #000; }
+  .staff-bo-print .right { text-align: right; }
+  .staff-bo-print-sign { display: flex; gap: 32pt; margin-top: 28pt; }
+  .staff-bo-print-sign span { flex: 1; border-top: .75pt solid #000; padding-top: 4pt; font-size: 9pt; }
+}
