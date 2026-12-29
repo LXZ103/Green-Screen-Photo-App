@@ -27,6 +27,7 @@
 /* ─── top bar ─── */
 .st-bar { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px 0 18px; background: var(--im-sunk); border-bottom: 1px solid var(--im-line); }
 .st-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.st-brand > :not(.st-venue) { flex: none; } /* when it gets tight the venue's name gives way, not the home button or the logo */
 .st-venue { padding-left: 12px; border-left: 1px solid var(--im-line-2); color: var(--im-t2); font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22vw; }
 .st-lights { display: flex; align-items: center; gap: 2px; margin-right: auto; }
 .st-light { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--im-t2); font-size: 13px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; transition: background .12s, color .12s; }
@@ -431,14 +432,25 @@ html.demo-foot .kiosk { bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
 @keyframes st-up { from { opacity: 0; transform: translate(-50%, 4vmin); } to { opacity: 1; transform: translate(-50%, 0); } }
 .gd-flash { position: absolute; inset: 0; background: #fff; animation: st-flash .5s ease-out both; pointer-events: none; }
 
-/* ─── smaller laptops / tablets ─── */
-@media (max-width: 1180px) {
-  .st-app { font-size: 14px; }
+/* ─── the top bar with everything in it (home, ticket, the paper counter) fits at every width down to 900, the smallest window:
+   the lights give up their pictures first, then the venue its name, and last the lights show their pictures instead of their words ─── */
+@media (max-width: 1340px) {
+  .st-light .im-icon { display: none; }
+}
+@media (max-width: 1250px) {
   .st-venue { display: none; }
   .st-bar { padding-left: 14px; gap: 8px; }
   .st-light { padding: 0 8px; }
-  .st-light .im-icon { display: none; }
   .st-bar-btn { padding: 0 10px; font-size: 13.5px; }
+}
+@media (max-width: 1140px) {
+  .st-light .im-icon { display: block; }
+  .st-light span:not(.num) { display: none; }
+}
+
+/* ─── smaller laptops / tablets ─── */
+@media (max-width: 1180px) {
+  .st-app { font-size: 14px; }
   .st-cks { grid-template-columns: 1fr; }
   .st-side { width: 280px; padding: 12px; gap: 12px; }
   .st-li-text small { display: none; }

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { DoorBoard, DoorScan } from '../../../shared/api-door'
 import { clock, shortDate, tl } from '../../../shared/format'
-import { Button, Field, Loading, Segmented, TextInput } from '../../ui/kit'
+import { Button, Field, Loading, Segmented, TextInput, ToastText } from '../../ui/kit'
 import type { CameraState } from './camera'
 import { isAdmission, logWords, type Source, type Tone } from './words'
 
@@ -97,7 +97,7 @@ export function Answer({ shown, busy, onClose, onUndo }: { shown: Shown; busy: b
       <div className="staff-door-answer-main">
         <Mark tone={shown.tone} />
         <h2 className="staff-door-headline">{shown.headline}</h2>
-        {shown.sentence ? <p className="staff-door-sentence">{shown.sentence}</p> : null}
+        {shown.sentence ? <p className="staff-door-sentence"><ToastText text={shown.sentence} /></p> : null}
         {shown.details.length ? (
           <ul className="staff-door-details">
             {shown.details.map((d, i) => (
@@ -195,7 +195,7 @@ function Recent({ scans, board, myName, manager, onUndo }: { scans: DoorScan[]; 
         return (
           <li key={s.id} className="staff-door-scan-row" data-result={s.result}>
             <span className={`staff-door-dot ${words.tone}`} />
-            <span className="staff-door-scan-when num">{s.date === board.today ? clock(s.time, 'en') : shortDate(s.date, 'en')}</span>
+            <span className={`staff-door-scan-when ${s.date === board.today ? 'num' : ''}`}>{s.date === board.today ? clock(s.time, 'en') : shortDate(s.date, 'en')}</span>
             <span className="grow staff-door-scan-what">
               <span className="strong">{words.text}</span>
               {/* each piece stays whole when the line wraps; the dots between them are drawn by door.css */}
@@ -225,7 +225,7 @@ function Times({ board }: { board: DoorBoard }) {
   const row = (key: string, name: ReactNode, inside: number, booked: number | null, cls = '', isCurrent = false) => (
     <li key={key} className={`staff-door-time-row ${cls}`} data-current={isCurrent || undefined}>
       <span className="staff-door-time-name">{name}</span>
-      <span className="staff-door-bar">{booked ? <i style={{ width: `${Math.min(100, Math.round((inside / booked) * 100))}%` }} /> : null}</span>
+      {booked === null ? null : <span className="staff-door-bar">{booked ? <i style={{ width: `${Math.min(100, Math.round((inside / booked) * 100))}%` }} /> : null}</span>}
       <span className="num staff-door-time-num"><b>{inside}</b>{booked === null ? ' in' : ` / ${booked}`}</span>
     </li>
   )

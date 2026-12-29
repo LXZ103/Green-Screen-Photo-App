@@ -108,8 +108,8 @@ export function DatePick({ value, onChange, today, dates, min, max }: { value: s
 export function SlotGrid({ slots, value, onChange, need = 0, taken, most }: {
   slots: SlotView[]; value: string | null; onChange: (time: string) => void
   /** places wanted: a time with fewer cannot be chosen (the one already chosen stays, and the screen says what is wrong with it) */
-  need?: number
-  /** a time that is already this booking's own */
+  need?: number | ((time: string) => number)
+  /** a time that is already this booking's own: it can be chosen only while something would move there */
   taken?: string | null
   /** show this many to begin with, and the rest behind a button */
   most?: number
@@ -122,11 +122,13 @@ export function SlotGrid({ slots, value, onChange, need = 0, taken, most }: {
       <div className="staff-bo-slots" role="group" aria-label="entry time">
         {coming.slice(0, cut).map(s => {
           const full = s.state === 'sold_out' || s.state === 'closed'
-          const mine = taken === s.time
+          const want = typeof need === 'number' ? need : need(s.time)
+          const mine = taken === s.time && !want
+          const short = want > 0 && s.left < want
           return (
-            <button key={s.time} type="button" className="staff-bo-slot" aria-pressed={s.time === value} disabled={mine || full || (need > 0 && s.left < need && s.time !== value)} onClick={() => onChange(s.time)}>
+            <button key={s.time} type="button" className="staff-bo-slot" aria-pressed={s.time === value} disabled={mine || full || (short && s.time !== value)} onClick={() => onChange(s.time)}>
               <span className="staff-bo-slot-time num">{clock(s.time, 'en')}</span>
-              <span className={`staff-bo-slot-left ${s.state === 'low' && !mine ? 'low' : ''}`}>{mine ? 'booked now' : s.state === 'closed' ? 'closed' : s.left <= 0 ? 'full' : `${s.left} left`}</span>
+              <span className={`staff-bo-slot-left ${s.state === 'low' && !mine ? 'low' : ''}`}>{mine ? 'booked now' : s.state === 'closed' ? 'closed' : s.left <= 0 ? 'full' : taken === s.time && !short ? 'its own time' : `${s.left} left`}</span>
             </button>
           )
         })}
@@ -180,7 +182,7 @@ export function OrderPrint({ order, money }: { order: StaffOrder; money: Money }
         </div>
         <div className="staff-bo-print-order">
           <p>order <span className="mono">{v.number}</span></p>
-          <p>{money(v.pricing.total)} · {statusOf(v.status, v.refunded).words}</p>
+          <p className="num">{money(v.pricing.total)} · {statusOf(v.status, v.refunded).words}</p>
           {v.buyer.name ? <p className="keep">{v.buyer.name}</p> : null}
         </div>
       </header>
@@ -212,7 +214,7 @@ export function OrderPrint({ order, money }: { order: StaffOrder; money: Money }
       {v.packages.length ? <p>photos paid for: {v.packages.map(p => `${p.qty} × ${en(p.label)}`).join(', ')}{v.kind === 'tickets' ? '. the photo booth scans any of these tickets.' : ''}</p> : null}
       {v.voucher ? (
         <div className="staff-bo-print-voucher">
-          <p className="staff-bo-print-label">gift voucher · {money(v.voucher.initial)}</p>
+          <p className="staff-bo-print-label num">gift voucher · {money(v.voucher.initial)}</p>
           <p className="mono staff-bo-print-code">{v.voucher.code}</p>
           {v.voucher.recipient_name ? <p>for <span className="keep">{v.voucher.recipient_name}</span></p> : null}
           {v.voucher.message ? <p className="keep">“{v.voucher.message}”</p> : null}

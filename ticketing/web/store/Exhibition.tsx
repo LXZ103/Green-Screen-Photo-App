@@ -5,8 +5,8 @@ import { api } from '../lib/api'
 import { useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link } from '../lib/router'
-import { Badge, Failed, Icon, Loading } from '../ui/kit'
-import { ACCESS_ICON, BackLink, ComesWith, Fact, FromPrice, Message, Picture, tint, useErrorText, useTitle } from './parts'
+import { Badge, Failed, Icon } from '../ui/kit'
+import { ACCESS_ICON, BackLink, ComesWith, Example, Fact, FromPrice, Loading, Message, Num, Picture, tint, Title, useErrorText, useTitle } from './parts'
 
 const ORDER: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 const DAY_INDEX: Record<Weekday, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 }
@@ -30,7 +30,7 @@ const priceRange = (ty: TicketTypeView): [number, number] => {
 }
 
 export default function Exhibition({ slug }: { slug: string }) {
-  const { t, n, tl, money, date, time, locale, suggest } = useI18n()
+  const { t, tx, n, tl, money, date, time, locale, suggest } = useI18n()
   const errorText = useErrorText()
   const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
   const run = load.data
@@ -61,12 +61,13 @@ export default function Exhibition({ slug }: { slug: string }) {
             {run.state === 'ended' ? <Badge tone="off">{t('run.ended')}</Badge> : null}
             {!run.on_sale ? <Badge tone="off">{t('run.paused')}</Badge> : null}
           </div>
-          <h1>{run.name}</h1>
+          <Title>{run.name}</Title>
           <p className="store-hero-tag">{tl(run.tagline)}</p>
           <div className="store-facts">
             <Fact icon="pin">{run.venue.name} · {run.venue.city}</Fact>
             <Fact icon="calendar">{date(run.starts_on, 'medium')} – {date(run.ends_on, 'medium')}</Fact>
             <Fact icon="clock">{t('show.duration', { minutes: run.duration_minutes })}</Fact>
+            <Example run={run} />
           </div>
         </div>
       </section>
@@ -107,7 +108,7 @@ export default function Exhibition({ slug }: { slug: string }) {
                   return (
                     <div key={g.from} className={isToday ? 'today' : ''}>
                       <dt>{weekdayLong(DAY_INDEX[g.from], locale)}{g.to !== g.from ? ` – ${weekdayLong(DAY_INDEX[g.to], locale)}` : ''}</dt>
-                      <dd className="num">{g.hours.length ? g.hours.map(([a, b]) => `${time(a)} – ${time(b)}`).join(', ') : t('show.closed')}</dd>
+                      <dd className={g.hours.length ? 'num' : undefined}>{g.hours.length ? g.hours.map(([a, b]) => `${time(a)} – ${time(b)}`).join(', ') : t('show.closed')}</dd>
                     </div>
                   )
                 })}
@@ -149,11 +150,9 @@ export default function Exhibition({ slug }: { slug: string }) {
               })}
             </div>
             <p className="faint small">
-              {[
-                run.tickets.some(ty => ty.weekend_price != null || ty.peak_price != null) ? t('show.priceVaries') : '',
-                run.fee.display === 'added' && run.fee.per_ticket > 0 ? t('show.feeAdded', { fee: m(run.fee.per_ticket) }) : run.fee.per_ticket > 0 ? t('show.feeIncluded') : '',
-                run.tax.mode === 'added' ? t('show.taxAdded', { label: tl(run.tax.label), rate }) : run.tax.mode === 'included' ? t('show.taxIncluded', { label: tl(run.tax.label) }) : '',
-              ].filter(Boolean).join(' ')}
+              {run.tickets.some(ty => ty.weekend_price != null || ty.peak_price != null) ? <>{t('show.priceVaries')} </> : null}
+              {run.fee.per_ticket > 0 ? <>{run.fee.display === 'added' ? tx('show.feeAdded', { fee: <Num>{m(run.fee.per_ticket)}</Num> }) : t('show.feeIncluded')} </> : null}
+              {run.tax.mode === 'added' ? t('show.taxAdded', { label: tl(run.tax.label), rate }) : run.tax.mode === 'included' ? t('show.taxIncluded', { label: tl(run.tax.label) }) : null}
             </p>
           </section>
 
@@ -207,7 +206,7 @@ export default function Exhibition({ slug }: { slug: string }) {
                     <div className="grow">
                       <span className="strong">{tl(p.name)}</span>
                       <p className="muted small">{tl(p.description)}</p>
-                      <p className="faint small">{t('show.groupTerms', { price: m(p.price_per_head), min: p.min_size })}</p>
+                      <p className="faint small">{tx('show.groupTerms', { price: <Num>{m(p.price_per_head)}</Num>, min: p.min_size })}</p>
                     </div>
                   </div>
                 ))}

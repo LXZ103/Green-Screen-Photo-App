@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { L, Locale, Pricing } from '../../shared/api'
 import { clock, escapeHtml as h, longDate, tl } from '../../shared/format'
 import { formatMoney } from '../../shared/money'
@@ -5,37 +6,102 @@ import type { Config } from '../config'
 import { sql, type Db } from '../db/index'
 import { newId } from '../lib/ids'
 
-// Every email is written into the emails table first. In practice mode that is where it stays, to be read in the back office.
-// With a sending service set up, flushEmails hands the waiting ones over.
+// Every email is written into the emails table first. Without a sending service (EMAIL_PROVIDER) that is where it stays, to be read
+// in the back office, and setting one up later does not send it either. With one set up, flushEmails hands the waiting ones over.
 
-export interface Mail { to: string; subject: string; html: string; text: string; kind: string; order_id?: string | null }
+/** how long a request waits for the sending service, for all of its emails together: a guest who has just paid is waiting for the answer */
+const WAIT_MS = 2_000
+/** how many emails one request hands over, side by side */
+const AT_ONCE = 5
+/** an email being sent belongs to one request for this long. If that request was cut off, the email is simply waiting again afterwards. */
+const CLAIM_SEC = 3 * 60
+/** how long a refused email waits before it is tried again. When the last of these tries is refused too, it is marked failed. */
+const RETRY_SEC = [30, 5 * 60, 30 * 60, 2 * 3600]
+/** the service's answers that say this very email can never go out: trying it again would only hide that from staff */
+const NEVER = [400, 422]
+
+export interface Mail {
+  to: string; subject: string; html: string; text: string; kind: string; order_id?: string | null
+  /** stays in the back office and is never sent, whatever is set up */
+  keep?: boolean
+}
+
+/**
+ * emails m that staff should know about: refused for good, or refused at least once and waiting for the next try.
+ * Not any more when a newer one got through instead: about the same order, or a copy of the same email.
+ */
+export const REFUSED = sql`(m.status = 'failed' or (m.status = 'outbox' and m.error is not null))
+  and not exists (select 1 from emails n where n.org_id = m.org_id and n.kind = m.kind and n.status = 'sent' and n.created_at > m.created_at
+    and (n.order_id = m.order_id or (m.order_id is null and n.to_email = m.to_email and n.subject = m.subject)))`
 
 export async function queueEmail(db: Db, orgId: string, mail: Mail): Promise<string> {
   const id = newId('eml')
-  await db.run(sql`insert into emails (id, org_id, to_email, subject, html, body_text, kind, order_id)
-    values (${id}, ${orgId}, ${mail.to}, ${mail.subject}, ${mail.html}, ${mail.text}, ${mail.kind}, ${mail.order_id ?? null})`)
+  // due since the beginning of time: the next flushEmails either sends it or, without a sending service, marks it as kept
+  await db.run(sql`insert into emails (id, org_id, to_email, subject, html, body_text, kind, order_id, send_after)
+    values (${id}, ${orgId}, ${mail.to}, ${mail.subject}, ${mail.html}, ${mail.text}, ${mail.kind}, ${mail.order_id ?? null}, ${mail.keep ? null : new Date(0)})`)
   return id
 }
 
-/** sends what is waiting, when a sending service is set up; otherwise leaves everything in the outbox */
-export async function flushEmails(db: Db, config: Config): Promise<void> {
-  if (config.email.provider !== 'resend' || !config.email.resendKey) return
-  const waiting = await db.query<{ id: string; to_email: string; subject: string; html: string; body_text: string }>(
-    sql`select id, to_email, subject, html, body_text from emails where status = 'outbox' and created_at > now() - interval '1 day' order by created_at limit 20`)
-  for (const m of waiting) {
+const sends = (config: Config) => config.email.provider === 'resend' && !!config.email.resendKey
+
+/**
+ * Sends a handful of what is waiting, when a sending service is set up; otherwise everything stays in the outbox for good.
+ * An email is claimed before it is sent, so two requests that overlap never send the same one: send_after says when it may be handed
+ * over next, and until then nobody else takes it. This is the platform's one queue, so it is on purpose not narrowed to one company.
+ * Answers whether it is worth going on at once: there may be more waiting, and the service takes them.
+ */
+export async function flushEmails(db: Db, config: Config, now = new Date()): Promise<boolean> {
+  if (!sends(config)) {
+    await db.run(sql`update emails set send_after = null where status = 'outbox' and send_after is not null`)
+    return false
+  }
+  const later = (seconds: number) => new Date(now.getTime() + seconds * 1000)
+  // new emails before those that were refused, so a backlog never holds up the guest who has just paid
+  const mine = await db.query<{ id: string; to_email: string; subject: string; html: string; body_text: string; attempts: number }>(sql`
+    with due as (select id from emails where status = 'outbox' and send_after <= ${now} order by attempts, created_at limit ${AT_ONCE} for update skip locked)
+    update emails e set attempts = e.attempts + 1, send_after = ${later(CLAIM_SEC)} from due where e.id = due.id
+    returning e.id, e.to_email, e.subject, e.html, e.body_text, e.attempts`)
+  const signal = AbortSignal.timeout(WAIT_MS)
+  const went = await Promise.all(mine.map(async m => {
+    let never = false
     try {
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
-        headers: { authorization: `Bearer ${config.email.resendKey}`, 'content-type': 'application/json' },
+        // the email's own id goes along: when the answer to an earlier try got lost, the service sees that it has had this one
+        headers: { authorization: `Bearer ${config.email.resendKey}`, 'content-type': 'application/json', 'idempotency-key': m.id },
         body: JSON.stringify({ from: config.email.from, to: [m.to_email], subject: m.subject, html: m.html, text: m.body_text }),
-        signal: AbortSignal.timeout(8000),
+        signal,
       })
+      never = NEVER.includes(res.status)
       if (!res.ok) throw new Error(`the sending service answered ${res.status}`)
       await db.run(sql`update emails set status = 'sent', sent_at = now(), error = null where id = ${m.id}`)
+      return true
     } catch (e) {
-      await db.run(sql`update emails set status = 'failed', error = ${String((e as Error).message).slice(0, 300)} where id = ${m.id}`)
+      const why = signal.aborted ? 'the sending service did not answer in time' : String((e as Error).message).slice(0, 300)
+      const wait = never ? undefined : RETRY_SEC[m.attempts - 1]
+      await db.run(sql`update emails set error = ${why}, ${wait === undefined ? sql`status = 'failed'` : sql`send_after = ${later(wait)}`} where id = ${m.id} and status = 'outbox'`)
+      return false
     }
-  }
+  }))
+  return mine.length === AT_ONCE && went.includes(true)
+}
+
+/** sends all that is waiting, one handful a second (a sending service takes only so many), until nothing is left, none gets through or time is up */
+export async function sendWaiting(db: Db, config: Config, until: AbortSignal): Promise<void> {
+  while (!until.aborted && await flushEmails(db, config)) await sleep(1_000)
+}
+
+/**
+ * Sends what is waiting now, and again every minute for as long as the server runs: a refused email would otherwise wait until somebody
+ * else causes one, and after the last sale of the day that is the next morning. Answers what ends it.
+ */
+export function keepSending(db: Db, config: Config, everyMs = 60_000): () => Promise<void> {
+  const end = new AbortController()
+  let round: Promise<void> | null = null
+  const go = () => { round ??= sendWaiting(db, config, end.signal).catch(e => console.error('[emails]', e)).finally(() => { round = null }) }
+  go()
+  const timer = sends(config) ? setInterval(go, everyMs).unref() : undefined   // (without a sending service nothing is ever waiting)
+  return async () => { end.abort(); clearInterval(timer); await round }
 }
 
 // ---- words ----
@@ -69,16 +135,18 @@ const W = {
   refundS: { en: 'Your refund for', es: 'Tu reembolso de' },
   refundH: { en: 'We have refunded', es: 'Hemos reembolsado' },
   refundP: { en: 'It goes back the way you paid. Banks can take a few days to show it.', es: 'Vuelve por el mismo medio de pago. Los bancos pueden tardar unos días en mostrarlo.' },
+  cancelS: { en: 'Your cancelled tickets for', es: 'Tus entradas canceladas para' },
+  cancelH: { en: 'Tickets on your order have been cancelled', es: 'Se han cancelado entradas de tu pedido' },
   refundVoid: { en: 'The tickets on this order can no longer be used.', es: 'Las entradas de este pedido ya no se pueden usar.' },
   findS: { en: 'Your tickets', es: 'Tus entradas' },
   findH: { en: 'Here are your bookings', es: 'Estas son tus reservas' },
   findNone: { en: 'We found no bookings for this email address. Check the address you used when you booked.', es: 'No encontramos reservas con este correo. Comprueba la dirección que usaste al reservar.' },
   giftS: { en: 'A gift for you', es: 'Un regalo para ti' },
-  giftH: { en: 'has sent you a gift voucher', es: 'te ha enviado un vale regalo' },
-  giftCode: { en: 'Your voucher code', es: 'Tu código de vale' },
-  giftUse: { en: 'Enter it when you pay for tickets. Whatever you do not spend stays on the voucher.', es: 'Introdúcelo al pagar tus entradas. Lo que no gastes se queda en el vale.' },
-  giftReceiptS: { en: 'Your gift voucher is on its way', es: 'Tu vale regalo está en camino' },
-  giftReceiptH: { en: 'Your gift voucher has been sent to', es: 'Tu vale regalo se ha enviado a' },
+  giftH: { en: 'has sent you a gift voucher', es: 'te ha enviado una tarjeta de regalo' },
+  giftCode: { en: 'Your voucher code', es: 'El código de tu tarjeta de regalo' },
+  giftUse: { en: 'Enter it when you pay for tickets. Whatever you do not spend stays on the voucher.', es: 'Introdúcelo al pagar tus entradas. Lo que no gastes se queda en la tarjeta.' },
+  giftReceiptS: { en: 'Your gift voucher is ready', es: 'Tu tarjeta de regalo está lista' },
+  giftReceiptH: { en: 'Your gift voucher for', es: 'Tu tarjeta de regalo para' },
   groupS: { en: 'We have your group request', es: 'Hemos recibido tu solicitud de grupo' },
   groupH: { en: 'Thank you. We will reply within two working days.', es: 'Gracias. Te responderemos en dos días laborables.' },
   groupRef: { en: 'Your reference', es: 'Tu referencia' },
@@ -163,10 +231,12 @@ export function orderMoved(o: MailOrder, baseUrl: string, practice: boolean): Ma
 
 export function orderRefunded(o: MailOrder, amount: number, voided: boolean, baseUrl: string, practice: boolean): Mail {
   const L = o.locale
-  const money = formatMoney(amount, o.currency, L, o.country)
-  const body = `<p style="margin:0 0 8px">${h(t('order', L))} ${h(o.number)} · ${h(o.exhibition)}</p><p style="color:#666;font-size:14px">${h(t('refundP', L))}${voided ? ' ' + h(t('refundVoid', L)) : ''}</p>`
-  return { to: o.buyer_email!, kind: 'refund', subject: `${t('refundS', L)} ${o.exhibition} · ${o.number}`, text: `${t('refundH', L)} ${money}. ${t('refundP', L)}\n${baseUrl}/o/${o.token}`,
-    html: layout({ locale: L, practice, heading: `${h(t('refundH', L))} ${h(money)}`, body, button: { label: t('viewOrder', L), href: `${baseUrl}/o/${o.token}` } }) }
+  // tickets nobody paid for are only cancelled: no money is on its way then
+  const [subject, what] = amount > 0 ? [t('refundS', L), `${t('refundH', L)} ${formatMoney(amount, o.currency, L, o.country)}`] : [t('cancelS', L), t('cancelH', L)]
+  const then = [amount > 0 && t('refundP', L), voided && t('refundVoid', L)].filter(Boolean).join(' ')
+  const body = `<p style="margin:0 0 8px">${h(t('order', L))} ${h(o.number)} · ${h(o.exhibition)}</p><p style="color:#666;font-size:14px">${h(then)}</p>`
+  return { to: o.buyer_email!, kind: 'refund', subject: `${subject} ${o.exhibition} · ${o.number}`, text: `${[what, then].filter(Boolean).join('. ')}\n${baseUrl}/o/${o.token}`,
+    html: layout({ locale: L, practice, heading: h(what), body, button: { label: t('viewOrder', L), href: `${baseUrl}/o/${o.token}` } }) }
 }
 
 export function findTickets(to: string, locale: Locale, orders: { number: string; token: string; exhibition: string; visit_date: string | null }[], baseUrl: string, practice: boolean): Mail {

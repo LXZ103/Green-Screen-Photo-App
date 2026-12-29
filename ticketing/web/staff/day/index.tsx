@@ -73,12 +73,12 @@ function Figures({ t, money, practice }: { t: DayTotals; money: Money; practice:
         <div className="card staff-day-tile">
           <span className="eyebrow">money taken</span>
           <strong className="num">{money(t.money.net)}</strong>
-          <span className="small muted">{money(t.money.in)} in{t.money.refunds ? ` · ${money(t.money.refunds)} given back` : ''}</span>
+          <span className="small muted num">{money(t.money.in)} in{t.money.refunds ? ` · ${money(t.money.refunds)} given back` : ''}</span>
         </div>
         <div className="card staff-day-tile">
           <span className="eyebrow">cash to count</span>
           <strong className="num">{money(cash?.net ?? 0)}</strong>
-          <span className="small muted">{money(cash?.in ?? 0)} in{cash?.refunds ? ` · ${money(cash.refunds)} handed back` : ''}</span>
+          <span className="small muted num">{money(cash?.in ?? 0)} in{cash?.refunds ? ` · ${money(cash.refunds)} handed back` : ''}</span>
         </div>
         <div className="card staff-day-tile">
           <span className="eyebrow">orders</span>
@@ -178,13 +178,13 @@ function DayPrint({ t, money, run, venue, by, practice }: { t: DayTotals; money:
       <table>
         <thead><tr><th>way</th><th className="right">payments</th><th className="right">in</th><th className="right">given back</th><th className="right">left</th></tr></thead>
         <tbody>
-          {ways.map(w => <tr key={w.provider}><td>{wayWords(w.provider)}</td><td className="right">{w.in_count}</td><td className="right">{money(w.in)}</td><td className="right">{money(w.refunds)}</td><td className="right">{money(w.net)}</td></tr>)}
+          {ways.map(w => <tr key={w.provider}><td>{wayWords(w.provider)}</td><td className="right">{w.in_count}</td><td className="right num">{money(w.in)}</td><td className="right num">{money(w.refunds)}</td><td className="right num">{money(w.net)}</td></tr>)}
         </tbody>
         <tfoot>
-          <tr><td>money taken</td><td /><td className="right">{money(t.money.in)}</td><td className="right">{money(t.money.refunds)}</td><td className="right">{money(t.money.net)}</td></tr>
+          <tr><td>money taken</td><td /><td className="right num">{money(t.money.in)}</td><td className="right num">{money(t.money.refunds)}</td><td className="right num">{money(t.money.net)}</td></tr>
         </tfoot>
       </table>
-      <p>cash to count: <strong>{money(cash?.net ?? 0)}</strong> · counted: ______________ · difference: ______________</p>
+      <p>cash to count: <strong className="num">{money(cash?.net ?? 0)}</strong> · counted: ______________ · difference: ______________</p>
 
       <h2>sold</h2>
       <p>{t.orders} {t.orders === 1 ? 'order' : 'orders'} · {soldWords(t)}</p>
@@ -197,16 +197,16 @@ function DayPrint({ t, money, run, venue, by, practice }: { t: DayTotals; money:
       {t.channels.length ? (
         <table>
           <thead><tr><th>place</th><th className="right">orders</th><th className="right">tickets</th><th className="right">value</th></tr></thead>
-          <tbody>{t.channels.map(c => <tr key={c.channel}><td>{channelWords(c.channel)}</td><td className="right">{c.orders}</td><td className="right">{c.tickets}</td><td className="right">{money(c.value)}</td></tr>)}</tbody>
+          <tbody>{t.channels.map(c => <tr key={c.channel}><td>{channelWords(c.channel)}</td><td className="right">{c.orders}</td><td className="right">{c.tickets}</td><td className="right num">{money(c.value)}</td></tr>)}</tbody>
         </table>
       ) : null}
       {t.addons.length ? (
         <table>
           <thead><tr><th>extra</th><th className="right">sold</th><th className="right">value</th></tr></thead>
-          <tbody>{t.addons.map((a, i) => <tr key={i}><td>{en(a.name)}</td><td className="right">{a.qty}</td><td className="right">{money(a.value)}</td></tr>)}</tbody>
+          <tbody>{t.addons.map((a, i) => <tr key={i}><td>{en(a.name)}</td><td className="right">{a.qty}</td><td className="right num">{money(a.value)}</td></tr>)}</tbody>
         </table>
       ) : null}
-      {t.vouchers_sold.count ? <p>gift vouchers sold: {t.vouchers_sold.count} · {money(t.vouchers_sold.value)}</p> : null}
+      {t.vouchers_sold.count ? <p className="num">gift vouchers sold: {t.vouchers_sold.count} · {money(t.vouchers_sold.value)}</p> : null}
 
       <p className="staff-bo-print-note">the venue's own day, {at(t.from, t.timezone)} to {at(t.to, t.timezone)} ({t.timezone}). money counts on the day it changed hands; orders and tickets on the day they were paid for.{practice ? ' practice mode: none of this is real money.' : ''}</p>
       <div className="staff-bo-print-sign"><span>counted by</span><span>checked by</span></div>

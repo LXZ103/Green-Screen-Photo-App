@@ -3,7 +3,7 @@ import { api } from '../lib/api'
 import { useLoad } from '../lib/hooks'
 import { LocaleProvider, useI18n } from '../lib/i18n'
 import { Link, matchPath, usePath } from '../lib/router'
-import { Icon, Wordmark } from '../ui/kit'
+import { Icon, Safely, Wordmark } from '../ui/kit'
 import Book from './Book'
 import Exhibition from './Exhibition'
 import Find from './Find'
@@ -11,7 +11,7 @@ import { Gift, GiftBuy } from './Gift'
 import Groups from './Groups'
 import Home from './Home'
 import Order from './Order'
-import { Message, StoreConfig, useTitle } from './parts'
+import { Message, StoreConfig, useNewScreen, useTitle } from './parts'
 import Ticket from './Ticket'
 import './store.css'
 
@@ -31,16 +31,17 @@ function Shell() {
   const path = usePath()
   const { t } = useI18n()
   const config = useLoad(() => api.get<PublicConfig>('/api/config'), [])
-  const value = config.data ?? { org: '', practice: true, hold_minutes: 10 }
+  const value = config.data ?? { org: '', practice: true, mail: false, hold_minutes: 10 }
+  useNewScreen(path, true)
   // a ticket is shown on its own, with nothing around it to press by mistake at the door
   const bare = !!matchPath('/t/:code', path)
   return (
     <StoreConfig.Provider value={value}>
       <div className="store">
         <a className="store-skip" href="#content">{t('nav.skip')}</a>
-        {config.data?.practice ? <div className="practice no-print"><b>{t('practice.title')}</b> · {t('practice.text')}</div> : null}
+        {config.data?.practice ? <div className="practice no-print"><b>{t('practice.title')}</b> · {t(config.data.mail ? 'practice.text' : 'practice.textNoMail')}</div> : null}
         {bare ? null : <Header />}
-        <main id="content" key={path} className="store-main">{page(path)}</main>
+        <main id="content" key={path} className="store-main"><Safely instead={<Broken />}>{page(path)}</Safely></main>
         {bare ? null : <Footer practice={value.practice} />}
       </div>
     </StoreConfig.Provider>
@@ -96,6 +97,12 @@ function Footer({ practice }: { practice: boolean }) {
       </div>
     </footer>
   )
+}
+
+/** a page that could not be drawn: say so and offer the way home, instead of nothing at all */
+function Broken() {
+  const { t } = useI18n()
+  return <Message icon="info" title={t('err.server')}><Link to="/" className="btn">{t('missing.home')}</Link></Message>
 }
 
 function NotFound() {

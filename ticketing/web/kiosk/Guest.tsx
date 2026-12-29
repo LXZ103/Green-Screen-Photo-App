@@ -7,7 +7,7 @@ import { useQuiet } from './lock'
 import { Frame, KButton, Over, Total, type Step } from './parts'
 import { DONE_CLEARS, Done, EmailStep, Extras, OneMoment, Pay, Welcome, When, Who, type Reopens } from './steps'
 import { likelyOpenDates, venueClock } from './time'
-import { leftFor, offerFor, partyOf, type Basket, type Choice } from './today'
+import { leftFor, offerFor, partyOf, type Basket, type Choice, type Closed, type Nothing } from './today'
 import { wordsFor, type Word } from './words'
 
 // A kiosk in guest mode. Guest loads what the kiosk sells and keeps it fresh; Visit is one guest, from "touch to begin" to "done".
@@ -34,13 +34,15 @@ type Shared = {
   paused: boolean
   /** is the kiosk's key still good? closed = it is not, and the kiosk has already left guest mode. offline = no answer. */
   check: () => Promise<'ok' | 'closed' | 'offline'>
-  onClosed: () => void
+  onClosed: (why: Closed) => void
+  /** there is nothing to sell today, and why; null as soon as there is */
+  onShut: (why: Nothing | null) => void
   /** the server cannot be reached and there is nothing useful to show */
   onTrouble: () => void
 }
 
 export function Guest(shared: Shared) {
-  const { rules, onClosed, onTrouble } = shared
+  const { rules, onClosed, onShut, onTrouble } = shared
   const [data, setData] = useState<Fresh | null>(null)
   const [reopens, setReopens] = useState<Reopens | null>(null)
   const [guest, setGuest] = useState(1)
@@ -56,7 +58,7 @@ export function Guest(shared: Shared) {
       if (mine === turn.current) { have.current = true; setData({ run, day }) }
       return { run, day }
     } catch (e) {
-      if (e instanceof ApiFailure && [401, 403, 404].includes(e.status)) onClosed()   // the exhibition was taken down, or this kiosk was switched off
+      if (e instanceof ApiFailure && [401, 403, 404].includes(e.status)) onClosed(e.status === 404 ? 'run' : 'key')   // the exhibition was taken down, or this kiosk was switched off
       else if (!have.current) onTrouble()                             // nothing to show yet
       return null                                                     // otherwise a blip: keep what is on the screen
     }
@@ -71,6 +73,7 @@ export function Guest(shared: Shared) {
   // when nothing can be bought today, find out when the doors next open: the weekly hours say which days to ask the server about
   const run = data?.run
   const shut = run && data ? offerFor(run, data.day, rules, venueClock(run.venue.timezone, Date.now() + shared.skew).minutes, 1).nothing : null
+  useEffect(() => onShut(shut), [shut, onShut])
   const today = run?.today
   useEffect(() => {
     if (!run || !shut || shut === 'ended' || shut === 'paused') { setReopens(null); return }
@@ -231,11 +234,11 @@ function Visit({ run, day, rules, practice, skew, paused, reopens, check, refres
     const f = e instanceof ApiFailure ? e : null
     if (!f || f.status === 0) return setProblem('err.offline')
     if (f.status === 429) return setProblem('err.slow')
-    if (f.status === 501) return onClosed()                       // no way to take a card here: the kiosk cannot sell
-    if (f.status === 401 || f.status === 403) return onClosed()   // the key was switched off, or this kiosk no longer sells this exhibition
+    if (f.status === 501 || f.code === 'no_payments') return onClosed('card')   // no way to take a card here: the kiosk cannot sell
+    if (f.status === 401 || f.status === 403) return onClosed('key')   // the key was switched off, or this kiosk no longer sells this exhibition
     if (f.code === 'sold_out') return backToWhen('pay.gone')
     if (f.code === 'past') return backToWhen('pay.past')
-    if (f.code === 'hold_expired' || (paying && f.status === 409)) return backToWhen('pay.expired')
+    if (f.code === 'hold_expired' || (paying && f.status === 409 && f.code !== 'not_on_sale')) return backToWhen('pay.expired')
     // only an address the guest typed can be the address that is wrong
     if (!paying && address && f.fields && Object.keys(f.fields).some(k => k.includes('email'))) { setBadEmail(true); return setStep('email') }
     if (f.status === 409 || f.status === 400) return backToWhen('pay.changed')
@@ -272,7 +275,7 @@ function Visit({ run, day, rules, practice, skew, paused, reopens, check, refres
       if (made.channel !== 'kiosk') {
         // the key was switched off between the check and the order: this is not a kiosk sale, so it is not a sale at all
         void api.post(`/api/orders/${made.token}/cancel`).catch(() => {})
-        return onClosed()
+        return onClosed('key')
       }
       pending.current = made.status === 'pending' ? made.token : null
       setOrder(made); setDeclined(false); setNotice(null); setResume(false)
@@ -373,7 +376,7 @@ function Visit({ run, day, rules, practice, skew, paused, reopens, check, refres
           <KButton variant="primary" big icon="check" onClick={onOver}>{w.t('done.button')}</KButton>
         </>
       }>
-        <Done w={w} run={run} order={order} emailed={emailed} />
+        <Done w={w} run={run} order={order} emailed={order.mailed ? emailed : null} />
       </Frame>
     )
   } else {

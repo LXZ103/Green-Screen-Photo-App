@@ -1,7 +1,7 @@
 // imagination station in the staff console: the ticket key, and when a prepaid package may be used for a photo.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { actionForKey, PREPAID_BLOCK, prepaidBlock, prepaidLink, withPackage } from '../../src/renderer/staff/staffLogic'
-import type { TicketLookup, TicketPackage } from '../../src/shared/tickets'
+import { normalizeTicketCode, SCANNER_GAP_MS, scannerKeys, type TicketLookup, type TicketPackage } from '../../src/shared/tickets'
 
 const pack = (o: Partial<TicketPackage> = {}): TicketPackage => ({ id: 'ent_1', label: 'family photo pack', prints: 2, digital: true, qty: 3, used: 1, remaining: 2, ...o })
 const paid = { status: 'paid' as const }
@@ -21,6 +21,27 @@ describe('the ticket key', () => {
     expect(actionForKey('p', ' ', false)).toEqual({ type: 'print' }); expect(actionForKey('t', ' ', false)).toEqual({ type: 'today' })
     expect(actionForKey('b', ' ', false)).toEqual({ type: 'check' }); expect(actionForKey('f', ' ', false)).toEqual({ type: 'focusSearch' })
     expect(actionForKey('j', ' ', false)).toBeNull(); expect(actionForKey('l', ' ', false)).toBeNull()
+  })
+})
+
+describe('a ticket scanned while the ticket panel is closed', () => {
+  // the way StaffApp wires it: what a person presses goes to the shortcuts, what a scanner types goes to the ticket panel
+  const type = (keys: string[], gap: number) => {
+    vi.useFakeTimers()
+    const did: string[] = [], lookups: (string | null)[] = []
+    const shortcut = (key: string) => { const a = actionForKey(key, ' ', false); if (a) did.push(a.type) }
+    const scanner = scannerKeys({ person: shortcut, scan: t => lookups.push(normalizeTicketCode(t)) })
+    keys.forEach((k, i) => { vi.advanceTimersByTime(gap); if (!scanner.press(k, i * gap)) shortcut(k) })
+    vi.advanceTimersByTime(1000); vi.useRealTimers()
+    return { did, lookups }
+  }
+  it('prints nothing, retakes nothing, opens nothing else: it is one lookup of its code', () => {
+    const link = 'https://tickets.example.com/t/7K4QM9XWDHB2NCVZ'
+    expect(type([...link, 'Enter'], 8)).toEqual({ did: [], lookups: ['7K4QM9XWDHB2NCVZ'] })
+    expect(type([...'https://tickets.example.com/o/0123456789abcdef0123456789abcdef', 'Enter'], 20)).toEqual({ did: [], lookups: ['0123456789abcdef0123456789abcdef'] })
+    expect(type([...'7K4Q-9XWD', 'Enter'], 8)).toEqual({ did: [], lookups: ['7K4Q-9XWD'] })
+    // the same letters from a person are the shortcuts they always were
+    expect(type(['p', 'r', 't', 'k', '1', ' '], SCANNER_GAP_MS * 3)).toEqual({ did: ['print', 'retake', 'today', 'ticket', 'scene', 'capture'], lookups: [] })
   })
 })
 

@@ -3,8 +3,8 @@ import type { AdminRun, AdminRunRow, RunStatus } from '../../../shared/api-admin
 import { RUN_STATUSES } from '../../../shared/api-admin'
 import { api } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
-import { Link, navigate } from '../../lib/router'
-import { Icon, Segmented, TextInput } from '../../ui/kit'
+import { Link, matchPath, navigate } from '../../lib/router'
+import { Badge, Icon, Segmented, TextInput } from '../../ui/kit'
 import { Empty, MainButton, Page, Tabs, Waiting } from '../parts/parts'
 import { dayYear, plural, RUN_STATUS, Status } from '../parts/words'
 import type { AdminPageProps } from '../types'
@@ -17,7 +17,7 @@ import RunTickets from './run-tickets'
 
 /** /admin/runs is the list · /admin/runs/new a new run · /admin/runs/<id> one run, with its tickets, add-ons, programmes, promo codes and capacity behind tabs */
 export default function Runs({ rest }: AdminPageProps) {
-  const [first, second] = rest.split('/').filter(Boolean)
+  const first = matchPath('/:first/*', rest)?.first
   if (!first) return <RunList />
   if (first === 'new') {
     return (
@@ -26,9 +26,11 @@ export default function Runs({ rest }: AdminPageProps) {
       </Page>
     )
   }
-  return <RunPage key={first} id={decodeURIComponent(first)} tab={second ?? ''} />
+  return <RunPage key={first} id={first} tab={matchPath('/:first/:tab/*', rest)?.tab ?? ''} />
 }
 
+/** an invented exhibition says so itself, in practice mode or not */
+const Example = ({ of: r }: { of: { is_example: boolean } }) => (r.is_example ? <Badge line>example</Badge> : null)
 const STATE: Record<AdminRunRow['state'], string> = { soon: 'not started yet', open: 'running now', ended: 'dates are over' }
 
 function RunList() {
@@ -59,7 +61,7 @@ function RunList() {
                       <tr key={r.id} className="click" onClick={() => navigate(`/admin/runs/${r.id}`)}>
                         <td>
                           <div className="bo-two-line">
-                            <Link to={`/admin/runs/${r.id}`} className="strong" onClick={e => e.stopPropagation()}>{r.exhibition}</Link>
+                            <span className="row wrapping" style={{ gap: 8 }}><Link to={`/admin/runs/${r.id}`} className="strong" onClick={e => e.stopPropagation()}>{r.exhibition}</Link><Example of={r} /></span>
                             <small className="mono">{r.slug}</small>
                           </div>
                         </td>
@@ -93,7 +95,7 @@ function RunPage({ id, tab }: { id: string; tab: string }) {
   return (
     <Waiting of={run}>{r => (
       <Page crumb={{ to: '/admin/runs', label: 'runs' }} title={r.exhibition}
-        sub={<span className="row wrapping" style={{ gap: 10 }}><Status of={RUN_STATUS[r.status]} /><span>{r.venue}, {r.city} · {dayYear(r.starts_on)} to {dayYear(r.ends_on)}</span></span>}
+        sub={<span className="row wrapping" style={{ gap: 10 }}><Status of={RUN_STATUS[r.status]} /><Example of={r} /><span>{r.venue}, {r.city} · {dayYear(r.starts_on)} to {dayYear(r.ends_on)}</span></span>}
         actions={r.status === 'draft' ? null : <a className="btn small ghost" href={`/e/${r.slug}`} target="_blank" rel="noreferrer"><Icon name="globe" size={18} />its page in the store</a>}>
         <Tabs tabs={TABS.map(t => ({ to: t.key ? `${base}/${t.key}` : base, label: t.label }))} current={TABS.some(t => t.key === tab) ? (tab ? `${base}/${tab}` : base) : ''} />
         {tab === '' ? <RunForm key={r.id} run={r} onSaved={run.set} />

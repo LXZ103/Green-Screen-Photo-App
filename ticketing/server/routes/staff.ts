@@ -63,11 +63,15 @@ const zRefund = (reason: z.ZodType<string>) => z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('amount'), amount: zMoney.min(1, 'say how much to give back'), reason }),
 ])
 
-/** what the order rules need to price a sale; with no tickets the kind of ticket does not matter */
+/** what the order rules need to price a sale; with no tickets the kind of ticket does not matter, and a date or time that says nothing is left out */
 function itemsOf(run: { slug: string }, input: z.infer<typeof zItems>) {
   const hasTickets = input.tickets.some(t => t.qty > 0)
   if (hasTickets && !input.access) throw bad('access_needed', 'say which kind of ticket: timed, day or open')
-  return { run: run.slug, access: input.access ?? 'timed' as const, date: input.date, time: input.time, tickets: input.tickets, addons: input.addons, promo: input.promo || undefined }
+  const access = input.access ?? 'timed' as const
+  return {
+    run: run.slug, access, date: hasTickets && access !== 'open' ? input.date : undefined, time: hasTickets && access === 'timed' ? input.time : undefined,
+    tickets: input.tickets, addons: input.addons, promo: input.promo || undefined,
+  }
 }
 
 /** checks the ways of paying make sense together, and that free of charge comes from a manager */
@@ -95,7 +99,7 @@ export const staffRoutes: Route[] = [
     const input = await c.body(zItems.extend({ vouchers: z.array(z.string().trim().min(4).max(40)).max(5).default([]) }))
     const run = await runById(c.db, c.orgId, input.run_id)
     const q = await buildQuote(c.db, run, itemsOf(run, input), { channel: 'box_office', now: c.now })
-    return { pricing: q.pricing, promo_problem: q.promo_problem, ...(await voucherCover(c.db, c.orgId, input.vouchers, run.currency, q.pricing.total, c.now)) }
+    return { pricing: q.pricing, promo_problem: q.promo_problem, ...(await voucherCover(c.db, c.orgId, input.vouchers, run.currency, q.pricing.total, c.now, c.config.practice)) }
   }),
 
   route('POST', '/api/staff/sales', 'box_office', async (c): Promise<SaleDone> => {
@@ -106,7 +110,7 @@ export const staffRoutes: Route[] = [
     const items = itemsOf(run, input)
     const sold = await sellNow(c.db,
       tx => createOrder(tx, run, { ...items, buyer: { name: input.buyer?.name || undefined, email: input.buyer?.email || undefined }, locale: input.locale ?? run.locale }, { ...who, channel: 'box_office' }),
-      input.tenders, { ...who, orgId: c.orgId, expectTotal: input.expect_total, key: input.key })
+      input.tenders, { ...who, orgId: c.orgId, asked: input, expectTotal: input.expect_total, key: input.key })
     await flushEmails(c.db, c.config)
     return { order: await show(c, sold.order), change: sold.change, repeat: sold.repeat }
   }),
@@ -127,14 +131,14 @@ export const staffRoutes: Route[] = [
         amount: input.amount, buyer: { name: input.buyer?.name || '', email }, locale: input.locale ?? run.locale,
         recipient_name: input.recipient_name || '', recipient_email: input.recipient_email || email, message: input.message || undefined,
       }, { ...who, channel: 'box_office' }),
-      input.tenders, { ...who, orgId: c.orgId, key: input.key })
+      input.tenders, { ...who, orgId: c.orgId, asked: input, expectTotal: input.amount, key: input.key })
     await flushEmails(c.db, c.config)
     return { order: await show(c, sold.order), change: sold.change, repeat: sold.repeat }
   }),
 
   route('POST', '/api/staff/vouchers/check', 'box_office', async (c): Promise<VoucherCheck> => {
     const input = await c.body(z.object({ code: z.string().trim().min(4).max(40), currency: z.string().length(3).optional() }))
-    const v = await usableVoucher(c.db, c.orgId, input.code, input.currency ?? null, c.now)
+    const v = await usableVoucher(c.db, c.orgId, input.code, input.currency ?? null, c.now, false, c.config.practice)
     return { code: v.code, balance: v.balance, currency: v.currency, expires_on: v.expires_on }
   }, { name: 'voucher_check', max: 120, windowSec: 600 }),
 
@@ -146,7 +150,7 @@ export const staffRoutes: Route[] = [
       q: z.string().max(300).optional(), run_id: zId.optional(), date: zDay.optional(),
       status: z.enum(['pending', 'paid', 'cancelled', 'expired', 'refunded']).optional(),
     }))
-    const rows = await searchOrders(c.db, c.orgId, input, 51)
+    const rows = await searchOrders(c.db, c.orgId, input, c.config.practice, 51)
     return { orders: rows.slice(0, 50), more: rows.length > 50 }
   }),
 
@@ -167,10 +171,10 @@ export const staffRoutes: Route[] = [
   }),
 
   route('POST', '/api/staff/orders/:id/refund', 'box_office', async (c): Promise<RefundDone> => {
-    const input = await c.body(zRefund(zReason))
+    const { key, ...input } = await c.body(zRefund(zReason).and(z.object({ key: zKey.optional() })))
     await mustMayRefund(c)
     const order = await orderById(c.db, c.orgId, c.params.id)
-    const plan = await refund(c.db, order, input, acting(c), true)
+    const plan = await refund(c.db, order, input, { ...acting(c), key }, true)
     await flushEmails(c.db, c.config)
     return { plan, order: await show(c, await orderById(c.db, c.orgId, order.id)) }
   }),
@@ -203,6 +207,6 @@ export const staffRoutes: Route[] = [
     const date = zDay.optional().safeParse(c.query('date') || undefined)
     if (!date.success) throw bad('invalid', 'use a date like 2027-01-15')
     const run = await runById(c.db, c.orgId, c.params.id)
-    return dayTotals(c.db, run, date.data ?? todayIn(run.timezone, c.now))
+    return dayTotals(c.db, run, date.data ?? todayIn(run.timezone, c.now), c.config.practice)
   }),
 ]

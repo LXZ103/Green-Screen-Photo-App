@@ -518,6 +518,156 @@ describe('refunds', () => {
     expect((await balanceOf(w, code)).data.balance).toBe(2500)
   })
 
+  it('gives back for a chosen ticket what was paid for that ticket: its part of a promo code, its fee and its tax, and nothing of an extra', async () => {
+    const free = await w.api('POST', `/api/admin/runs/${w.runId}/promos`, { code: 'FREE', label: { en: 'Free', es: 'Gratis' }, kind: 'percent', value: 100, max_uses: null, starts_on: null, ends_on: null, scope: 'run', active: true })
+    expect(free.status).toBe(200)
+    const photo = [{ id: w.ids.photo, qty: 1 }]
+    const both = async (o: StaffOrder) => (await giveBack(w.api, o.id, { kind: 'tickets', ticket_ids: o.tickets.map(t => t.id), reason: 'could not come' })).data as RefundDone
+
+    // the tickets were free, the photo was not (12.00 + 1.20 tax): nothing goes back and the photo can still be taken
+    const a = await sold(w.api, w, { addons: photo, promo: 'FREE', tenders: [cash(1320)] })
+    const nothing = await both(a.order)
+    expect(nothing.plan).toMatchObject({ amount: 0, places: 2, photos: 0, closes: false, refundable_after: 1320 })
+    expect(nothing.order.view).toMatchObject({ status: 'paid', refunded: 0, packages: [{ qty: 1, used: 0 }] })
+
+    // ten per cent off 40.00, with 3.60 tax: 39.60. The photo's 13.20 stays
+    const b = await sold(w.api, w, { addons: photo, promo: 'TEST10', time: '12:00', tenders: [cash(5280)] })
+    expect((await both(b.order)).plan).toMatchObject({ amount: 3960, closes: false, refundable_after: 1320 })
+
+    // bought online the booking fee goes back with its ticket: an adult is (20.00 + 2.00) + 10%, a child (10.00 + 2.00) + 10%
+    const made = (await w.api('POST', '/api/orders', { run: w.slug, access: 'timed', date: DAY, time: '13:00', tickets: [{ id: w.ids.adult, qty: 1 }, { id: w.ids.child, qty: 1 }], addons: photo, buyer: { name: 'Example Guest', email: 'guest@example.com' }, locale: 'en' }, { cookie: '' })).data
+    const paid = (await w.api('POST', `/api/orders/${made.token}/pay`, { outcome: 'approve' }, { cookie: '' })).data
+    expect(paid.paid).toBe(5060)
+    const c = await orderOf(w.api, (await search(w, { q: paid.number })).orders[0].id)
+    const [adult, child] = ['Adult', 'Child'].map(name => c.tickets.find(t => t.label.en === name)!)
+    expect((await giveBack(w.api, c.id, { kind: 'tickets', ticket_ids: [child.id], reason: 'could not come' })).data.plan).toMatchObject({ amount: 1320, refundable_after: 3740 })
+    expect((await giveBack(w.api, c.id, { kind: 'tickets', ticket_ids: [adult.id], reason: 'could not come' })).data.plan).toMatchObject({ amount: 2420, closes: false, refundable_after: 1320 })
+    // the whole order gives back the photo too
+    expect((await giveBack(w.api, c.id, { kind: 'full', reason: 'could not come' })).data.plan).toMatchObject({ amount: 1320, photos: 1, closes: true, refundable_after: 0 })
+  })
+
+  it('closes the order with its last ticket, however the total divides', async () => {
+    await w.api('POST', `/api/admin/runs/${w.runId}/promos`, { code: 'ONEOFF', label: { en: 'One off', es: 'Uno menos' }, kind: 'amount', value: 100, max_uses: null, starts_on: null, ends_on: null, scope: 'run', active: true })
+    // three adults, 1.00 off: 59.00 + 5.90 tax = 64.90, which does not divide by three
+    const a = await sold(w.api, w, { tickets: adults(w, 3), promo: 'ONEOFF', tenders: [cash(6490)] })
+    const back: RefundDone[] = []
+    for (const t of a.order.tickets) back.push((await giveBack(w.api, a.order.id, { kind: 'tickets', ticket_ids: [t.id], reason: 'could not come' })).data)
+    expect(back.map(b => b.plan.amount)).toEqual([2163, 2163, 2164])
+    expect(back[2].plan).toMatchObject({ closes: true, refundable_after: 0 })
+    expect(back[2].order.view).toMatchObject({ status: 'refunded', paid: 6490, refunded: 6490 })
+  })
+
+  /** a voucher as it stands, with what its own history adds up to */
+  const voucherNow = (w: World, code: string) => w.db.one<{ status: string; balance: number; history: number }>(sql`
+    select v.status, v.balance, (select sum(case x.kind when 'spend' then -x.amount else x.amount end) from voucher_tx x where x.voucher_id = v.id)::int as history from vouchers v where v.code = ${code}`)
+  const sellVoucher = async (w: World) => (await w.api('POST', '/api/staff/voucher-sales', { run_id: w.runId, amount: 5000, tenders: [cash(5000)] })).data as SaleDone
+
+  it('takes what goes back on a gift voucher order off the voucher, and never gives back more than is still on it', async () => {
+    const a = await sellVoucher(w), code = a.order.view.voucher!.code
+    const some = await giveBack(w.api, a.order.id, { kind: 'amount', amount: 1000, reason: 'a small apology' })
+    expect(some.data.plan).toMatchObject({ amount: 1000, closes: false, refundable_after: 4000 })
+    expect(await voucherNow(w, code)).toEqual({ status: 'active', balance: 4000, history: 4000 })
+
+    // 22.00 of it buys a ticket: 18.00 can still go back, and no more
+    await sold(w.api, w, { tickets: adults(w, 1), tenders: [{ type: 'voucher', code }] })
+    expect((await orderOf(w.api, a.order.id)).refundable).toBe(1800)
+    for (const ask of [{ kind: 'amount', amount: 1801 }, { kind: 'amount', amount: 4000 }, { kind: 'full' }]) {
+      const no = await giveBack(w.api, a.order.id, { ...ask, reason: 'wants the money back' })
+      expect([no.status, no.data.error?.code], JSON.stringify(ask)).toEqual([409, 'voucher_spent'])
+    }
+    const rest = await giveBack(w.api, a.order.id, { kind: 'amount', amount: 1800, reason: 'wants the money back' })
+    expect(rest.data.plan).toMatchObject({ amount: 1800, closes: false, refundable_after: 0 })
+    expect(rest.data.order).toMatchObject({ refundable: 0, can: { refund: false }, view: { status: 'paid', refunded: 2800 } })
+    expect(await voucherNow(w, code)).toEqual({ status: 'active', balance: 0, history: 0 })
+  })
+
+  it('leaves a gift voucher that was switched off by hand switched off when part of its price goes back', async () => {
+    const a = await sellVoucher(w), code = a.order.view.voucher!.code
+    const { id } = (await w.db.one<{ id: string }>(sql`select id from vouchers where code = ${code}`))!
+    expect((await w.api('POST', `/api/admin/ops/vouchers/${id}/status`, { status: 'void', reason: 'reported lost' })).status).toBe(200)
+    expect((await giveBack(w.api, a.order.id, { kind: 'amount', amount: 1000, reason: 'a small apology' })).status).toBe(200)
+    expect(await voucherNow(w, code)).toEqual({ status: 'void', balance: 4000, history: 4000 })
+  })
+
+  it('switches a gift voucher off when its whole price goes back, at the box office and in the back office alike', async () => {
+    const ways: [string, Record<string, unknown>][] = [['staff', { kind: 'amount', amount: 5000 }], ['staff', { kind: 'full' }], ['admin', { mode: 'amount', amount: 5000 }], ['admin', { mode: 'full' }]]
+    for (const [where, ask] of ways) {
+      const a = await sellVoucher(w), code = a.order.view.voucher!.code
+      const done = await w.api('POST', `/api/${where}/orders/${a.order.id}/refund`, { ...ask, reason: 'changed their mind' })
+      expect(done.status, `${where} ${JSON.stringify(ask)}`).toBe(200)
+      expect((await orderOf(w.api, a.order.id)).view).toMatchObject({ status: 'refunded', refunded: 5000 })
+      expect(await voucherNow(w, code)).toEqual({ status: 'void', balance: 0, history: 0 })
+      expect((await sale(w.api, w, { tenders: [{ type: 'voucher', code }] })).data.error?.code).toBe('voucher_unknown')
+    }
+  })
+
+  it('gives the money back once when the same refund is sent twice', async () => {
+    const a = await three(w.api, w)
+    const some = { kind: 'amount', amount: 1000, reason: 'the guide was not working', key: 'refund-key-0001' }
+    const [first, again] = await Promise.all([giveBack(w.api, a.order.id, some), giveBack(w.api, a.order.id, some)])
+    expect([first.status, again.status]).toEqual([200, 200])
+    expect(again.data.plan).toEqual(first.data.plan)
+    expect(again.data.order.view.refunded).toBe(1000)
+    // a refund of tickets answers the same again too, not that they were cancelled already
+    const one = { kind: 'tickets', ticket_ids: [a.order.tickets[0].id], reason: 'one could not come', key: 'refund-key-0002' }
+    const cancelled = await giveBack(w.api, a.order.id, one)
+    expect(cancelled.data.plan).toMatchObject({ amount: 2200, tickets: [{ id: a.order.tickets[0].id }], places: 1 })
+    expect((await giveBack(w.api, a.order.id, one)).data.plan).toEqual(cancelled.data.plan)
+    // a key is good for one refund: another one with it is not taken for the first
+    const other = await giveBack(w.api, a.order.id, { ...some, amount: 1500 })
+    expect([other.status, other.data.error?.code]).toEqual([409, 'refund_made'])
+    // the same amount again on purpose has a key of its own, and a key belongs to one order
+    expect((await giveBack(w.api, a.order.id, { ...some, key: 'refund-key-0003' })).data.order.view.refunded).toBe(4200)
+    const b = await sold(w.api, w, { time: '12:00' })
+    expect((await giveBack(w.api, b.order.id, some)).data.order.view.refunded).toBe(1000)
+    // a refund that did not go through leaves its key free
+    expect((await giveBack(w.api, b.order.id, { ...some, amount: 9999, key: 'refund-key-0004' })).data.error?.code).toBe('amount')
+    expect((await giveBack(w.api, b.order.id, { ...some, key: 'refund-key-0004' })).data.order.view.refunded).toBe(2000)
+  })
+
+  describe('of a booking whose tickets are for different times', () => {
+    const TODAY = '2027-03-10'
+    /** two people at 11:00: one is let in, staff move the other to 14:00 (where three more are booked), and the scan turns out to be a mistake */
+    async function split(w: World): Promise<string> {
+      w.setNow(`${TODAY}T10:50:00Z`)
+      const a = await sold(w.api, w, { date: TODAY })
+      await sold(w.api, w, { date: TODAY, time: '14:00', tickets: adults(w, 3), tenders: [cash(7000)] })
+      const [t] = a.order.tickets
+      expect((await w.api('POST', '/api/door/scan', { code: t.code, run_id: w.runId })).data.result).toBe('ok')
+      expect((await w.api('POST', `/api/staff/orders/${a.order.id}/move`, { date: TODAY, time: '14:00' })).status).toBe(200)
+      await w.db.run(sql`update tickets set status = 'valid', used_at = null, used_by = null where id = ${t.id}`)
+      return a.order.id
+    }
+    const free = async (w: World) => Promise.all(['11:00', '14:00', '16:00'].map(time => left(w, time, TODAY)))
+
+    it('puts each place back on sale at the time its ticket was for', async () => {
+      const id = await split(w)
+      expect(await free(w)).toEqual([4, 1, 5])
+      expect((await giveBack(w.api, id, { kind: 'full', reason: 'they left' })).status).toBe(200)
+      expect(await free(w)).toEqual([5, 2, 5])
+    })
+
+    it('moves every ticket that is left, each from where it was', async () => {
+      const id = await split(w)
+      const moved = await w.api('POST', `/api/staff/orders/${id}/move`, { date: TODAY, time: '16:00' })
+      expect(moved.data.tickets.map((t: any) => t.visit_time)).toEqual(['16:00', '16:00'])
+      expect(await free(w)).toEqual([5, 2, 3])
+    })
+
+    it('brings the booking together at its own time, or at the time of the one left behind, taking places only for whoever moves', async () => {
+      const id = await split(w)
+      const move = async (time: string) => { const r = await w.api('POST', `/api/staff/orders/${id}/move`, { date: TODAY, time }); expect(r.status, JSON.stringify(r.data)).toBe(200); return r.data.tickets.map((t: any) => t.visit_time) }
+      // one place is free at 14:00, and one is all it takes: the other ticket is there already
+      expect(await move('14:00')).toEqual(['14:00', '14:00'])
+      expect(await free(w)).toEqual([5, 0, 5])
+      // where nobody has to move, nothing changes
+      const before = (await orderOf(w.api, id)).moved
+      expect(await move('14:00')).toEqual(['14:00', '14:00'])
+      expect((await orderOf(w.api, id)).moved).toBe(before)
+      expect(await free(w)).toEqual([5, 0, 5])
+    })
+  })
+
   it('refuses refunds at the box office unless the company allows them', async () => {
     const cashier = await staffMember(w, 'box_office', 'Cashier')
     const manager = await staffMember(w, 'manager', 'Manager')

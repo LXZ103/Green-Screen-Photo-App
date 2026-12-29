@@ -206,12 +206,12 @@ export function Paged<T>({ items, itemKey, children, minCol, maxCol, maxCols = 6
 
   const size = Math.max(1, fit.cols * fit.rows)
   const pages = Math.max(1, Math.ceil(count / size))
-  // open on the page that holds the item asked for, and stay with it while the page size settles; after that the guest decides
-  const turned = useRef(false)
+  // open on the page that holds the item asked for; after that the guest decides: when a page comes to hold more or fewer, the row they pressed last, or the page they turned to, stays on the screen
+  const stayAt = useRef<number | null>(null)
   useLayoutEffect(() => {
-    if (fit.ready && !turned.current) setPage(Math.min(pages - 1, Math.floor(Math.max(0, startAt) / size)))
+    if (fit.ready) setPage(Math.min(pages - 1, Math.floor(Math.max(0, stayAt.current ?? startAt) / size)))
   }, [fit.ready, pages, size, startAt])
-  const turn = (to: number) => { turned.current = true; setPage(to) }
+  const turn = (to: number) => { stayAt.current = to * size; setPage(to) }
   const at = Math.min(page, pages - 1)
   const shown = items.slice(at * size, at * size + size)
   const column = fit.cell ? `${fit.cell}px` : maxCol ? `minmax(0, ${maxCol}em)` : 'minmax(0, 1fr)'
@@ -219,7 +219,7 @@ export function Paged<T>({ items, itemKey, children, minCol, maxCol, maxCols = 6
   return (
     <div className={`kiosk-paged ${className}`} ref={wrap}>
       <div className="kiosk-grid" ref={grid} style={{ gridTemplateColumns: `repeat(${drawnCols}, ${column})`, gridAutoRows: fit.row ? `minmax(${fit.row}px, auto)` : undefined, visibility: fit.ready ? undefined : 'hidden' }}>
-        {shown.map(item => <div key={itemKey(item)} className="kiosk-cell">{children(item)}</div>)}
+        {shown.map((item, i) => <div key={itemKey(item)} className="kiosk-cell" onClick={() => { stayAt.current = at * size + i }}>{children(item)}</div>)}
       </div>
       {pages > 1 ? (
         <div className="kiosk-pager" ref={pager}>

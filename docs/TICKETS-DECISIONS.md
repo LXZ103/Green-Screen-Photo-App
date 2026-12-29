@@ -1,8 +1,9 @@
 # Tickets: what was decided without asking
 
-Written on 2026-12-28, after the night the tickets app was built. The owner answered twenty questions before the build
-(they are in `PROJECT-STATE.md`). Everything below was **not** covered by those answers: it is what was chosen along the way.
-Each line can be changed; tell whoever works on this next which ones are wrong.
+Written on 2026-12-28, after the night the tickets app was built, and brought up to date on 2026-12-29 after a review of the
+whole app. The owner answered twenty questions before the build (they are in `PROJECT-STATE.md`). Everything below was **not**
+covered by those answers: it is what was chosen along the way. Each line can be changed; tell whoever works on this next which
+ones are wrong. Lines marked *(review)* came with the review.
 
 ## Selling
 
@@ -10,6 +11,8 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
 - **Each way has its own limit.** Timed entry has a limit per entry time, day tickets a limit per day, open tickets a limit
   for the whole run. They do not share places.
 - **A family ticket takes four places** (each ticket type says how many people it admits).
+- **One order, online or at a kiosk, is for up to 20 people** *(review)*. Bigger parties are pointed to a group visit or the box
+  office.
 - **A ticket type can come with extras of its run**, one of each per ticket, inside its price. Tickets already sold keep what
   they came with, whatever is changed later.
 - **Every example show has a VIP ticket**: straight to the front of the line, plus one photo at the photo booth. It costs a
@@ -17,19 +20,42 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
   promise staff keep: the door screen says "vip" when the ticket is scanned, nothing more.
 - **Online, an entry time stops selling when it starts. At the venue it sells until it ends**, at the box office and at a
   kiosk alike, because the guest is already standing there.
-- **Places are held for ten minutes** while someone pays, then go back on sale.
-- **Booking fee and tax are set per run.** The fee is per ticket. Tax is either added on top (as in the United States) or
-  already inside the price (as in Europe), with its own label and rate per venue.
-- **Money follows each currency's own rules**: two decimals for dollars and euros, none for yen.
+- **Day tickets sell until the last entry; at the box office until the doors close** *(review)*. Open tickets stop the same way on
+  the run's last open day.
+- **Places are held for ten minutes** while someone pays, then go back on sale. The time left is counted by the server's clock.
+- **Paying after the ten minutes follows the rules of a new order** *(review)*: refused on a closed day, while sales are paused,
+  when the time has passed or when the places are gone. After 24 hours the order has to be started again.
+- **When a price changed after the guest saw the total, the new total is shown first** *(review)*. No places are taken until the
+  guest goes on from there.
+- **The booking fee is set per run**, per ticket, and charged online and at kiosks only, never at the box office.
+- **Tax, currency and language are set per venue.** Tax is either added on top (as in the United States) or already inside the
+  price (as in Europe), with its own label and rate.
+- **Money follows each currency's own rules**: two decimals for dollars and euros, none for yen. Prices are written short
+  ($48.90); the currency's letters only appear where several currencies stand together.
 - **One promo code per order.** A code takes a percentage or a fixed amount off, can have a start and end date and a limit
-  on how often it is used.
+  on how often it is used. Its last day goes by when the order was started, its number of uses by when the order is paid. A code
+  for a fixed amount only works in its own currency *(review)*.
 - **Guests need a name and an email to buy online.** At the box office both are optional. At a kiosk the email is optional
   and there is no name.
-- **60 orders per internet address every ten minutes** is the limit, so a venue's shared wifi is not locked out.
+
+## Keeping the store fair *(review)*
+
+These are counted per internet address. A venue's guest wifi is one address for everybody in the queue, so 25 families can buy
+within ten minutes. The box office and the kiosks are not held to the first two.
+
+- **At most half the places of one entry time can wait unpaid** from one address, and always at least 20.
+- **A buyer can have three unpaid orders** for one exhibition. A fourth gives up the oldest one.
+- **In ten minutes**: 60 orders, 120 payments, 900 price checks, 60 moves and 60 "find my tickets" per address. After 30 wrong
+  gift voucher codes an address has to wait; right ones are not counted.
+- **Emails to at most ten different people a day** per address. An email limit never stops a sale, a move or a group request: the
+  email is kept in the back office instead.
+- **The internet address behind an unpaid order is only kept scrambled**, and wiped when the order is paid, cancelled or has run
+  out.
 
 ## Gift vouchers, groups, partners
 
 - **Gift vouchers never expire**, can be spent a part at a time, and only in the currency they were bought in.
+- **Of a voucher's price only what is still on it can go back**, and never onto a voucher that is switched off *(review)*.
 - **A group or school booking** starts as a request. Staff answer with a price per person; once accepted it is booked on the
   cheapest single ticket at that agreed price.
 - **Partner sellers' tickets are imported as a list.** They take places like any other ticket and scan at the door, but no
@@ -41,6 +67,8 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
   time that costs the same or less. If it costs less they get no money back. Staff can move any booking anywhere.
 - **Refunds are for managers and owners.** A company setting lets the box office refund too. A refund can be whole or part.
 - **A refund goes back to gift vouchers first**, then the way the rest was paid.
+- **A sale or refund that is sent twice happens once** *(review)*, for example after a bad connection. When staff changed something
+  in between, the second one is refused and they are told to look at the first.
 - **A refunded ticket stops working at the door**, and the photo it came with stops working at the booth, unless that photo
   was already taken.
 - **Nothing in the back office is ever deleted.** Exhibitions, ticket types, codes, staff and devices are switched off instead,
@@ -50,9 +78,10 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
 
 - **A ticket is a web page with a QR code**, not a PDF or a wallet pass. It prints cleanly. The code holds a link to the page.
 - **Each ticket lets one person or party in once.**
-- **Early, or on the wrong day, the door asks** rather than refuses: let in anyway, or turn away. Already used, refunded and
-  "not ours" are refused.
-- **Door staff can undo a scan for ten minutes.**
+- **Early, or on the wrong day, the door asks** rather than refuses: let in anyway, or turn away. Until somebody answers, the next
+  scan waits. Already used, refunded and "not ours" are refused, and an order's own code is answered with "the order, not a ticket".
+- **Door staff can undo a scan for ten minutes**, managers at any time. When the booking was moved in between, the ticket goes to
+  the booking's new time if there is room *(review)*.
 - **The camera works in any browser.** Where the browser cannot read QR codes itself (an iPad), a small reader inside the
   page does it.
 
@@ -61,23 +90,47 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
 - **Cash and card-machine payments are written down, nothing more.** The system does not talk to a card machine.
 - **Tickets show on the screen and are emailed** when staff typed an address.
 - **Day totals count money on the day it changed hands** and tickets on the day the order was paid for.
+- **Reports count free orders and their people**, but no money for them, and say so *(review)*.
 
 ## The kiosk
 
 - **A kiosk sells today's tickets for one exhibition only.** It is set up once by a manager on the screen itself.
 - **It only sells in practice mode**, until a card reader is connected.
-- **Switched off in the back office, it shows "closed" within about half a minute**, and at once if a guest is in the middle of buying.
+- **Switched off in the back office, it shows "closed" within about half a minute**, and at once if a guest is in the middle of
+  buying.
+- **A kiosk screen that breaks says so and starts again by itself after ten seconds** *(review)*.
 
 ## Staff and safety
 
 - **Four roles**: door, box office, manager, owner. Each can do what the ones before it can.
-- **Only wrong sign-in tries count** towards the limit: 8 per internet address and 12 per account every quarter of an hour.
-- **Passwords have at least ten characters.** A sign-in lasts 14 days.
-- **With practice mode off and no payment company, the store and the kiosks take no payment at all.**
+- **Only wrong sign-in tries count** towards the limits, every quarter of an hour: 8 per internet address, and 12 at one account,
+  after which each address gets three more. 200 wrong tries at one account within an hour make everybody wait 15 minutes, its
+  owner included *(review)*.
+- **Passwords have at least ten characters**, the first owner's too. A sign-in lasts 14 days.
+- **With practice mode off and no payment company, the store and the kiosks refuse whatever costs something**, before any places
+  are kept. What costs nothing goes through *(review)*.
 - **The example password in `.env.example` only works on the computer the server runs on.** While any account has it, the
   server does not answer other devices.
 - **A device key that has been switched off is refused everywhere**, including the pages guests use.
-- **Everything staff or devices change is written to the activity log**, with who did it.
+- **Everything staff or devices change is written to the activity log**, with who did it. Ordinary scans are in the door's own log
+  instead; only "let in anyway" and "undo" are in both.
+
+## Practice and going live *(review)*
+
+- **What was sold in practice mode is worth nothing once the mode is off.** Its tickets let nobody in, its vouchers and photo
+  packages cannot be used, it gives back its places and leaves the reports. The pages, the door and the booth say why. Nothing is
+  deleted.
+- **Refunding such an order pays back nothing** and only cancels its tickets.
+- **Going live takes two starts**: the new version once with practice mode still on, and only then off (`ticketing/README.md`,
+  "Before taking real money", step 8).
+
+## Emails *(review)*
+
+- **A refused email is tried again** after 30 seconds, 5 minutes, 30 minutes and 2 hours, then given up. The back office shows the
+  reason and the next try, and staff can send it at once.
+- **Pages only say that an email was sent when it was.** Otherwise they say that everything is on the page and to keep its link.
+- **In practice mode a gift voucher for somebody else is never emailed**, only kept. Emails to the buyer do go out when a sending
+  service is set up.
 
 ## Languages
 
@@ -89,9 +142,11 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
 
 - **Booths that are already installed start on the home screen** after this update. A setting starts them on the photo booth.
 - **With "start on: photo booth", that computer has no way to open the tickets window.**
-- **A self-serve photo booth never shows the home screen** and has no ticket action.
+- **A self-serve photo booth never opens on the home screen**, and guests have no way to it. Staff reach it through admin.
 - **The tickets window only opens the tickets site that is set in the booth's settings**, nothing else.
 - **A booth key belongs to one tickets site.**
+- **A ticket can be scanned without pressing K first** *(review)*. Because a hand scanner types like a keyboard, a letter key acts
+  0.12 seconds after it was pressed, and letters that come faster than that count as a scan.
 - **Looking a ticket up fills in the guest's email for sending photos; staff still tick the consent box themselves.**
 - **A prepaid photo is not counted as a sale in the booth's day totals.**
 - **Deleting a prepaid photo does not give the package back.** "Undo" does.
@@ -99,8 +154,8 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
 ## The examples
 
 - **24 exhibitions have a page.** The 25th set of backdrops, "general", belongs to no exhibition.
-- **Venues, addresses, dates, opening hours and prices are invented**, spread over several countries and currencies, and marked
-  as examples on every page.
+- **Venues, addresses, dates, opening hours and prices are invented**, spread over several countries and currencies. Each one says
+  so itself: in the store, on tickets and orders, at the kiosk, in staff lists and in the back office, in practice mode or not.
 - **Three weeks of invented sales** ("Example Guest 12") are loaded so that reports and the door have something to show.
 - **The store's home page puts the first exhibition at the top.**
 

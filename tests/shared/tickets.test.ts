@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  keyEnding, MAX_TICKET_CODE, normalizeTicketCode, packageContents, packageLeft, parseLookup, parsePackage, parsePing, parseRedemption, parseUnredeemed,
-  pingSentence, ticketsAddress, ticketsFailureOf, ticketsLine, ticketsMessage, ticketsSetup, visitLabel, type TicketsAction, type TicketsFailure
+  keyEnding, MAX_TICKET_CODE, noAnswer, normalizeTicketCode, packageContents, packageLeft, parseLookup, parsePackage, parsePing, parseRedemption, parseUnredeemed,
+  pingSentence, SCANNER_GAP_MS, scannerKeys, ticketsAddress, ticketsFailureOf, ticketsLine, ticketsMessage, ticketsSetup, visitLabel, type TicketsAction, type TicketsFailure
 } from '../../src/shared/tickets'
 
 describe('what a scanner or a person types becomes one code', () => {
@@ -36,6 +36,59 @@ describe('what a scanner or a person types becomes one code', () => {
   })
 })
 
+describe('a scanner on a screen where single letters are shortcuts', () => {
+  let heard: string[] = [], at = 0
+  const keys = scannerKeys({ person: k => heard.push(`key ${k}`), scan: t => heard.push(`scan ${t}`) })
+  /** press these keys `gap` ms apart. says which of them the screen is told to leave alone */
+  const press = (what: string[], gap: number) => what.map(k => { vi.advanceTimersByTime(gap); at += gap; return keys.press(k, at) })
+  const wait = (ms: number) => { vi.advanceTimersByTime(ms); at += ms }
+  beforeEach(() => { vi.useFakeTimers(); heard = []; at += 10_000 })
+  afterEach(() => { wait(1000); vi.useRealTimers() })
+
+  it('a scanned link is one scan: none of its letters is a shortcut, and nor is the enter at its end', () => {
+    for (const gap of [0, 4, 20, 45, 70, 110]) {
+      heard = []
+      const link = 'https://tickets.example.com/t/7K4QM9XWDHB2NCVZ'
+      expect(press([...link, 'Enter'], gap).every(Boolean), `${gap} ms apart`).toBe(true)
+      wait(1000)
+      expect(heard, `${gap} ms apart`).toEqual([`scan ${link}`])
+    }
+    // the shift key a scanner holds for capitals, a tab at the end instead of enter, and a stutter in the middle change nothing
+    heard = []
+    press(['Shift', '7', 'K', 'Shift', '4', 'Q'], 5); wait(200); press(['-', '9', 'X', 'W', 'D', 'Tab'], 5)
+    expect(heard).toEqual(['scan 7K4Q-9XWD'])
+  })
+  it('a person’s key does what it always did, a moment later', () => {
+    expect(press(['p'], 0)).toEqual([true])
+    expect(heard).toEqual([])
+    wait(SCANNER_GAP_MS)
+    expect(heard).toEqual(['key p'])
+    press(['r', '1', 'k', 'k'], 150); wait(SCANNER_GAP_MS)
+    expect(heard).toEqual(['key p', 'key r', 'key 1', 'key k', 'key k'])
+    // also when the screen was busy, and the second key is looked at before the first one's time was up
+    heard = []; keys.press('p', at); keys.press('t', at + 150)
+    expect(heard).toEqual(['key p'])
+    wait(SCANNER_GAP_MS)
+    expect(heard).toEqual(['key p', 'key t'])
+  })
+  it('keys that are never part of a code are left to the screen at once: space, enter, esc, arrows, a clicker', () => {
+    expect(press([' ', 'Enter', 'Tab', 'Escape', 'ArrowRight', 'PageDown', 'Shift'], 5).some(Boolean)).toBe(false)
+    expect(heard).toEqual([])
+    // right after a letter too: the letter was a person's
+    expect(press(['p', 'Enter'], 5)).toEqual([true, false])
+    expect(press(['p', ' '], 5)).toEqual([true, false])
+    wait(1000)
+    expect(heard).toEqual(['key p', 'key p'])
+  })
+  it('a run that is no code does nothing at all: too short, or cut off before its enter', () => {
+    press([...'pr12', 'Enter'], 5); wait(1000)
+    press([...'https://tickets.exam'], 5); wait(1000)
+    expect(heard).toEqual([])
+    press(['p'], 5); wait(SCANNER_GAP_MS)
+    expect(heard).toEqual(['key p'])
+  })
+})
+
 describe('the tickets address', () => {
   it('takes https, and plain http only on this computer', () => {
     expect(ticketsAddress('https://tickets.example.com')).toEqual({ ok: true, base: 'https://tickets.example.com', origin: 'https://tickets.example.com', staffUrl: 'https://tickets.example.com/staff' })
@@ -46,6 +99,14 @@ describe('the tickets address', () => {
   it('is tidied: no slash at the end, lower-case host, a path in front is kept', () => {
     expect(ticketsAddress('  https://Tickets.Example.com/// ')).toMatchObject({ ok: true, base: 'https://tickets.example.com' })
     expect(ticketsAddress('https://example.com/tickets/')).toEqual({ ok: true, base: 'https://example.com/tickets', origin: 'https://example.com', staffUrl: 'https://example.com/tickets/staff' })
+  })
+  it('copied from the browser with a page of the site open, it is the site that counts', () => {
+    for (const page of ['staff', 'staff/', 'staff/sell', 'staff/door?run=run_1#top', 'admin', 'admin/devices', 'kiosk', 'gift', 'find', 'e/titanic', 'e/titanic/book', 'o/0123456789abcdef0123456789abcdef', 't/7K4QM9XWDHB2NCVZ'])
+      for (const site of ['https://tickets.example.com', 'http://localhost:5173', 'https://example.com/tickets'])
+        expect(ticketsAddress(`${site}/${page}`), `${site}/${page}`).toMatchObject({ ok: true, base: site, staffUrl: `${site}/staff` })
+    expect(ticketsAddress('tickets.example.com/staff/sell')).toMatchObject({ ok: true, base: 'https://tickets.example.com' })
+    // a path that only looks a little like one of them is a path in front
+    for (const own of ['staffing', 'administration', 'e', 'events', 'box']) expect(ticketsAddress(`https://example.com/${own}`), own).toMatchObject({ ok: true, base: `https://example.com/${own}` })
   })
   it('typed without https:// in front still works', () => {
     expect(ticketsAddress('tickets.example.com')).toMatchObject({ ok: true, base: 'https://tickets.example.com' })
@@ -100,6 +161,10 @@ describe('plain words when tickets cannot help', () => {
     expect(ticketsMessage('none-left')).toMatch(/none left/)
     expect(ticketsMessage('server')).toMatch(/having trouble/)
     expect(ticketsMessage('moved', { detail: 'https://www.example.com' })).toMatch(/passes the booth on to https:\/\/www\.example\.com/)
+  })
+  it('tells "no answer" from "no": only after no answer may the press have counted all the same', () => {
+    expect(kinds.filter(k => noAnswer(ticketsMessage(k, { doing: 'redeem' })))).toEqual(['offline', 'unreadable', 'server'])
+    expect(noAnswer('')).toBe(false); expect(noAnswer('that package could not be used. try again.')).toBe(false)
   })
   it('the server’s own words are shortened and tidied before they are shown', () => {
     expect(ticketsMessage('refused', { detail: '  this pass is for another venue.  ' })).toBe('tickets said no: this pass is for another venue.')

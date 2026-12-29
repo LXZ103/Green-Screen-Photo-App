@@ -4,7 +4,7 @@ import { useNow } from '../lib/hooks'
 import { Icon, Qr } from '../ui/kit'
 import { Counter, KButton, Lang, Notice, Paged, PracticeStrip } from './parts'
 import { addDays, countdown } from './time'
-import { MOST_EXTRAS, MOST_TICKETS, partyOf, type Basket, type Choice, type Nothing, type Offer } from './today'
+import { MOST_EXTRAS, MOST_PEOPLE, partyOf, type Basket, type Choice, type Nothing, type Offer } from './today'
 import type { Word, Words } from './words'
 
 // The screens a guest goes through, in order: welcome, when, who, extras, your tickets, pay, done.
@@ -64,6 +64,7 @@ export function Welcome({ w, run, offer, from, reopens, practice, busy, onBegin,
         {offer.nothing ? null : <p className="kiosk-eyebrow">{w.t('welcome.eyebrow')}</p>}
         <h1>{run.name}</h1>
         {tagline ? <p className="kiosk-tagline">{tagline}</p> : null}
+        {run.is_example ? <p className="kiosk-sub">{w.t('welcome.example')}</p> : null}
         {offer.nothing ? <div className="kiosk-welcome-nothing"><NothingToday w={w} why={offer.nothing} reopens={reopens} today={run.today} /></div> : (
           <>
             {from !== null ? <p className="kiosk-from">{w.t('welcome.from', { price: w.money(from) })}</p> : null}
@@ -188,7 +189,7 @@ export function Who({ w, run, day, choice, basket, left, problem, onQty }: {
   const { count, places } = partyOf(run.tickets, choice.access, basket.tickets)
   const most = (t: TicketTypeView): number => {
     const qty = basket.tickets[t.id] ?? 0
-    return qty + Math.max(0, Math.min(Math.floor((left - places) / t.admits), MOST_TICKETS - count))
+    return qty + Math.max(0, Math.floor((Math.min(left, MOST_PEOPLE) - places) / t.admits))
   }
   return (
     <>
@@ -218,8 +219,8 @@ export function Who({ w, run, day, choice, basket, left, problem, onQty }: {
       </Paged>
       {problem ? <Notice tone="bad">{w.t(problem)}</Notice> : null}
       {places > left ? <Notice tone="warn">{w.n('who.over', left)}</Notice>
-        : count >= MOST_TICKETS ? <Notice>{w.t('who.most', { n: MOST_TICKETS })}</Notice>
-          : count > 0 && places >= left ? <Notice>{w.t(choice.access === 'timed' ? 'who.full' : 'who.fullDay')}</Notice> : null}
+        : count > 0 && places >= left ? <Notice>{w.t(choice.access === 'timed' ? 'who.full' : 'who.fullDay')}</Notice>
+          : types.some(t => places + t.admits > MOST_PEOPLE) ? <Notice>{w.t('who.most', { n: MOST_PEOPLE })}</Notice> : null}
     </>
   )
 }
@@ -362,7 +363,7 @@ export function Pay({ w, order, choice, skew, practice, declined, busy, problem,
 
 export function Done({ w, run, order, emailed }: {
   w: Words; run: RunDetail; order: OrderView
-  /** the address the tickets went to; null when the guest skipped */
+  /** the address the tickets went to; null when the guest skipped, or when no email goes out */
   emailed: string | null
 }) {
   const tickets = order.tickets
@@ -383,7 +384,7 @@ export function Done({ w, run, order, emailed }: {
           <Icon name={emailed ? 'mail' : 'camera'} size={34} />
           <span className="kiosk-tell-words">
             <b>{emailed ? w.n('done.emailed', n, { email: emailed }) : w.n('done.photo', n)}</b>
-            {emailed ? null : <span>{w.t('done.photoWhy')}</span>}
+            {emailed ? null : <span>{w.n('done.photoWhy', n)}</span>}
           </span>
         </div>
       </div>

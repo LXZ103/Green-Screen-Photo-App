@@ -55,6 +55,17 @@ describe('gift vouchers', () => {
     expect(check.data.error.code).toBe('voucher_empty')
   })
 
+  it('cannot be bought with another gift voucher, as at the box office', async () => {
+    const v = await voucher(w, 5000)
+    const second = (await w.api('POST', '/api/voucher-orders', { run: w.slug, amount: 2500, buyer, locale: 'en', recipient_name: 'Friend', recipient_email: 'friend@example.com' })).data
+    const no = await w.api('POST', `/api/orders/${second.token}/pay`, { outcome: 'approve', vouchers: [v.code] })
+    expect([no.status, no.data.error.code]).toEqual([400, 'voucher_for_voucher'])
+    // nothing was taken off the first, and the second is still waiting for its money
+    expect((await w.api('POST', '/api/vouchers/check', { code: v.code })).data.balance).toBe(5000)
+    expect((await w.api('GET', `/api/orders/${second.token}`)).data).toMatchObject({ status: 'pending', voucher: null })
+    expect((await w.api('POST', `/api/orders/${second.token}/pay`, { outcome: 'approve' })).data.voucher).toMatchObject({ balance: 2500 })
+  })
+
   it('keep what is not spent for next time', async () => {
     const v = await voucher(w, 5000)
     const order = (await w.api('POST', '/api/orders', timed(w, 1))).data        // 2000 + 200 + 220 = 2420

@@ -131,9 +131,10 @@ export function Search({ me, run, onExit }: Pick<StaffAreaProps, 'me' | 'run' | 
   )
 }
 
-function Hit({ o, today, other }: { o: OrderHit; today: string | undefined; other: boolean }) {
+export function Hit({ o, today, other }: { o: OrderHit; today: string | undefined; other: boolean }) {
   const st = statusOf(o.status, o.refunded)
-  const what = o.kind === 'voucher' ? 'gift voucher' : o.kind === 'photos' ? 'photos and extras' : `${plural(o.tickets, 'ticket')}${o.used ? ` · ${o.used} used` : ''}`
+  const what = o.kind === 'voucher' ? 'gift voucher' : o.kind === 'photos' ? 'photos and extras'
+    : o.tickets ? `${plural(o.tickets, 'ticket')}${o.used ? ` · ${o.used} used` : ''}` : o.status === 'pending' ? 'no tickets yet' : 'no tickets'
   const more = [o.kind === 'tickets' ? whenWords(o.access, o.visit_date, o.visit_time, today) : '', other ? o.run_short : ''].filter(Boolean).join(' · ')
   return (
     <li>
@@ -149,7 +150,7 @@ function Hit({ o, today, other }: { o: OrderHit; today: string | undefined; othe
         </span>
         <span className="staff-orders-hit-sum">
           <span className="num strong">{formatMoney(o.total, o.currency, 'en', o.country)}</span>
-          <Badge tone={st.tone}>{st.words}</Badge>
+          {o.practice_over ? <Badge line>only practice</Badge> : <Badge tone={st.tone}>{st.words}</Badge>}
         </span>
         <Icon name="chevron-right" />
       </Link>

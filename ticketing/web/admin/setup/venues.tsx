@@ -3,7 +3,7 @@ import type { L, Locale, TaxRule } from '../../../shared/api'
 import type { AdminVenue, VenueInput } from '../../../shared/api-admin'
 import { api, qs } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
-import { Link, navigate } from '../../lib/router'
+import { Link, matchPath, navigate } from '../../lib/router'
 import { Field, Segmented, TextInput, useToast } from '../../ui/kit'
 import { Both, Empty, MainButton, NumberField, Page, SaveBar, Section, SpanishNote, useForm, Waiting } from '../parts/parts'
 import { money, plural } from '../parts/words'
@@ -11,10 +11,10 @@ import type { AdminPageProps } from '../types'
 
 /** /admin/venues is the list · /admin/venues/new a new one · /admin/venues/<id> one venue */
 export default function Venues({ rest }: AdminPageProps) {
-  const [first] = rest.split('/').filter(Boolean)
+  const first = matchPath('/:first/*', rest)?.first
   if (!first) return <VenueList />
   if (first === 'new') return <Page crumb={{ to: '/admin/venues', label: 'venues' }} title="new venue" sub="a place an exhibition is shown: it sets the clock, the money and the tax for everything sold there."><VenueForm existing={null} /></Page>
-  return <Existing key={first} id={decodeURIComponent(first)} />
+  return <Existing key={first} id={first} />
 }
 
 const TAX_MODE: Record<TaxRule['mode'], string> = { none: 'no tax', included: 'included in prices', added: 'added at checkout' }

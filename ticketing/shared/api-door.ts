@@ -15,7 +15,7 @@ export interface DoorScan {
   at: string; date: string; time: string
   /**
    * admitted · admitted_wrong_day, admitted_early, admitted_late (let in anyway) · wrong_day, early, late (staff were asked)
-   * already_used, void, not_found, wrong_exhibition (refused) · undone
+   * already_used, void, not_found, order_code, wrong_exhibition (refused) · undone
    */
   result: string
   /** what was read, only when it was not one of our tickets */

@@ -10,14 +10,15 @@ import { plainMoney } from '../../shared/money'
 import { sql, type Db, type Sql } from '../db/index'
 import { addDays, todayIn } from '../lib/tz'
 import { slotTimesOn, type RunRow } from './catalog'
+import { countedOrders, countedTickets } from './orders'
 
 // The back office's reports. Every one answers for one run or for every run, and for a range of days.
 // A day is the venue's own day: an order paid at 23:30 in Sydney belongs to that Sydney day, wherever the server is.
 // Money in different currencies is never added together: every money report comes back as one group per currency.
 // Sales are dated by when they were paid for, refunds by when the money went back.
 
-/** what a report is asked for */
-export interface Scope { orgId: string; run: RunRow | null; from: string; to: string; now: Date }
+/** what a report is asked for. practice: whether practice mode is on; once it is off, what was only ordered in it is in no report */
+export interface Scope { orgId: string; run: RunRow | null; from: string; to: string; now: Date; practice: boolean }
 
 const rangeOf = (s: Scope): ReportRange => ({ run: s.run?.id ?? null, from: s.from, to: s.to })
 
@@ -30,12 +31,19 @@ const dayOf = (at: Sql): Sql => sql`to_char(${at} at time zone v.timezone, 'YYYY
 const inDays = (at: Sql, s: Scope): Sql => sql`${at} >= ${addDays(s.from, -1) + 'T00:00:00Z'}::timestamptz and ${at} < ${addDays(s.to, 2) + 'T00:00:00Z'}::timestamptz
   and ${dayOf(at)} between ${s.from} and ${s.to}`
 const runIs = (s: Scope, column: Sql): Sql => (s.run ? sql`and ${column} = ${s.run.id}` : sql``)
+/** the orders, or the tickets, a report is about */
+const ordersOf = (s: Scope): Sql => sql`${runIs(s, sql`o.run_id`)} ${countedOrders(s.practice)}`
+const ticketsOf = (s: Scope): Sql => sql`${runIs(s, sql`t.run_id`)} ${countedTickets(s.practice)}`
 /** an order's run, venue and exhibition: follows "orders o" */
 const PLACE = sql`join runs r on r.id = o.run_id and r.org_id = o.org_id join venues v on v.id = r.venue_id join exhibitions e on e.id = r.exhibition_id`
 /** payments with their order and its place */
 const PAYMENTS = sql`payments p join orders o on o.id = p.order_id and o.org_id = p.org_id ${PLACE}`
 /** how many tickets an order has: joined as tk */
 const TICKETS_OF_ORDER = sql`left join lateral (select coalesce(sum(i.qty), 0)::int as n from order_items i where i.order_id = o.id and i.kind = 'ticket') tk on true`
+/** an order given away free of charge. It keeps its prices, so that its papers can say what was given, but nobody paid them. */
+const FREE = sql`exists (select 1 from payments f where f.order_id = o.id and f.org_id = o.org_id and f.provider = 'comp' and f.kind = 'charge' and f.status = 'succeeded')`
+/** 0 for a free order and 1 for any other: its amounts count this many times, its tickets and people always do. Joined as paying */
+const PAYING = sql`cross join lateral (select case when ${FREE} then 0 else 1 end as n) paying`
 
 function daysOf(from: string, to: string): string[] {
   const out: string[] = []
@@ -65,19 +73,20 @@ async function grouped<Row, Total>(db: Db, s: Scope, found: string[], build: (cu
 const noSales = (): SalesTotals => ({ orders: 0, tickets: 0, gross: 0, discounts: 0, fees: 0, tax: 0, tax_added: 0, refunds: 0, net: 0 })
 const SALES_KEYS = ['orders', 'tickets', 'gross', 'discounts', 'fees', 'tax', 'tax_added', 'refunds', 'net'] as const
 
-/** tickets and add-ons, on the day they were paid for. Gift voucher sales are not in here: see the gift voucher report. */
+/** tickets and add-ons, on the day they were paid for. Free ones count as orders and tickets, with no money. Gift voucher sales are not in here: see the gift voucher report. */
 export async function salesReport(db: Db, s: Scope): Promise<SalesReport> {
   const [sold, back] = await Promise.all([
     db.query<{ currency: string; date: string; orders: number; tickets: number; gross: number; discounts: number; fees: number; tax: number; taken: number }>(sql`
       select o.currency, ${dayOf(sql`o.paid_at`)} as date, count(*)::int as orders, coalesce(sum(tk.n), 0)::int as tickets,
-             sum(o.subtotal)::float8 as gross, sum(o.discount)::float8 as discounts, sum(o.fees)::float8 as fees, sum(o.tax)::float8 as tax, sum(o.total)::float8 as taken
-      from orders o ${PLACE} ${TICKETS_OF_ORDER}
-      where o.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and o.kind <> 'voucher' and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
+             sum(o.subtotal * paying.n)::float8 as gross, sum(o.discount * paying.n)::float8 as discounts, sum(o.fees * paying.n)::float8 as fees,
+             sum(o.tax * paying.n)::float8 as tax, sum(o.total * paying.n)::float8 as taken
+      from orders o ${PLACE} ${TICKETS_OF_ORDER} ${PAYING}
+      where o.org_id = ${s.orgId} ${ordersOf(s)} and o.kind <> 'voucher' and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
       group by 1, 2`),
     db.query<{ currency: string; date: string; refunds: number }>(sql`
       select o.currency, ${dayOf(sql`p.created_at`)} as date, sum(p.amount)::float8 as refunds
       from ${PAYMENTS}
-      where p.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and o.kind <> 'voucher' and p.kind = 'refund' and p.status = 'succeeded' and ${inDays(sql`p.created_at`, s)}
+      where p.org_id = ${s.orgId} ${ordersOf(s)} and o.kind <> 'voucher' and p.kind = 'refund' and p.provider <> 'comp' and p.status = 'succeeded' and ${inDays(sql`p.created_at`, s)}
       group by 1, 2`),
   ])
   const cells = new Map<string, SalesDay>()
@@ -107,10 +116,10 @@ export async function salesReport(db: Db, s: Scope): Promise<SalesReport> {
 export async function itemsReport(db: Db, s: Scope, kind: 'ticket' | 'addon'): Promise<ItemsReport> {
   const found = await db.query<ItemRow & { currency: string }>(sql`
     select o.currency, o.run_id, e.name as run, v.city, i.code, (array_agg(i.name order by o.paid_at desc))[1] as name,
-           sum(i.qty)::int as qty, sum(i.qty * i.admits)::int as people, coalesce(sum(c.n), 0)::int as cancelled, sum(i.total)::float8 as amount
-    from order_items i join orders o on o.id = i.order_id ${PLACE}
+           sum(i.qty)::int as qty, sum(i.qty * i.admits)::int as people, coalesce(sum(c.n), 0)::int as cancelled, sum(i.total * paying.n)::float8 as amount
+    from order_items i join orders o on o.id = i.order_id ${PLACE} ${PAYING}
       left join lateral (select count(*)::int as n from tickets t where t.order_item_id = i.id and t.org_id = o.org_id and t.status = 'void') c on true
-    where o.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and i.kind = ${kind} and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
+    where o.org_id = ${s.orgId} ${ordersOf(s)} and i.kind = ${kind} and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
     group by o.currency, o.run_id, e.name, v.city, i.ref_id, i.code
     order by e.name, v.city, amount desc, i.code`)
   const groups = await grouped<ItemRow, ItemTotals>(db, s, found.map(r => r.currency), currency => {
@@ -127,14 +136,14 @@ export async function itemsReport(db: Db, s: Scope, kind: 'ticket' | 'addon'): P
 export async function channelsReport(db: Db, s: Scope): Promise<ChannelsReport> {
   const [sold, back] = await Promise.all([
     db.query<{ currency: string; channel: OrderChannel; orders: number; tickets: number; taken: number }>(sql`
-      select o.currency, o.channel, count(*)::int as orders, coalesce(sum(tk.n), 0)::int as tickets, sum(o.total)::float8 as taken
-      from orders o ${PLACE} ${TICKETS_OF_ORDER}
-      where o.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and o.kind <> 'voucher' and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
+      select o.currency, o.channel, count(*)::int as orders, coalesce(sum(tk.n), 0)::int as tickets, sum(o.total * paying.n)::float8 as taken
+      from orders o ${PLACE} ${TICKETS_OF_ORDER} ${PAYING}
+      where o.org_id = ${s.orgId} ${ordersOf(s)} and o.kind <> 'voucher' and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
       group by 1, 2`),
     db.query<{ currency: string; channel: OrderChannel; refunds: number }>(sql`
       select o.currency, o.channel, sum(p.amount)::float8 as refunds
       from ${PAYMENTS}
-      where p.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and o.kind <> 'voucher' and p.kind = 'refund' and p.status = 'succeeded' and ${inDays(sql`p.created_at`, s)}
+      where p.org_id = ${s.orgId} ${ordersOf(s)} and o.kind <> 'voucher' and p.kind = 'refund' and p.provider <> 'comp' and p.status = 'succeeded' and ${inDays(sql`p.created_at`, s)}
       group by 1, 2`),
   ])
   const groups = await grouped<ChannelRow, ChannelTotals>(db, s, [...sold, ...back].map(r => r.currency), currency => {
@@ -161,12 +170,12 @@ export async function paymentsReport(db: Db, s: Scope): Promise<PaymentsReport> 
     db.query<{ currency: string; provider: string; payments: number; taken: number }>(sql`
       select o.currency, p.provider, count(*)::int as payments, sum(p.amount)::float8 as taken
       from ${PAYMENTS}
-      where p.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and p.kind = 'charge' and p.status = 'succeeded' and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
+      where p.org_id = ${s.orgId} ${ordersOf(s)} and p.kind = 'charge' and p.status = 'succeeded' and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
       group by 1, 2`),
     db.query<{ currency: string; provider: string; refunds: number }>(sql`
       select o.currency, p.provider, sum(p.amount)::float8 as refunds
       from ${PAYMENTS}
-      where p.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and p.kind = 'refund' and p.status = 'succeeded' and ${inDays(sql`p.created_at`, s)}
+      where p.org_id = ${s.orgId} ${ordersOf(s)} and p.kind = 'refund' and p.status = 'succeeded' and ${inDays(sql`p.created_at`, s)}
       group by 1, 2`),
   ])
   const groups = await grouped<PaymentRow, PaymentTotals & { money_in: number }>(db, s, [...taken, ...back].map(r => r.currency), currency => {
@@ -202,12 +211,12 @@ export async function attendanceReport(db: Db, s: Scope, day: string | null): Pr
     db.query<{ run_id: string; date: string; booked: number; admitted: number }>(sql`
       select t.run_id, t.visit_date as date, sum(t.admits)::int as booked, coalesce(sum(t.admits) filter (where t.status = 'used'), 0)::int as admitted
       from tickets t
-      where t.org_id = ${s.orgId} ${runIs(s, sql`t.run_id`)} and t.visit_date between ${s.from} and ${s.to} and t.status <> 'void'
+      where t.org_id = ${s.orgId} ${ticketsOf(s)} and t.visit_date between ${s.from} and ${s.to} and t.status <> 'void'
       group by 1, 2`),
     db.query<{ run_id: string; date: string; n: number }>(sql`
       select t.run_id, ${dayOf(sql`t.used_at`)} as date, sum(t.admits)::int as n
       from tickets t join runs r on r.id = t.run_id and r.org_id = t.org_id join venues v on v.id = r.venue_id
-      where t.org_id = ${s.orgId} ${runIs(s, sql`t.run_id`)} and t.status = 'used' and t.visit_date is null and t.used_at is not null and ${inDays(sql`t.used_at`, s)}
+      where t.org_id = ${s.orgId} ${ticketsOf(s)} and t.status = 'used' and t.visit_date is null and t.used_at is not null and ${inDays(sql`t.used_at`, s)}
       group by 1, 2`),
   ])
   const today = new Map(runs.map(r => [r.id, todayIn(r.timezone, s.now)]))
@@ -236,7 +245,7 @@ export async function attendanceReport(db: Db, s: Scope, day: string | null): Pr
       const [rows, kinds] = await Promise.all([
         db.query<{ access: 'timed' | 'day'; time: string; booked: number; admitted: number }>(sql`
           select t.access, coalesce(t.visit_time, '') as time, sum(t.admits)::int as booked, coalesce(sum(t.admits) filter (where t.status = 'used'), 0)::int as admitted
-          from tickets t where t.org_id = ${s.orgId} and t.run_id = ${run.id} and t.visit_date = ${day} and t.status <> 'void' and t.access in ('timed', 'day')
+          from tickets t where t.org_id = ${s.orgId} ${ticketsOf(s)} and t.visit_date = ${day} and t.status <> 'void' and t.access in ('timed', 'day')
           group by 1, 2`),
         db.query<{ access: string }>(sql`select distinct access from ticket_types where org_id = ${s.orgId} and run_id = ${run.id} and active`),
       ])
@@ -268,9 +277,9 @@ export async function attendanceReport(db: Db, s: Scope, day: string | null): Pr
 export async function promosReport(db: Db, s: Scope): Promise<PromosReport> {
   const found = await db.query<PromoRow & { currency: string }>(sql`
     select o.currency, o.promo_code as code, (array_agg(pc.label) filter (where pc.label is not null))[1] as label,
-           count(*)::int as uses, sum(o.discount)::float8 as discount, sum(o.total)::float8 as sales
-    from orders o ${PLACE} left join promo_codes pc on pc.id = o.promo_code_id and pc.org_id = o.org_id
-    where o.org_id = ${s.orgId} ${runIs(s, sql`o.run_id`)} and o.promo_code is not null and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
+           count(*)::int as uses, sum(o.discount * paying.n)::float8 as discount, sum(o.total * paying.n)::float8 as sales
+    from orders o ${PLACE} ${PAYING} left join promo_codes pc on pc.id = o.promo_code_id and pc.org_id = o.org_id
+    where o.org_id = ${s.orgId} ${ordersOf(s)} and o.promo_code is not null and o.paid_at is not null and ${inDays(sql`o.paid_at`, s)}
     group by o.currency, o.promo_code
     order by uses desc, o.promo_code`)
   const groups = await grouped<PromoRow, PromoTotals>(db, s, found.map(r => r.currency), currency => {
@@ -285,16 +294,19 @@ export async function promosReport(db: Db, s: Scope): Promise<PromosReport> {
 // ---- gift vouchers ----
 
 /**
- * Per currency: sold, given, spent, put back and changed by hand on these days, and what is still to be spent right now.
+ * Per currency: sold, given, spent, put back, given back to buyers and changed by hand on these days, and what is still to be spent right now.
  * A voucher belongs to a currency, not to a run: with a run chosen, this is that run's currency.
  * A movement is dated at the venue of the order it came with; one without an order, at the first venue that uses the currency.
+ * One made free of charge at the box office was given, not sold. A refund of a voucher's own order takes it off the voucher: in its history that is
+ * a change with an order beside it, which one made by hand never has.
+ * So sold + given - spent + put back - given back + changed is what is still to be spent.
  */
 export async function vouchersReport(db: Db, s: Scope): Promise<VouchersReport> {
-  const only = s.run ? sql`and vc.currency = ${s.run.currency}` : sql``
+  const only = sql`${s.run ? sql`and vc.currency = ${s.run.currency}` : sql``} ${s.practice ? sql`` : sql`and not vc.practice`}`
   const [moved, left, currencies] = await Promise.all([
-    db.query<{ currency: string; sold_count: number; sold: number; given_count: number; given: number; spent: number; refunded: number; adjusted: number }>(sql`
+    db.query<{ currency: string; sold_count: number; sold: number; given_count: number; given: number; spent: number; refunded: number; given_back: number; adjusted: number }>(sql`
       with moves as (
-        select vc.currency, x.kind, x.amount, x.order_id,
+        select vc.currency, case when x.kind = 'adjust' and x.order_id is not null then 'given back' else x.kind end as kind, x.amount, (x.order_id is null or ${FREE}) as free,
                to_char(x.created_at at time zone coalesce(v.timezone, home.timezone, 'UTC'), 'YYYY-MM-DD') as date
         from voucher_tx x join vouchers vc on vc.id = x.voucher_id
           left join orders o on o.id = x.order_id and o.org_id = vc.org_id
@@ -302,14 +314,23 @@ export async function vouchersReport(db: Db, s: Scope): Promise<VouchersReport> 
           left join lateral (select v2.timezone from venues v2 where v2.org_id = vc.org_id and v2.currency = vc.currency order by v2.created_at, v2.id limit 1) home on true
         where vc.org_id = ${s.orgId} ${only}
           and x.created_at >= ${addDays(s.from, -1) + 'T00:00:00Z'}::timestamptz and x.created_at < ${addDays(s.to, 2) + 'T00:00:00Z'}::timestamptz
+        union all
+        -- refunds used to empty the voucher without a line in its history. The line that is missing: what is left on it less what its history says, on the day of the refund
+        select vc.currency, 'given back', (vc.balance - had.n)::int, false, to_char(back.at at time zone v.timezone, 'YYYY-MM-DD')
+        from vouchers vc join orders o on o.id = vc.order_id and o.org_id = vc.org_id ${PLACE}
+          cross join lateral (select max(p.created_at) as at from payments p where p.order_id = o.id and p.org_id = o.org_id and p.kind = 'refund' and p.status = 'succeeded') back
+          cross join lateral (select coalesce(sum(case when x.kind = 'spend' then -x.amount else x.amount end), 0) as n from voucher_tx x where x.voucher_id = vc.id) had
+        where vc.org_id = ${s.orgId} ${only} and vc.balance <> had.n
+          and back.at >= ${addDays(s.from, -1) + 'T00:00:00Z'}::timestamptz and back.at < ${addDays(s.to, 2) + 'T00:00:00Z'}::timestamptz
       )
       select currency,
-        (count(*) filter (where kind = 'issue' and order_id is not null))::int as sold_count,
-        coalesce(sum(amount) filter (where kind = 'issue' and order_id is not null), 0)::float8 as sold,
-        (count(*) filter (where kind = 'issue' and order_id is null))::int as given_count,
-        coalesce(sum(amount) filter (where kind = 'issue' and order_id is null), 0)::float8 as given,
+        (count(*) filter (where kind = 'issue' and not free))::int as sold_count,
+        coalesce(sum(amount) filter (where kind = 'issue' and not free), 0)::float8 as sold,
+        (count(*) filter (where kind = 'issue' and free))::int as given_count,
+        coalesce(sum(amount) filter (where kind = 'issue' and free), 0)::float8 as given,
         coalesce(sum(amount) filter (where kind = 'spend'), 0)::float8 as spent,
         coalesce(sum(amount) filter (where kind = 'refund'), 0)::float8 as refunded,
+        coalesce(-sum(amount) filter (where kind = 'given back'), 0)::float8 as given_back,
         coalesce(sum(amount) filter (where kind = 'adjust'), 0)::float8 as adjusted
       from moves where date between ${s.from} and ${s.to} group by currency`),
     db.query<{ currency: string; outstanding_count: number; outstanding: number }>(sql`
@@ -325,7 +346,7 @@ export async function vouchersReport(db: Db, s: Scope): Promise<VouchersReport> 
     return {
       currency, country: country.get(currency) ?? null,
       sold_count: m?.sold_count ?? 0, sold: m?.sold ?? 0, given_count: m?.given_count ?? 0, given: m?.given ?? 0,
-      spent: m?.spent ?? 0, refunded: m?.refunded ?? 0, adjusted: m?.adjusted ?? 0,
+      spent: m?.spent ?? 0, refunded: m?.refunded ?? 0, given_back: m?.given_back ?? 0, adjusted: m?.adjusted ?? 0,
       outstanding_count: l?.outstanding_count ?? 0, outstanding: l?.outstanding ?? 0,
     }
   })
@@ -465,8 +486,8 @@ async function table(db: Db, s: Scope, name: CsvReport, opts: { day: string | nu
     case 'vouchers': {
       const r = await vouchersReport(db, s)
       return {
-        header: ['currency', 'vouchers sold', 'sold', 'vouchers given', 'given', 'spent', 'put back by refunds', 'changed by hand', 'vouchers with money left', 'outstanding'],
-        rows: r.rows.map(v => [v.currency, n(v.sold_count), money(v.sold, v.currency), n(v.given_count), money(v.given, v.currency), money(v.spent, v.currency), money(v.refunded, v.currency), money(v.adjusted, v.currency), n(v.outstanding_count), money(v.outstanding, v.currency)]),
+        header: ['currency', 'vouchers sold', 'sold', 'vouchers given', 'given', 'spent', 'put back by refunds', 'given back to buyers', 'changed by hand', 'vouchers with money left', 'outstanding'],
+        rows: r.rows.map(v => [v.currency, n(v.sold_count), money(v.sold, v.currency), n(v.given_count), money(v.given, v.currency), money(v.spent, v.currency), money(v.refunded, v.currency), money(v.given_back, v.currency), money(v.adjusted, v.currency), n(v.outstanding_count), money(v.outstanding, v.currency)]),
       }
     }
     case 'partners': {

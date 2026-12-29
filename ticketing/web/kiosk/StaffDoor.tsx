@@ -12,11 +12,12 @@ import { useQuiet } from './lock'
 /** seconds nobody touches the panel before it locks itself again */
 const LOCK_AFTER = 60
 
-export function StaffDoor({ device, sells, state, onBack, onStopped }: {
+export function StaffDoor({ device, sells, now, onBack, onStopped }: {
   device: StoredDevice
   /** the exhibition this kiosk sells, when known */
   sells: string | null
-  state: 'selling' | 'closed' | 'trouble'
+  /** what the kiosk is doing right now, in words */
+  now: string
   onBack: () => void
   onStopped: () => void
 }) {
@@ -48,7 +49,7 @@ export function StaffDoor({ device, sells, state, onBack, onStopped }: {
     <dl className="kiosk-staff-facts">
       <dt>kiosk</dt><dd className="keep">{device.name || 'no name'}</dd>
       {sells ? <><dt>sells</dt><dd className="keep">{sells}</dd></> : null}
-      <dt>right now</dt><dd>{state === 'selling' ? 'selling tickets for today' : state === 'closed' ? 'closed: its key has been switched off' : 'cannot reach the server'}</dd>
+      <dt>right now</dt><dd>{now}</dd>
     </dl>
   )
 

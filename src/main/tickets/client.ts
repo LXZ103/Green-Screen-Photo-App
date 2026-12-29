@@ -1,5 +1,6 @@
 // The booth's side of the conversation with the ticketing server (imagination station).
 // The address rule, the reading of answers and the words for staff are in @shared/tickets; this file only does the asking.
+import { randomUUID } from 'node:crypto'
 import {
   normalizeTicketCode, parseLookup, parsePing, parseRedemption, parseUnredeemed, ticketsAddress, ticketsFailureOf, ticketsMessage,
   type TicketLookup, type TicketRedemption, type TicketsAction, type TicketsFailure, type TicketsPing, type TicketUnredeemed
@@ -22,8 +23,13 @@ export type TicketsFetch = (input: string, init: { method: string; headers: Reco
 }>
 type Config = () => TicketsSettings | undefined | Promise<TicketsSettings | undefined>
 
+/** Tickets itself said no: that press is over. After anything else it may have done the work all the same, and only its answer got lost. */
+const SAID_NO: readonly TicketsFailure[] = ['none-left', 'not-found', 'refused']
+
 export class TicketsClient {
   private readonly fetchImpl: TicketsFetch
+  /** the presses of "use" and "undo" that have had no answer yet, each with the id it was sent under */
+  private readonly unanswered = new Map<string, string>()
   constructor(private readonly cfg: Config, fetchImpl?: TicketsFetch, private readonly timeoutMs = TICKETS_TIMEOUT_MS) {
     this.fetchImpl = fetchImpl ?? ((u, i) => (globalThis.fetch as unknown as TicketsFetch)(u, i))
   }
@@ -42,13 +48,30 @@ export class TicketsClient {
     const id = typeof entitlementId === 'string' ? entitlementId.trim() : ''
     if (!id) return Promise.reject(new TicketsError('not-found', 'redeem'))
     const ref = typeof reference === 'string' ? reference.trim().slice(0, 120) : ''
-    return this.call('redeem', 'POST', '/api/booth/redeem', { entitlementId: id, ...(ref ? { reference: ref } : {}) }, parseRedemption)
+    return this.press(`use ${id} ${ref}`, requestId => this.call('redeem', 'POST', '/api/booth/redeem', { entitlementId: id, ...(ref ? { reference: ref } : {}), requestId }, parseRedemption))
   }
 
   unredeem(redemptionId: string): Promise<TicketUnredeemed> {
     const id = typeof redemptionId === 'string' ? redemptionId.trim() : ''
     if (!id) return Promise.reject(new TicketsError('not-found', 'unredeem'))
-    return this.call('unredeem', 'POST', '/api/booth/unredeem', { redemptionId: id }, parseUnredeemed)
+    return this.press(`undo ${id}`, requestId => this.call('unredeem', 'POST', '/api/booth/unredeem', { redemptionId: id, requestId }, parseUnredeemed))
+  }
+
+  /**
+   * One press of "use" or "undo" gets one id and keeps it until tickets answers. When the answer got lost on the way and staff press again,
+   * the same id goes out again, and tickets counts the photo once.
+   */
+  private async press<T>(what: string, ask: (requestId: string) => Promise<T>): Promise<T> {
+    const requestId = this.unanswered.get(what) ?? randomUUID()
+    this.unanswered.set(what, requestId)
+    try {
+      const out = await ask(requestId)
+      this.unanswered.delete(what)
+      return out
+    } catch (e) {
+      if (e instanceof TicketsError && SAID_NO.includes(e.kind)) this.unanswered.delete(what)
+      throw e
+    }
   }
 
   private async call<T>(doing: TicketsAction, method: 'GET' | 'POST', path: string, body: object | undefined, read: (v: unknown) => T | null, draft?: Partial<TicketsSettings>): Promise<T> {

@@ -47,7 +47,7 @@ async function scopeOf(c: Ctx): Promise<Scope & { today: string }> {
   if (!isDate(from) || !isDate(to)) throw bad('invalid', 'use dates like 2027-01-15')
   if (from > to) throw bad('invalid', 'the first day must be before the last day')
   if (daysBetween(from, to) >= MOST_DAYS) throw bad('too_long', 'choose a year or less')
-  return { orgId: c.orgId, run, from, to, now: c.now, today }
+  return { orgId: c.orgId, run, from, to, now: c.now, practice: c.config.practice, today }
 }
 
 /** ?day= for the attendance report: one day inside the range; today when it is in the range, otherwise the last day */
@@ -68,16 +68,16 @@ async function partnerOf(c: Ctx): Promise<string | null> {
 interface VoucherRow {
   id: string; code: string; currency: string; initial: number; balance: number; status: 'active' | 'void'
   purchaser_name: string | null; purchaser_email: string | null; recipient_name: string | null; recipient_email: string | null
-  message: string | null; expires_on: string | null; order_id: string | null; created_at: Date; order_number: string | null
+  message: string | null; expires_on: string | null; order_id: string | null; created_at: Date; practice: boolean; order_number: string | null
 }
 const VOUCHERS = sql`
   select vc.id, vc.code, vc.currency, vc.initial, vc.balance, vc.status, vc.purchaser_name, vc.purchaser_email, vc.recipient_name, vc.recipient_email,
-         vc.message, vc.expires_on, vc.order_id, vc.created_at, o.number as order_number
+         vc.message, vc.expires_on, vc.order_id, vc.created_at, vc.practice, o.number as order_number
   from vouchers vc left join orders o on o.id = vc.order_id and o.org_id = vc.org_id`
-const voucherRow = (v: VoucherRow, countries: Map<string, string | null>): OpsVoucherRow => ({
+const voucherRow = (v: VoucherRow, countries: Map<string, string | null>, practice: boolean): OpsVoucherRow => ({
   id: v.id, code: v.code, currency: v.currency, country: countries.get(v.currency) ?? null, initial: v.initial, balance: v.balance, status: v.status,
   purchaser_name: v.purchaser_name, purchaser_email: v.purchaser_email, recipient_name: v.recipient_name, recipient_email: v.recipient_email,
-  source: v.order_id ? 'sold' : 'issued', order_number: v.order_number, created_at: v.created_at.toISOString(),
+  source: v.order_id ? 'sold' : 'issued', order_number: v.order_number, created_at: v.created_at.toISOString(), practice_over: v.practice && !practice,
 })
 const countriesOf = async (c: Ctx) => new Map((await currenciesOf(c.db, c.orgId)).map(x => [x.currency, x.country]))
 /** text someone typed, made safe to look for inside other text: % and _ mean themselves */
@@ -104,7 +104,7 @@ async function voucher(c: Ctx, id: string): Promise<OpsVoucher> {
   const sign = { issue: 1, spend: -1, refund: 1, adjust: 1 }
   const off = v.status === 'void' ? said.filter(a => a.action === 'voucher.switched_off').at(-1) : undefined
   return {
-    ...voucherRow(v, countries), message: v.message, expires_on: v.expires_on,
+    ...voucherRow(v, countries, c.config.practice), message: v.message, expires_on: v.expires_on,
     order: order ? { ...order, paid_at: order.paid_at ? order.paid_at.toISOString() : null } : null,
     history: moves.map((m): OpsVoucherTx => ({
       id: m.id, kind: m.kind, change: sign[m.kind] * m.amount, order_id: m.order_id, order_number: m.order_number, order_token: m.order_token, by: m.by,
@@ -192,7 +192,7 @@ export const adminOpsRoutes: Route[] = [
   route('GET', '/api/admin/ops/vouchers', 'manager', async (c): Promise<OpsVoucherList> => {
     const q = (c.query('q') ?? '').trim().slice(0, 80)
     const status = c.query('status')
-    const offset = Math.max(0, Math.min(100_000, Number(c.query('offset')) || 0))
+    const offset = Math.trunc(Math.max(0, Math.min(100_000, Number(c.query('offset')) || 0)))
     const where: Sql[] = [sql`vc.org_id = ${c.orgId}`]
     if (status === 'active' || status === 'void') where.push(sql`vc.status = ${status}`)
     if (q) {
@@ -205,7 +205,7 @@ export const adminOpsRoutes: Route[] = [
       c.db.one<{ n: number }>(sql`select count(*)::int as n from vouchers vc where ${sql.join(where, sql` and `)}`),
       countriesOf(c),
     ])
-    return { rows: rows.map(v => voucherRow(v, countries)), total: total?.n ?? 0 }
+    return { rows: rows.map(v => voucherRow(v, countries, c.config.practice)), total: total?.n ?? 0 }
   }),
 
   route('GET', '/api/admin/ops/vouchers/:id', 'manager', (c): Promise<OpsVoucher> => voucher(c, c.params.id)),
@@ -219,13 +219,14 @@ export const adminOpsRoutes: Route[] = [
     await c.db.tx(async db => {
       const org = await db.one<{ name: string }>(sql`select name from orgs where id = ${c.orgId}`)
       // stamped by the database's own clock, like the spends and refunds the order code writes, so a voucher's history stays in order
-      await db.run(sql`insert into vouchers (id, org_id, code, currency, initial, balance, recipient_name, recipient_email, message)
-        values (${id}, ${c.orgId}, ${code}, ${input.currency}, ${input.amount}, ${input.amount}, ${input.recipient_name}, ${input.recipient_email}, ${input.message || null})`)
+      await db.run(sql`insert into vouchers (id, org_id, code, currency, initial, balance, recipient_name, recipient_email, message, practice)
+        values (${id}, ${c.orgId}, ${code}, ${input.currency}, ${input.amount}, ${input.amount}, ${input.recipient_name}, ${input.recipient_email}, ${input.message || null}, ${c.config.practice})`)
       await db.run(sql`insert into voucher_tx (id, voucher_id, kind, amount, staff_id) values (${tx}, ${id}, 'issue', ${input.amount}, ${c.staff?.id ?? null})`)
-      await queueEmail(db, c.orgId, voucherGift({
+      // it goes to somebody who did not ask for it. In practice mode there is nothing behind it, so it is never really sent
+      await queueEmail(db, c.orgId, { ...voucherGift({
         code, amount: input.amount, currency: input.currency, country: countries.get(input.currency) ?? '', locale: input.locale, from: org?.name ?? 'Imagination Station',
-        to_name: input.recipient_name, to_email: input.recipient_email, message: input.message || null, title: input.locale === 'en' ? 'Gift voucher' : 'Vale regalo',
-      }, c.baseUrl, c.config.practice))
+        to_name: input.recipient_name, to_email: input.recipient_email, message: input.message || null, title: input.locale === 'en' ? 'Gift voucher' : 'Tarjeta de regalo',
+      }, c.baseUrl, c.config.practice), keep: c.config.practice })
       await audit(db, actorOf(c), 'voucher.issued', 'voucher', id, { code, amount: input.amount, currency: input.currency, recipient: input.recipient_email, reason: input.reason, tx })
     })
     await flushEmails(c.db, c.config)

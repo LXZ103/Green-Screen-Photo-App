@@ -4,13 +4,14 @@ import { api, ApiFailure } from '../lib/api'
 import { useAction, useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, navigate } from '../lib/router'
-import { Button, Failed, Field, Loading, Note, TextArea, TextInput } from '../ui/kit'
-import { BackLink, Cur, fieldProblem, focusFirstProblem, isEmail, Message, Picture, tint, useErrorText, useTitle } from './parts'
+import { Button, Failed, Field, Note, TextArea, TextInput } from '../ui/kit'
+import { loadGift, rememberGift, saveGift } from './cart'
+import { BackLink, Cur, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, mixed, Num, Picture, tint, Title, useConfig, useErrorText, useProblem, useTitle } from './parts'
 
 // Gift vouchers. Every exhibition has its own design; a voucher can be spent on any exhibition priced in the same currency.
 
 export function Gift() {
-  const { t, money } = useI18n()
+  const { t } = useI18n()
   const errorText = useErrorText()
   const runs = useLoad(() => api.get<RunCard[]>('/api/runs'), [])
   const [code, setCode] = useState('')
@@ -20,10 +21,11 @@ export function Gift() {
   if (runs.error && !runs.data) return <Failed error={new Error(errorText(runs.error))} retry={runs.reload} label={t('common.tryAgain')} />
   if (!runs.data) return <Loading />
   const list = runs.data.filter(r => r.gift && r.on_sale)
+  const letters = mixed(list)
   return (
     <div className="wrap store-section" style={{ paddingTop: 32 }}>
       <div className="stack" style={{ gap: 8, maxWidth: 640 }}>
-        <h1>{t('gift.title')}</h1>
+        <Title>{t('gift.title')}</Title>
         <p className="muted">{t('gift.text')}</p>
       </div>
       {list.length ? (
@@ -32,7 +34,7 @@ export function Gift() {
             <Link key={r.slug} to={`/e/${r.slug}/gift`} className="store-giftcard" style={tint(r.tint)}>
               <Picture src={r.art.voucher} />
               <div className="store-giftcard-in">
-                <span className="eyebrow">{t('gift.voucher')} · {r.currency}</span>
+                <span className="eyebrow">{t('gift.voucher')}{letters ? ` · ${r.currency}` : ''}{r.is_example ? ` · ${t('run.example')}` : ''}</span>
                 <span className="store-giftcard-title">{r.short}</span>
                 <span className="muted small">{r.venue.city}</span>
               </div>
@@ -48,23 +50,32 @@ export function Gift() {
           <Button type="submit" busy={check.busy} disabled={code.trim().length < 4}>{t('gift.check')}</Button>
         </form>
         {check.error ? <p className="small store-bad">{errorText(check.error)}</p> : null}
-        {found ? <Note tone="ok"><span className="mono">{found.code}</span> · {t('gift.balance', { amount: money(found.balance, found.currency) })} <Cur code={found.currency} beside={money(found.balance, found.currency)} /></Note> : null}
+        {found ? <Balance voucher={found} runs={runs.data} /> : null}
       </section>
     </div>
   )
 }
 
+/** what is left on a voucher, written the way the exhibitions with its currency write their prices */
+export function Balance({ voucher, runs }: { voucher: { code: string; currency: string; balance: number }; runs: RunCard[] }) {
+  const { tx, money } = useI18n()
+  const amount = money(voucher.balance, voucher.currency, runs.find(r => r.currency === voucher.currency)?.venue.country)
+  return <Note tone="ok"><span className="mono">{voucher.code}</span> · {tx('gift.balance', { amount: <Num>{amount}</Num> })} {mixed([...runs, voucher]) ? <Cur code={voucher.currency} beside={amount} /> : null}</Note>
+}
+
 export function GiftBuy({ slug }: { slug: string }) {
   const { t, tx, tl, money, locale, suggest } = useI18n()
+  const { practice, mail } = useConfig()
   const errorText = useErrorText()
   const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
   const run = load.data
-  const [amount, setAmount] = useState<number | null>(null)
-  const [f, setF] = useState({ recipient_name: '', recipient_email: '', message: '', name: '', email: '' })
+  const [f, setF] = useState(() => loadGift(slug))
+  useEffect(() => saveGift(slug, f), [slug, f])
+  const amounts = run?.voucher?.amounts ?? []
+  const amount = f.amount != null && amounts.includes(f.amount) ? f.amount : amounts[Math.min(1, amounts.length - 1)] ?? null
   const [problems, setProblems] = useState<Record<string, string | undefined>>({})
   useTitle(run ? `${t('gift.voucher')} · ${run.short}` : undefined)
   useEffect(() => { if (run) suggest(run.locale) }, [run, suggest])
-  useEffect(() => { if (run?.voucher && amount == null) setAmount(run.voucher.amounts[Math.min(1, run.voucher.amounts.length - 1)] ?? null) }, [run, amount])
 
   const buy = useAction(async () => {
     const p: Record<string, string | undefined> = {}
@@ -79,12 +90,15 @@ export function GiftBuy({ slug }: { slug: string }) {
         run: slug, amount, locale, recipient_name: f.recipient_name.trim(), recipient_email: f.recipient_email.trim(), ...(f.message.trim() ? { message: f.message.trim() } : {}),
         buyer: { name: f.name.trim(), email: f.email.trim() },
       })
+      rememberGift(slug, order.token)   // what is filled in stays until the voucher is paid for, for a guest who comes back
       navigate(`/o/${order.token}`)
     } catch (e) {
+      if (e instanceof ApiFailure && ['amount', 'no_vouchers'].includes(e.code)) load.reload()   // the amounts have changed since the page was opened
       if (e instanceof ApiFailure && e.fields) setProblems({ recipient_name: fieldProblem(e.fields, 'recipient_name', t), recipient_email: fieldProblem(e.fields, 'recipient_email', t), name: fieldProblem(e.fields, 'name', t), email: fieldProblem(e.fields, 'email', t) })
       throw e
     }
   })
+  useProblem(buy.error)
 
   if (load.error && !run) {
     if (load.error.status === 404) return <Message icon="search" title={t('missing.exhibition')}><Link to="/gift" className="btn">{t('nav.gift')}</Link></Message>
@@ -93,7 +107,9 @@ export function GiftBuy({ slug }: { slug: string }) {
   if (!run) return <Loading />
   if (!run.voucher || !run.on_sale) return <Message icon="gift" title={t('gift.noneHere')}><Link to="/gift" className="btn">{t('gift.others')}</Link></Message>
   const m = (a: number) => money(a, run.currency, run.venue.country)
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF(prev => ({ ...prev, [k]: e.target.value }))
+  /** practice mode writes to nobody but the buyer */
+  const kept = practice && !(mail && isEmail(f.email) && f.recipient_email.trim().toLowerCase() === f.email.trim().toLowerCase())
+  const set = (k: 'recipient_name' | 'recipient_email' | 'message' | 'name' | 'email') => (e: { target: { value: string } }) => setF(prev => ({ ...prev, [k]: e.target.value }))
 
   return (
     <div className="wrap store-gift" style={tint(run.tint)}>
@@ -112,20 +128,21 @@ export function GiftBuy({ slug }: { slug: string }) {
           </div>
           <p className="muted">{tl(run.voucher.blurb)}</p>
           <p className="faint small">{tx('gift.terms', { currency: <span className="keep">{run.currency}</span> })}</p>
+          <Example run={run} />
         </div>
 
         <form className="stack" style={{ gap: 18 }} noValidate onSubmit={e => { e.preventDefault(); void buy.run() }}>
-          <h1>{t('gift.buyTitle')}</h1>
+          <Title>{t('gift.buyTitle')}</Title>
           <div className="stack" style={{ gap: 8 }}>
             <span className="eyebrow">{t('gift.amount')}</span>
             <div className="store-amounts" role="radiogroup" aria-label={t('gift.amount')}>
-              {run.voucher.amounts.map(a => <button key={a} type="button" role="radio" aria-checked={a === amount} className="store-amount num" onClick={() => setAmount(a)}>{m(a)}</button>)}
+              {run.voucher.amounts.map(a => <button key={a} type="button" role="radio" aria-checked={a === amount} className="store-amount num" onClick={() => setF(prev => ({ ...prev, amount: a }))}>{m(a)}</button>)}
             </div>
           </div>
           <div className="stack" style={{ gap: 14 }}>
             <span className="eyebrow">{t('gift.who')}</span>
             <Field label={t('gift.theirName')} error={problems.recipient_name}><TextInput value={f.recipient_name} bad={!!problems.recipient_name} onChange={set('recipient_name')} maxLength={120} autoComplete="off" /></Field>
-            <Field label={t('gift.theirEmail')} hint={t('gift.theirEmailHint')} error={problems.recipient_email}><TextInput type="email" inputMode="email" autoCapitalize="none" value={f.recipient_email} bad={!!problems.recipient_email} onChange={set('recipient_email')} maxLength={200} autoComplete="off" /></Field>
+            <Field label={t('gift.theirEmail')} hint={t(kept ? 'gift.theirEmailKept' : 'gift.theirEmailHint')} error={problems.recipient_email}><TextInput type="email" inputMode="email" autoCapitalize="none" value={f.recipient_email} bad={!!problems.recipient_email} onChange={set('recipient_email')} maxLength={200} autoComplete="off" /></Field>
             <Field label={t('gift.message')} hint={`${f.message.length} / 500`}><TextArea value={f.message} onChange={set('message')} maxLength={500} rows={3} /></Field>
           </div>
           <div className="stack" style={{ gap: 14 }}>
@@ -134,7 +151,7 @@ export function GiftBuy({ slug }: { slug: string }) {
             <Field label={t('form.email')} hint={t('gift.yourEmailHint')} error={problems.email}><TextInput type="email" name="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={f.email} bad={!!problems.email} onChange={set('email')} maxLength={200} /></Field>
           </div>
           {buy.error ? <Note tone="bad">{errorText(buy.error)}</Note> : null}
-          <Button type="submit" variant="primary" size="big" block busy={buy.busy} disabled={amount == null}>{amount != null ? t('gift.toPay', { amount: m(amount) }) : t('common.continue')}</Button>
+          <Button type="submit" variant="primary" size="big" block busy={buy.busy} disabled={amount == null}>{amount != null ? <span>{tx('gift.toPay', { amount: <Num>{m(amount)}</Num> })}</span> : t('common.continue')}</Button>
         </form>
       </div>
     </div>

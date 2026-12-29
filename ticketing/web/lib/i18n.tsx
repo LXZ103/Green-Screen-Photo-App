@@ -18,6 +18,7 @@ export interface I18n {
   n(base: PluralBase, count: number, vars?: Record<string, string | number>): string
   /** a text that comes in both languages from the server */
   tl(text: L | null | undefined): string
+  /** short, with the currency's own sign ("$48.90"); where prices in several currencies meet, the page puts the letters beside it */
   money(amount: number, currency: string, country?: string): string
   date(date: string, style?: 'long' | 'short' | 'medium'): string
   month(month: string): string
@@ -56,7 +57,7 @@ export function LocaleProvider({ children, fixed }: { children: ReactNode; fixed
     }),
     n: (base, count, vars) => plural(locale, base, count, vars),
     tl: text => tl(text, locale),
-    money: (amount, currency, country) => formatMoney(amount, currency, locale, country),
+    money: (amount, currency, country) => formatMoney(amount, currency, locale, country, true),
     date: (date, style = 'long') => (style === 'long' ? longDate : style === 'short' ? shortDate : mediumDate)(date, locale),
     month: m => monthName(m, locale),
     time: time => clock(time, locale),

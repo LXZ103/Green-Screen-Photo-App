@@ -12,7 +12,7 @@ export const TONE: Record<ScanResult['result'], Tone> = { ok: 'ok', warn: 'ask',
 
 /** the two or three large words for each answer */
 export const HEADLINE: Record<ScanResult['reason'], string> = {
-  admitted: 'admit one', already_used: 'already used', void: 'cancelled', not_found: 'not our ticket',
+  admitted: 'admit one', already_used: 'already used', void: 'cancelled', not_found: 'not our ticket', order_code: 'the order, not a ticket',
   wrong_exhibition: 'another exhibition', wrong_day: 'wrong day', early: 'early', late: 'late',
 }
 export const admit = (people: number): string => (people === 1 ? 'admit one' : `admit ${people}`)
@@ -58,12 +58,12 @@ export function logWords(result: string): { tone: Tone | 'off'; text: string } {
   if (result.startsWith('admitted_')) return { tone: 'ok', text: `let in · ${ASKED[result.slice('admitted_'.length)] ?? 'anyway'}` }
   if (ASKED[result]) return { tone: 'ask', text: `asked · ${ASKED[result]}` }
   if (result === 'undone') return { tone: 'off', text: 'scan undone' }
-  if (result === 'already_used') return { tone: 'no', text: 'already used' }
-  if (result === 'void') return { tone: 'no', text: 'cancelled' }
-  if (result === 'not_found') return { tone: 'no', text: 'not our ticket' }
-  if (result === 'wrong_exhibition') return { tone: 'no', text: 'another exhibition' }
+  if (result in HEADLINE) return { tone: 'no', text: HEADLINE[result as ScanResult['reason']] }
   return { tone: 'off', text: result.replace(/_/g, ' ') }
 }
+
+/** what an undone scan leaves: a ticket whose order was refunded in the meantime is cancelled, like the others of that order */
+export const undoneLine = (t: Pick<ScanTicket, 'status'>): string => (t.status === 'void' ? 'this order was refunded, so the ticket is cancelled' : 'this ticket can be used again')
 
 /** a ticket code has letters and numbers, 16 in all; a ticket link has /t/ in it. A name or an order number has neither. */
 export function looksLikeTicket(text: string): boolean {

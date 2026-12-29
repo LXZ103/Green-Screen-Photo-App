@@ -1,10 +1,17 @@
+import { existsSync, readFileSync } from 'node:fs'
+
 export interface Config {
   /** Postgres address; without one the embedded database in dataDir is used */
   databaseUrl?: string
   dataDir: string
-  /** where the site lives, for links in emails and QR codes; empty = work it out from each request */
+  /** the port the self-hosted server listens on */
+  port: number
+  /**
+   * where the site lives: links in emails, QR codes and calendar files are made from it. Empty only while the server answers nobody but
+   * this computer (server/node.ts sees to that): then the address is taken from the request, which anybody else could make up.
+   */
   publicUrl: string
-  /** practice mode: pretend payments, emails kept in the outbox. The only mode until a payment company is chosen. */
+  /** practice mode: pretend payments. The only mode until a payment company is chosen. Whether emails are sent is a setting of its own (email). */
   practice: boolean
   orgSlug: string
   orgName: string
@@ -18,31 +25,90 @@ export interface Config {
   email: { provider: 'outbox' | 'resend'; from: string; resendKey?: string }
   holdMinutes: number
   sessionDays: number
-  /** set behind a proxy that fills x-forwarded-for (Vercel does) */
-  trustProxy: boolean
+  /**
+   * how many proxies stand in front of the server, 0 when there is none. Each one writes who called it at the end of x-forwarded-for,
+   * so the visitor is that many places from the end; anything before that is what the visitor typed.
+   */
+  proxies: number
 }
 
 /** the owner password written in .env.example. The whole world can read it, so it is only good on the computer the server runs on. */
 export const EXAMPLE_OWNER_PASSWORD = 'imagine-practice-only'
+/** the shortest password an account may have */
+export const PASSWORD_LENGTH = 10
 
-const flag = (v: string | undefined, fallback: boolean) => (v === undefined || v === '' ? fallback : /^(1|true|yes|on)$/i.test(v))
+/** the server cannot start like this: the message says why, and what to do about it */
+export class StartError extends Error {}
+
+/**
+ * KEY=value lines from a file, without overriding what is already set. When a file was named on the command line (--env-file, for a
+ * database online) that one is meant instead: the settings for this computer must not fill its gaps.
+ */
+export function loadEnvFile(file: string): void {
+  if (!existsSync(file) || process.execArgv.some(a => a.startsWith('--env-file'))) return
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line)
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2')
+  }
+}
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const resendKey = env.RESEND_API_KEY || undefined
-  return {
-    databaseUrl: env.DATABASE_URL || undefined,
-    dataDir: env.DATA_DIR || '.data/db',
-    publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''),
-    practice: flag(env.PRACTICE_MODE, true),
+  // A value that cannot be meant never turns into the default without a word: a store that looks open and sends no tickets is worse
+  // than one that does not start. Everything that is wrong is said at once, by the setting's name.
+  const wrong: string[] = []
+  const text = (name: string) => env[name]?.trim() || undefined
+  const flag = (name: string, fallback: boolean): boolean => {
+    const v = text(name)
+    if (v && !/^(1|true|yes|on|0|false|no|off)$/i.test(v)) wrong.push(`${name} is "${v}": use true or false`)
+    return v ? /^(1|true|yes|on)$/i.test(v) : fallback
+  }
+  const whole = (name: string, fallback: number, min: number, max: number): number => {
+    const v = text(name)
+    if (v && !(/^\d+$/.test(v) && Number(v) >= min && Number(v) <= max)) wrong.push(`${name} is "${v}": use a whole number from ${min} to ${max}`)
+    return v ? Number(v) : fallback
+  }
+  /** http(s)://name, with nothing after it */
+  const site = (address: string): string => {
+    try {
+      const u = new URL(address.replace(/\/+$/, ''))
+      if (/^https?:$/.test(u.protocol) && u.pathname === '/' && !u.search && !u.hash && !u.username) return u.origin
+    } catch { /* said below */ }
+    wrong.push(`PUBLIC_URL is "${address}": use the site's whole address with nothing after it, like https://tickets.example.com`)
+    return ''
+  }
+
+  const provider = (text('EMAIL_PROVIDER') ?? 'outbox').toLowerCase()
+  const resendKey = text('RESEND_API_KEY'), from = text('EMAIL_FROM')
+  if (provider !== 'outbox' && provider !== 'resend') wrong.push(`EMAIL_PROVIDER is "${provider}": use resend to send emails, or outbox to keep them in the back office`)
+  if (provider === 'resend' && !resendKey) wrong.push('RESEND_API_KEY is not set: with EMAIL_PROVIDER=resend no email can be sent without it')
+  if (provider === 'resend' && !/^([^<>]*<[^\s@<>]+@[^\s@<>]+>|[^\s@<>]+@[^\s@<>]+)$/.test(from ?? '')) wrong.push(`EMAIL_FROM is ${from ? `"${from}"` : 'not set'}: with EMAIL_PROVIDER=resend use an address on a domain of your own, like Tickets <tickets@example.com>`)
+
+  const ownerEmail = text('OWNER_EMAIL'), ownerPassword = env.OWNER_PASSWORD || undefined
+  if (ownerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) wrong.push(`OWNER_EMAIL is "${ownerEmail}": that is not an email address`)
+  if (ownerPassword && ownerPassword.length < PASSWORD_LENGTH) wrong.push(`OWNER_PASSWORD is too short: use at least ${PASSWORD_LENGTH} characters`)
+
+  const proxies = flag('TRUST_PROXY', !!env.VERCEL || !!text('TRUSTED_PROXIES')) ? whole('TRUSTED_PROXIES', 1, 1, 10) : 0
+  // Vercel knows the project's own address, so there the setting may be left out
+  const address = text('PUBLIC_URL') ?? (env.VERCEL && text('VERCEL_PROJECT_PRODUCTION_URL') ? `https://${text('VERCEL_PROJECT_PRODUCTION_URL')}` : undefined)
+  if (!address && (proxies || provider === 'resend')) wrong.push(`PUBLIC_URL is not set: ${provider === 'resend' ? 'real emails are on' : 'visitors come in through a proxy'}, so the links need the site's own address, like https://tickets.example.com`)
+
+  const config: Config = {
+    databaseUrl: text('DATABASE_URL'),
+    dataDir: text('DATA_DIR') ?? '.data/db',
+    port: whole('PORT', 8787, 1, 65535),
+    publicUrl: address ? site(address) : '',
+    practice: flag('PRACTICE_MODE', true),
     orgSlug: env.ORG_SLUG || 'imagine',
     orgName: env.ORG_NAME || 'Imagine',
-    ownerEmail: env.OWNER_EMAIL || undefined,
-    ownerPassword: env.OWNER_PASSWORD || undefined,
-    seedExamples: flag(env.SEED_EXAMPLES, true),
-    seedSales: flag(env.SEED_SALES, true),
-    email: { provider: env.EMAIL_PROVIDER === 'resend' && resendKey ? 'resend' : 'outbox', from: env.EMAIL_FROM || 'imagination station tickets <tickets@example.com>', resendKey },
-    holdMinutes: Number(env.HOLD_MINUTES) || 10,
-    sessionDays: Number(env.SESSION_DAYS) || 14,
-    trustProxy: flag(env.TRUST_PROXY, !!env.VERCEL),
+    ownerEmail,
+    ownerPassword,
+    seedExamples: flag('SEED_EXAMPLES', true),
+    seedSales: flag('SEED_SALES', true),
+    email: { provider: provider === 'resend' ? 'resend' : 'outbox', from: from ?? 'imagination station tickets <tickets@example.com>', resendKey },
+    holdMinutes: whole('HOLD_MINUTES', 10, 1, 1440),
+    sessionDays: whole('SESSION_DAYS', 14, 1, 365),
+    proxies,
   }
+  if (wrong.length) throw new StartError(`these settings have to be put right first:\n${wrong.map(w => `  ${w}`).join('\n')}`)
+  return config
 }

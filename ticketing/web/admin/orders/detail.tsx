@@ -2,21 +2,23 @@ import { useState } from 'react'
 import type { AdminOrder } from '../../../shared/api-admin'
 import type { Me } from '../../../shared/api-staff'
 import { api } from '../../lib/api'
+import { onlyPractice } from '../../lib/booking'
 import { useLoad } from '../../lib/hooks'
+import { mailState } from '../../lib/mail'
 import { Link } from '../../lib/router'
 import { Badge, Button, Icon, Note } from '../../ui/kit'
 import { actionWords, Detail } from '../parts/log'
 import { Page, Waiting } from '../parts/parts'
-import { at, CHANNEL, cityOf, day, EMAIL_STATUS, emailKind, money, ORDER_STATUS, people, plural, provider, Status, time } from '../parts/words'
+import { at, CHANNEL, cityOf, day, emailKind, money, ONLY_PRACTICE, ORDER_STATUS, people, plural, provider, Status, time } from '../parts/words'
 import { accessWords, MoveDialog, NoteBox, RefundDialog, ResendDialog } from './actions'
 
 /** everything about one order, and what a manager can do with it */
 export default function OrderDetail({ id, me }: { id: string; me: Me }) {
   const order = useLoad(() => api.get<AdminOrder>(`/api/admin/orders/${encodeURIComponent(id)}`), [id])
-  return <Waiting of={order}>{o => <Loaded order={o} me={me} set={order.set} />}</Waiting>
+  return <Waiting of={order}>{o => <Loaded order={o} me={me} set={order.set} reload={order.reload} />}</Waiting>
 }
 
-function Loaded({ order: o, me, set }: { order: AdminOrder; me: Me; set: (o: AdminOrder) => void }) {
+function Loaded({ order: o, me, set, reload }: { order: AdminOrder; me: Me; set: (o: AdminOrder) => void; reload: () => void }) {
   const [open, setOpen] = useState<'resend' | 'move' | 'refund' | null>(null)
   const fmt = (n: number) => money(n, o.currency, o.run.country)
   const when = (iso: string) => at(iso, o.run.timezone)
@@ -25,7 +27,7 @@ function Loaded({ order: o, me, set }: { order: AdminOrder; me: Me; set: (o: Adm
   return (
     <Page crumb={{ to: '/admin/orders', label: 'orders' }}
       title={<>order <span className="mono">{o.number}</span></>}
-      sub={<span className="row wrapping" style={{ gap: 10 }}><Status of={ORDER_STATUS[o.status]} /><span>{CHANNEL[o.channel]}{o.sold_by ? ` · sold by ${o.sold_by}` : ''} · bought {when(o.created_at)} ({cityOf(o.run.timezone)} time)</span></span>}
+      sub={<span className="row wrapping" style={{ gap: 10 }}><Status of={ORDER_STATUS[o.status]} />{o.practice_over ? <Status of={ONLY_PRACTICE} /> : null}<span>{CHANNEL[o.channel]}{o.sold_by ? ` · sold by ${o.sold_by}` : ''} · bought {when(o.created_at)} ({cityOf(o.run.timezone)} time)</span></span>}
       actions={<>
         <Button size="small" icon="mail" disabled={!o.can.resend} onClick={() => setOpen('resend')}>send again</Button>
         <Button size="small" icon="calendar" disabled={!o.can.move} onClick={() => setOpen('move')}>move</Button>
@@ -34,6 +36,7 @@ function Loaded({ order: o, me, set }: { order: AdminOrder; me: Me; set: (o: Adm
       </>}>
 
       {o.status === 'pending' && o.hold_expires_at ? <Note tone="warn">not paid for yet. the places are kept until {when(o.hold_expires_at)}; after that they go back on sale.</Note> : null}
+      {o.practice_over ? <Note tone="warn">{onlyPractice(o.kind)}</Note> : null}
       {o.status === 'expired' || o.status === 'cancelled' ? <Note>this order was never paid for, so there are no tickets and nothing to refund.</Note> : null}
 
       <div className="bo-split">
@@ -145,12 +148,15 @@ function Loaded({ order: o, me, set }: { order: AdminOrder; me: Me; set: (o: Adm
             <h3>emails</h3>
             {o.emails.length ? (
               <div className="bo-rows">
-                {o.emails.map(m => (
-                  <Link key={m.id} to={`/admin/emails/${m.id}`}>
-                    <div className="bo-two-line"><span className="strong">{emailKind(m.kind)}</span><small><span className="keep">{m.to_email}</span> · {when(m.created_at)}</small></div>
-                    <Status of={me.practice && m.status === 'outbox' ? { label: 'kept', tone: 'off' } : EMAIL_STATUS[m.status]} />
-                  </Link>
-                ))}
+                {o.emails.map(m => {
+                  const now = mailState(m, me.mail, o.run.timezone)
+                  return (
+                    <Link key={m.id} to={`/admin/emails/${m.id}`}>
+                      <div className="bo-two-line"><span className="strong">{emailKind(m.kind)}</span><small><span className="keep">{m.to_email}</span> · {when(m.created_at)}{now.next ? ` · ${now.next}` : ''}</small></div>
+                      <Status of={now} />
+                    </Link>
+                  )
+                })}
               </div>
             ) : <p className="muted small">no email has been written for this order.</p>}
           </section>
@@ -162,7 +168,7 @@ function Loaded({ order: o, me, set }: { order: AdminOrder; me: Me; set: (o: Adm
                 {o.activity.map(a => (
                   <li key={a.id}>
                     <span><span className="strong">{actionWords(a.action)}</span> <span className="faint">· <span className="keep">{a.actor}</span> · {when(a.at)}</span></span>
-                    <Detail detail={a.detail} currency={o.currency} skip={['number']} />
+                    <Detail action={a.action} detail={a.detail} currency={o.currency} skip={['number']} />
                   </li>
                 ))}
               </ul>
@@ -171,9 +177,10 @@ function Loaded({ order: o, me, set }: { order: AdminOrder; me: Me; set: (o: Adm
         </div>
       </div>
 
-      <ResendDialog order={o} open={open === 'resend'} onClose={close} onDone={set} practice={me.practice} />
-      <MoveDialog order={o} open={open === 'move'} onClose={close} onDone={set} />
-      <RefundDialog order={o} open={open === 'refund'} onClose={close} onDone={set} />
+      <ResendDialog order={o} mail={me.mail} open={open === 'resend'} onClose={close} onDone={set} />
+      <MoveDialog order={o} mail={me.mail} open={open === 'move'} onClose={close} onDone={set} />
+      {/* closed without an answer, the money may have gone back all the same: look at the order again */}
+      <RefundDialog order={o} mail={me.mail} open={open === 'refund'} onClose={() => { close(); reload() }} onDone={set} />
     </Page>
   )
 }

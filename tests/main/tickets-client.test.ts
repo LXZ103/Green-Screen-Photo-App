@@ -48,11 +48,14 @@ describe('asking the ticketing server', () => {
     expect(await c.redeem(' ent_1 ', ' A012 ')).toEqual({ redemptionId: 'red_1', package: { ...pack, used: 2, remaining: 1 } })
     await c.redeem('ent_1', '   ')
     expect(await c.unredeem('red_1')).toEqual({ package: pack })
-    expect(f.calls.map(x => [x.url.slice(URL_.length), x.method, x.body])).toEqual([
-      ['/api/booth/redeem', 'POST', JSON.stringify({ entitlementId: 'ent_1', reference: 'A012' })],
-      ['/api/booth/redeem', 'POST', JSON.stringify({ entitlementId: 'ent_1' })],
-      ['/api/booth/unredeem', 'POST', JSON.stringify({ redemptionId: 'red_1' })]
+    // every press brings an id of its own, so tickets can tell a press that was sent again from a new one
+    const requestId = expect.stringMatching(/^[0-9a-f-]{36}$/)
+    expect(f.calls.map(x => [x.url.slice(URL_.length), x.method, JSON.parse(x.body!)])).toEqual([
+      ['/api/booth/redeem', 'POST', { entitlementId: 'ent_1', reference: 'A012', requestId }],
+      ['/api/booth/redeem', 'POST', { entitlementId: 'ent_1', requestId }],
+      ['/api/booth/unredeem', 'POST', { redemptionId: 'red_1', requestId }]
     ])
+    expect(new Set(f.calls.map(x => JSON.parse(x.body!).requestId)).size).toBe(3)
     const long = fake({ status: 200, body: { redemptionId: 'red_3', package: pack } })
     await client(long.fetchImpl).redeem('ent_1', 'x'.repeat(500))
     expect(JSON.parse(long.calls[0].body!).reference).toHaveLength(120)
@@ -177,5 +180,88 @@ describe('asking the ticketing server', () => {
       const m = await client(fake(a as never).fetchImpl).ping().then(() => '', e => String((e as Error).message))
       expect(m).not.toBe(''); expect(m).not.toContain(KEY); expect(m).not.toContain('tickets.example.com')
     }
+  })
+})
+
+describe('a press of "use" or "undo" counts once, also when its answer gets lost', () => {
+  type Fate = 'answer' | 'lost' | 'trouble' | 'garbled' | 'login page' | 'never arrives' | 'another key'
+  /** tickets with one package of `qty` photos. it counts a press once, by the id that comes with it. `fate`: what becomes of the next requests */
+  function server(qty: number) {
+    const uses: { id: string; photo?: string; press?: string; undone?: string }[] = [], fate: Fate[] = [], ids: (string | undefined)[] = []
+    const now = () => { const used = uses.filter(u => !u.undone).length; return { ...pack, qty, used, remaining: qty - used } }
+    const work = (path: string, b: Record<string, string | undefined>): { status: number; body: unknown } => {
+      if (path.endsWith('/unredeem')) {
+        const u = uses.find(x => x.id === b.redemptionId)
+        if (!u || (u.undone && (!b.requestId || u.undone !== b.requestId))) return { status: 404, body: err('not_found') }
+        u.undone ??= b.requestId ?? 'no id'
+        return { status: 200, body: { package: now() } }
+      }
+      const before = b.requestId ? uses.find(x => x.press === b.requestId) : undefined
+      if (before) return { status: 200, body: { redemptionId: before.id, package: now() } }
+      if (now().remaining < 1) return { status: 409, body: err('none_left') }
+      uses.push({ id: `red_${uses.length + 1}`, photo: b.reference, press: b.requestId })
+      return { status: 200, body: { redemptionId: `red_${uses.length}`, package: now() } }
+    }
+    const fetchImpl: TicketsFetch = async (url, init) => {
+      const b = JSON.parse(init.body!), what = fate.shift() ?? 'answer'
+      ids.push(b.requestId)
+      const say = (status: number, raw: string) => ({ ok: status < 300, status, headers: { get: () => null }, text: async () => raw })
+      if (what === 'never arrives') throw new Error('no route')
+      if (what === 'login page') return say(200, '<title>welcome to the museum wifi</title>')
+      if (what === 'another key') return say(401, JSON.stringify(err('unauthorized')))
+      const a = work(url, b)
+      if (what === 'lost') throw new Error('socket hang up')
+      if (what === 'trouble') return say(502, 'bad gateway')
+      if (what === 'garbled') return say(200, '{}')
+      return say(a.status, JSON.stringify(a.body))
+    }
+    return { fetchImpl, fate, ids, left: () => now().remaining, photos: () => uses.filter(u => !u.undone).map(u => u.photo) }
+  }
+
+  it('use: pressed again after no answer, it is the same press, and the photo gets the use that is already there', async () => {
+    const t = server(2), c = client(t.fetchImpl)
+    t.fate.push('lost')
+    expect(await kindOf(c.redeem('ent_1', 'A014'))).toBe('offline')
+    expect(t.left()).toBe(1)
+    expect(await c.redeem('ent_1', 'A014')).toMatchObject({ redemptionId: 'red_1', package: { used: 1, remaining: 1 } })
+    expect(t.photos()).toEqual(['A014'])
+    // that press is over: the next one is new, for another photo and for the same one
+    await c.redeem('ent_1', 'A015')
+    expect(t.photos()).toEqual(['A014', 'A015'])
+    expect(await kindOf(c.redeem('ent_1', 'A014'))).toBe('none-left')
+    expect(new Set(t.ids).size).toBe(3)
+  })
+  it('use: the last photo of a package is not lost with the answer', async () => {
+    const t = server(1), c = client(t.fetchImpl)
+    t.fate.push('lost')
+    expect(await kindOf(c.redeem('ent_1', 'A014'))).toBe('offline')
+    expect(await c.redeem('ent_1', 'A014')).toMatchObject({ redemptionId: 'red_1', package: { remaining: 0 } })
+  })
+  it('the id is kept until tickets itself answers: trouble, a garbled answer, a login page or a wrong key say nothing about the first press', async () => {
+    const t = server(3), c = client(t.fetchImpl)
+    t.fate.push('lost', 'trouble', 'garbled', 'login page', 'another key', 'never arrives')
+    const said: string[] = []
+    for (let i = 0; i < 6; i++) said.push(await kindOf(c.redeem('ent_1', 'A014')))
+    expect(said).toEqual(['offline', 'server', 'unreadable', 'not-tickets', 'unauthorized', 'offline'])
+    expect(await c.redeem('ent_1', 'A014')).toMatchObject({ redemptionId: 'red_1' })
+    expect(t.photos()).toEqual(['A014'])
+    expect(new Set(t.ids).size).toBe(1)
+  })
+  it('two photos at once each have a press of their own', async () => {
+    const t = server(3), c = client(t.fetchImpl)
+    t.fate.push('lost', 'lost')
+    await Promise.allSettled([c.redeem('ent_1', 'A014'), c.redeem('ent_1', 'A015')])
+    await Promise.all([c.redeem('ent_1', 'A015'), c.redeem('ent_1', 'A014')])
+    expect(t.photos()).toEqual(['A014', 'A015'])
+  })
+  it('undo: pressed again after no answer, it is simply done, and the photo can be used for again', async () => {
+    const t = server(2), c = client(t.fetchImpl)
+    const { redemptionId } = await c.redeem('ent_1', 'A014')
+    t.fate.push('lost')
+    expect(await kindOf(c.unredeem(redemptionId))).toBe('offline')
+    expect(await c.unredeem(redemptionId)).toMatchObject({ package: { used: 0, remaining: 2 } })
+    expect(t.photos()).toEqual([])
+    expect(await c.redeem('ent_1', 'A014')).toMatchObject({ redemptionId: 'red_2' })
+    expect(t.photos()).toEqual(['A014'])
   })
 })

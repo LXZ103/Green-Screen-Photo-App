@@ -62,7 +62,7 @@ export default function Activity() {
                       <td className="bo-nowrap" style={{ verticalAlign: 'top' }}>{atHere(a.at)}</td>
                       <td className="keep" style={{ verticalAlign: 'top' }}>{a.actor}</td>
                       <td style={{ verticalAlign: 'top' }}><div className="bo-two-line"><span className="strong">{actionWords(a.action)}</span>{to ? <small><Link to={to}>open the {(a.entity ?? '').replace(/_/g, ' ')}</Link></small> : null}</div></td>
-                      <td style={{ verticalAlign: 'top', minWidth: 220 }}><Detail detail={a.detail} currency={a.currency} /></td>
+                      <td style={{ verticalAlign: 'top', minWidth: 220 }}><Detail action={a.action} detail={a.detail} currency={a.currency} /></td>
                     </tr>
                   )
                 })}

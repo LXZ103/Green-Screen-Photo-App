@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto'
 
 const scrypt = (password: string, salt: Buffer, len: number, n: number): Promise<Buffer> =>
   new Promise((resolve, reject) => scryptCb(password, salt, len, { N: n, r: 8, p: 1 }, (err, key) => (err ? reject(err) : resolve(key))))
@@ -24,3 +24,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
 export const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
 export const newSessionToken = (): string => randomBytes(32).toString('hex')
+
+/** a hash nobody can check a guess against without the key: for things there are few enough of to try them all, like internet addresses */
+export const keyedHash = (key: string, s: string): string => createHmac('sha256', key).update(s).digest('hex')
+export const newHashKey = (): string => randomBytes(32).toString('hex')

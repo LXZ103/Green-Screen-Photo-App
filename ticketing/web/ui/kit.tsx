@@ -1,5 +1,5 @@
 import QRCode from 'qrcode'
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { Component, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import type { ApiFailure } from '../lib/api'
 
 // The building blocks every screen is made of. Styles are in base.css.
@@ -20,11 +20,11 @@ export function Field({ label, hint, error, children }: { label: ReactNode; hint
     <label className="field">
       <span className="label">{label}</span>
       {children}
-      {error ? <span className="error" role="alert">{error}</span> : hint ? <span className="hint">{hint}</span> : null}
+      {error ? <span className="error" role="alert">{asWritten(error)}</span> : hint ? <span className="hint">{asWritten(hint)}</span> : null}
     </label>
   )
 }
-export const TextInput = ({ className = '', bad, ...rest }: InputHTMLAttributes<HTMLInputElement> & { bad?: boolean }) => <input className={`input ${bad ? 'bad' : ''} ${className}`} {...rest} />
+export const TextInput = ({ className = '', bad, ...rest }: InputHTMLAttributes<HTMLInputElement> & { bad?: boolean }) => <input className={`input ${bad ? 'bad' : ''} ${className}`} aria-invalid={bad || undefined} {...rest} />
 export const TextArea = ({ className = '', ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea className={`input ${className}`} {...rest} />
 export const Select = ({ className = '', children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) => <select className={`input ${className}`} {...rest}>{children}</select>
 
@@ -47,35 +47,69 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
 }
 
 export const Badge = ({ tone, line, children }: { tone?: 'ok' | 'warn' | 'bad' | 'off'; line?: boolean; children: ReactNode }) => <span className={`badge ${tone ?? ''} ${line ? 'line' : ''}`}>{children}</span>
-export const Note = ({ tone, children }: { tone?: 'ok' | 'warn' | 'bad'; children: ReactNode }) => <div className={`note ${tone ?? ''}`} role={tone === 'bad' ? 'alert' : undefined}>{children}</div>
-export const Spinner = ({ small }: { small?: boolean }) => <span className={`spinner ${small ? 'small' : ''}`} role="status" aria-label="loading" />
-export const Loading = ({ label }: { label?: string }) => <div className="center"><Spinner />{label ? <p className="muted">{label}</p> : null}</div>
+export const Note = ({ tone, children }: { tone?: 'ok' | 'warn' | 'bad'; children: ReactNode }) => <div className={`note ${tone ?? ''}`} role={tone === 'bad' ? 'alert' : undefined}>{asWritten(children)}</div>
+/** label and spoken are what a screen reader says: the staff screens are in English, the store gives its own words */
+export const Spinner = ({ small, label = 'loading' }: { small?: boolean; label?: string }) => <span className={`spinner ${small ? 'small' : ''}`} role="status" aria-label={label} />
+export const Loading = ({ label, spoken }: { label?: string; spoken?: string }) => <div className="center"><Spinner label={spoken} />{label ? <p className="muted">{label}</p> : null}</div>
 export const Wordmark = ({ size = 22 }: { size?: number }) => <span className="wordmark" style={{ fontSize: size }} role="img" aria-label="imagine" />
 
 /** what to show when loading failed: the reason in plain words and a way to try again */
 export function Failed({ error, retry, label = 'try again' }: { error: ApiFailure | Error; retry?: () => void; label?: string }) {
   return (
     <div className="center">
-      <p className="strong">{error.message}</p>
+      <p className="strong">{asWritten(error.message)}</p>
       {retry ? <Button onClick={retry}>{label}</Button> : null}
     </div>
   )
 }
 
-/** a panel over the page. Esc and a click outside close it; focus moves into it and comes back afterwards. */
+/** shows something else when drawing what is inside it goes wrong, so nobody is left with an empty screen */
+export class Safely extends Component<{ children: ReactNode; instead: ReactNode }, { broken: boolean }> {
+  state = { broken: false }
+  static getDerivedStateFromError() { return { broken: true } }
+  render() { return this.state.broken ? this.props.instead : this.props.children }
+}
+
+const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])'
+/** where Tab must go so it stays inside a panel: round to the other end, or back in when the focus is behind it. null = the browser's own next stop is inside too. */
+export function nextInside(panel: HTMLElement, at: Element | null, back: boolean): HTMLElement | null {
+  const stops = [...panel.querySelectorAll<HTMLElement>(STOPS)].filter(el => el.getClientRects().length)
+  const [first = panel, last = panel] = [stops[0], stops[stops.length - 1]]
+  if (!at || !panel.contains(at)) return back ? last : first
+  if (back) return at === first || at === panel ? last : null
+  return at === last ? first : null
+}
+
+/** the panels that are open, the top one last: only that one listens to the keyboard */
+const panels: object[] = []
+
+/** a panel over the page. Esc and a click outside close it; focus moves into it, stays there while it is open and comes back afterwards. */
 export function Sheet({ open, onClose, title, wide, closeLabel = 'close', children }: { open: boolean; onClose: () => void; title: ReactNode; wide?: boolean; closeLabel?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
+  // kept aside, so a page that draws itself again does not take the focus out of the field someone is typing in
+  const close = useRef(onClose)
+  close.current = onClose
+  // what was pressed to open it. Read while drawing, because a field in the panel with autoFocus has the focus before the effect below runs.
+  const opener = useRef<Element | null>(null)
+  opener.current = open ? opener.current ?? document.activeElement : null
   const titleId = useId()
   useEffect(() => {
     if (!open) return
-    const before = document.activeElement as HTMLElement | null
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const me = {}
+    panels.push(me)
+    const before = opener.current as HTMLElement | null
+    const key = (e: KeyboardEvent) => {
+      if (panels[panels.length - 1] !== me) return
+      if (e.key === 'Escape') close.current()
+      const to = e.key === 'Tab' && ref.current ? nextInside(ref.current, document.activeElement, e.shiftKey) : null
+      if (to) { e.preventDefault(); to.focus() }
+    }
     document.addEventListener('keydown', key)
     const scroll = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     ref.current?.focus()
-    return () => { document.removeEventListener('keydown', key); document.body.style.overflow = scroll; before?.focus?.() }
-  }, [open, onClose])
+    return () => { panels.splice(panels.indexOf(me), 1); document.removeEventListener('keydown', key); document.body.style.overflow = scroll; before?.focus?.() }
+  }, [open])
   if (!open) return null
   return (
     <div className="sheet-back no-print" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
@@ -91,6 +125,14 @@ export function Sheet({ open, onClose, title, wide, closeLabel = 'close', childr
 }
 
 // ---- short messages that come and go ----
+/** how long a message stays: long enough to read it, about fourteen letters a second, and never for ever */
+export const toastTime = (text: string, bad?: boolean): number => Math.min(12_000, Math.max(bad ? 6000 : 3200, 1200 + text.length * 70))
+/** the page writes everything small: an order number, a voucher code, a currency or an email address inside a message keeps its capitals */
+const AS_WRITTEN = /(\S+@\S+|\b[A-Z]{1,3}\$|\b(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{2,}(?:-[A-Z0-9]+)*\b)/
+export const ToastText = ({ text }: { text: string }) => <>{text.split(AS_WRITTEN).map((part, i) => (i % 2 ? <span key={i} className="keep">{part}</span> : part))}</>
+/** the same for a hint, an error or a note that is one plain sentence: "only MX$390.00 is left" */
+const asWritten = (words: ReactNode): ReactNode => (typeof words === 'string' ? <ToastText text={words} /> : words)
+
 type Toast = { id: number; text: string; bad?: boolean }
 const ToastContext = createContext<(text: string, bad?: boolean) => void>(() => {})
 export const useToast = () => useContext(ToastContext)
@@ -99,12 +141,12 @@ export function ToastHost({ children }: { children: ReactNode }) {
   const say = useCallback((text: string, bad?: boolean) => {
     const id = Date.now() + Math.random()
     setList(l => [...l.slice(-2), { id, text, bad }])
-    setTimeout(() => setList(l => l.filter(t => t.id !== id)), bad ? 6000 : 3200)
+    setTimeout(() => setList(l => l.filter(t => t.id !== id)), toastTime(text, bad))
   }, [])
   return (
     <ToastContext.Provider value={say}>
       {children}
-      <div className="toasts" aria-live="polite">{list.map(t => <div key={t.id} className={`toast ${t.bad ? 'bad' : ''}`}>{t.text}</div>)}</div>
+      <div className="toasts" aria-live="polite">{list.map(t => <div key={t.id} className={`toast ${t.bad ? 'bad' : ''}`}><ToastText text={t.text} /></div>)}</div>
     </ToastContext.Provider>
   )
 }

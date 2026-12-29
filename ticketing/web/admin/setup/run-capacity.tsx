@@ -84,7 +84,7 @@ export default function RunCapacity({ run }: { run: AdminRun }) {
           {!d.slots.length && !d.day ? (
             <div className="admin-empty">{outside ? 'choose a date inside the run.' : d.closed_date ? 'nothing is sold for this date. closed dates are set in the run\'s details.' : `there are no entry times on this date. opening hours are set in the run's details.`}</div>
           ) : (
-            <div className="bo-table-card">
+            <div className="bo-table-card scroll-x">
               {d.slots.map(s => {
                 const target: Target = { kind: 'slot', time: s.time, pool: s }
                 return (

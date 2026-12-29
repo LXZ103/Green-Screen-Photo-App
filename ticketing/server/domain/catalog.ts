@@ -113,12 +113,12 @@ export function hoursOn(run: Pick<RunRow, 'starts_on' | 'ends_on' | 'weekly' | '
   return run.weekly[WEEKDAYS[weekdayOf(date)]] ?? []
 }
 
-/** every entry time on a date: from opening until the last entry before closing */
+/** every entry time on a date: from opening until the last entry before closing. None starts when the doors close, even when guests may come until the last minute */
 export function slotTimesOn(run: Pick<RunRow, 'starts_on' | 'ends_on' | 'weekly' | 'closed_dates' | 'slot_minutes' | 'last_entry_minutes'>, date: string): string[] {
   const out: string[] = []
   for (const [open, close] of hoursOn(run, date)) {
     const last = minutesOf(close) - run.last_entry_minutes
-    for (let m = minutesOf(open); m <= last; m += run.slot_minutes) out.push(timeOf(m))
+    for (let m = minutesOf(open); m <= last && m < minutesOf(close); m += run.slot_minutes) out.push(timeOf(m))
   }
   return out
 }
@@ -130,6 +130,22 @@ export function lastEntryOn(run: Pick<RunRow, 'starts_on' | 'ends_on' | 'weekly'
   return timeOf(Math.max(...hours.map(([, close]) => minutesOf(close))) - run.last_entry_minutes)
 }
 
+/** until when a day ticket for a date is sold on that date, as a clock time: to guests and at a kiosk until the last entry, at the box office until the doors close. null when closed */
+export const dayTicketsUntil = (run: Parameters<typeof lastEntryOn>[0], date: string, staff: boolean): string | null =>
+  lastEntryOn(staff ? { ...run, last_entry_minutes: 0 } : run, date)
+
+/** the run's last day with its doors open */
+function lastOpenDay(run: RunRow): string {
+  for (let d = run.ends_on, n = 0; d >= run.starts_on && n < 366; d = addDays(d, -1), n++) if (hoursOn(run, d).length) return d
+  return run.ends_on
+}
+
+/** whether open tickets are over, by the venue's own clock: on the last day with its doors open they stop when day tickets do, because after that nobody could use one */
+export function openTicketsOver(run: RunRow, here: { date: string; time: string }, staff: boolean): boolean {
+  const last = lastOpenDay(run), until = dayTicketsUntil(run, last, staff)
+  return here.date > last || (here.date === last && until !== null && here.time > until)
+}
+
 export const stateOf = (left: number, capacity: number): Availability => (left <= 0 ? 'sold_out' : left <= Math.max(2, Math.floor(capacity * 0.15)) ? 'low' : 'available')
 
 interface SlotRow { kind: 'slot' | 'day' | 'open'; date: string; time: string; capacity_override: number | null; sold: number; held: number; closed: boolean }
@@ -138,7 +154,7 @@ interface SlotRow { kind: 'slot' | 'day' | 'open'; date: string; time: string; c
 export async function releaseExpiredHolds(db: Db, runId: string, now: Date): Promise<void> {
   await db.run(sql`
     with gone as (
-      update orders set status = 'expired', closed_at = ${now}
+      update orders set status = 'expired', closed_at = ${now}, held_from = null
       where run_id = ${runId} and status = 'pending' and hold_expires_at < ${now}
       returning slot_id, places
     ), per as (
@@ -155,10 +171,9 @@ const leftOf = (run: RunRow, kind: SlotRow['kind'], row: SlotRow | undefined) =>
   return { capacity, left: row?.closed ? 0 : Math.max(0, capacity - (row?.sold ?? 0) - (row?.held ?? 0)), closed: !!row?.closed }
 }
 
-/** what can still be booked on one date. forStaff: the box office may sell an entry time until it ends, guests until it starts. */
 /**
  * One day: the entry times and how many places each has left.
- * forStaff: ticket types that are only sold in person are counted too.
+ * forStaff: ticket types that are only sold in person are counted too, and day tickets for today, and open tickets on the last day, are sold until the doors close.
  * running: the entry time that has started and not yet ended is still on sale (true at the venue: the box office and a kiosk).
  */
 export async function dayView(db: Db, run: RunRow, date: string, now: Date, forStaff = false, running = forStaff): Promise<DayView> {
@@ -180,14 +195,14 @@ export async function dayView(db: Db, run: RunRow, date: string, now: Date, forS
   let day: DayView['day'] = null
   if (has('day') && run.day_capacity) {
     const { capacity, left, closed } = leftOf(run, 'day', rows.find(r => r.kind === 'day'))
-    const last = lastEntryOn(run, date)
+    const last = dayTicketsUntil(run, date, forStaff)
     const gone = isPast || !last || (date === here.date && here.time > last)
     day = { left, capacity, state: !hours.length ? 'closed' : gone ? 'past' : closed ? 'closed' : stateOf(left, capacity) }
   }
   let open: DayView['open'] = null
   if (has('open') && run.open_capacity) {
     const { capacity, left, closed } = leftOf(run, 'open', rows.find(r => r.kind === 'open'))
-    open = { left, capacity, state: here.date > run.ends_on ? 'past' : closed ? 'closed' : stateOf(left, capacity) }
+    open = { left, capacity, state: openTicketsOver(run, here, forStaff) ? 'past' : closed ? 'closed' : stateOf(left, capacity) }
   }
   const prices: Record<string, number> = {}
   for (const t of types) prices[t.id] = priceOn(t, t.access === 'open' ? null : date, run.peak_dates)
@@ -223,11 +238,12 @@ export async function calendarView(db: Db, run: RunRow, access: Access, month: s
         left += s.left; capacity += s.capacity
       }
       if (!capacity) { days.push({ ...base, state: 'past', left: null }); continue }
-    } else if (access === 'day') {
+    } else {
+      // nobody gets in today any more once the last entry has gone, whichever ticket it is
       const lastEntry = lastEntryOn(run, date)
       if (date === here.date && lastEntry && here.time > lastEntry) { days.push({ ...base, state: 'past', left: null }); continue }
-      const s = leftOf(run, 'day', byKey.get(`${date}|`)); left = s.left; capacity = s.capacity
-    } else { left = openPool!.left; capacity = openPool!.capacity }
+      const s = openPool ?? leftOf(run, 'day', byKey.get(`${date}|`)); left = s.left; capacity = s.capacity
+    }
     days.push({ ...base, state: stateOf(left, capacity), left })
   }
   const firstAvailable = days.find(d => d.state === 'available' || d.state === 'low')?.date ?? null

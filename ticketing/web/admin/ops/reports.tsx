@@ -52,7 +52,7 @@ export default function Reports({ rest }: AdminPageProps) {
             <Field label="exhibition">
               <Select value={run?.id ?? ''} onChange={e => go({ run: e.target.value, cur: '', day: '' })}>
                 <option value="">every run</option>
-                {[...runs.data].sort((a, b) => a.name.localeCompare(b.name)).map(r => <option key={r.id} value={r.id}>{r.name} · {r.city}{r.state === 'ended' ? ' (ended)' : r.state === 'soon' ? ' (not open yet)' : ''}</option>)}
+                {[...runs.data].sort((a, b) => a.name.localeCompare(b.name)).map(r => <option key={r.id} value={r.id}>{r.name} · {r.city}{r.is_example ? ' · example' : ''}{r.state === 'ended' ? ' (ended)' : r.state === 'soon' ? ' (not open yet)' : ''}</option>)}
               </Select>
             </Field>
           </div>
@@ -105,7 +105,7 @@ function Currencies<R, T>({ groups, cur, pick, headline }: { groups: CurrencyGro
   const on = (groups.find(g => g.currency === cur) ?? groups[0]).currency
   return (
     <div className="stack" style={{ gap: 8 }}>
-      <Chips label="currency" value={on} onChange={pick} options={groups.map(g => ({ value: g.currency, label: <Code>{g.currency}</Code>, note: headline(g).replace(new RegExp(`^${g.currency}\\s*`, 'i'), '') }))} />
+      <Chips label="currency" value={on} onChange={pick} options={groups.map(g => ({ value: g.currency, label: <Code>{g.currency}</Code>, note: <span className="num">{headline(g).replace(new RegExp(`^${g.currency}\\s*`, 'i'), '')}</span> }))} />
       <p className="admin-ops-help">each currency is added up on its own. amounts in different currencies are never added together.</p>
     </div>
   )
@@ -131,7 +131,7 @@ function Sales({ report, cur, pick }: { report: SalesReport; cur: string; pick: 
         { label: 'gross, at list price', value: m(t.gross) }, { label: 'discounts', value: m(t.discounts) }, { label: 'booking fees', value: m(t.fees) }, { label: 'tax', value: m(t.tax) },
       ]} />
       <div className="admin-ops-chart" style={{ '--gap': `${gap}px` } as CSSProperties}>
-        <div className="admin-ops-chart-head"><h2>net sales each day</h2><span>{top ? <>the tallest bar is {m(top)}</> : 'nothing sold on these days'}</span></div>
+        <div className="admin-ops-chart-head"><h2>net sales each day</h2><span>{top ? <>the tallest bar is <span className="num">{m(top)}</span></> : 'nothing sold on these days'}</span></div>
         <div className="admin-ops-plot" role="img" aria-label={`net sales each day from ${day(g.rows[0].date)} to ${day(g.rows[g.rows.length - 1].date)}; the most in one day was ${m(top)}`}>
           {g.rows.map(r => <div key={r.date} title={`${day(r.date)}: ${m(r.net)} · ${plural(r.orders, 'order')}`}><i className={r.net > 0 ? 'some' : undefined} style={{ '--part': top ? Math.max(0, r.net) / top : 0 } as CSSProperties} /></div>)}
         </div>
@@ -156,7 +156,7 @@ function Sales({ report, cur, pick }: { report: SalesReport; cur: string; pick: 
           <tfoot><tr><td>{plural(g.rows.length, 'day')}</td><Td>{count(t.orders)}</Td><Td>{count(t.tickets)}</Td><Td>{c(t.gross)}</Td><Td>{c(t.discounts)}</Td><Td>{c(t.fees)}</Td><Td>{c(t.tax)}</Td><Td>{c(t.refunds)}</Td><Td>{c(t.net)}</Td></tr></tfoot>
         </table>
       </TableCard>
-      <p className="admin-ops-help">net is what guests paid, less what was given back on these days. tax is everything charged as tax: where prices already include it, it is part of gross and is not added again. gift vouchers that were bought are in the gift voucher report, and count as sales here when they are spent.</p>
+      <p className="admin-ops-help">net is what guests paid, less what was given back on these days. orders given free of charge are counted with their tickets, and bring no money. tax is everything charged as tax: where prices already include it, it is part of gross and is not added again. gift vouchers that were bought are in the gift voucher report, and count as sales here when they are spent.</p>
     </>
   )
 }
@@ -192,8 +192,8 @@ function Items({ report, cur, pick, everyRun }: { report: ItemsReport; cur: stri
       </TableCard>
       <p className="admin-ops-help">
         {tickets
-          ? <>amounts are at the price on the ticket, before promo codes, fees and tax. people is how many the tickets let in: a family ticket counts as each person it admits.<span className="admin-ops-wide"> cancelled since is how many of these tickets were later refunded.</span></>
-          : 'amounts are at list price, before fees and tax. promo codes never take money off add-ons.'}
+          ? <>amounts are at the price on the ticket, before promo codes, fees and tax. tickets given free of charge are counted, and bring no money. people is how many the tickets let in: a family ticket counts as each person it admits.<span className="admin-ops-wide"> cancelled since is how many of these tickets were later refunded.</span></>
+          : 'amounts are at list price, before fees and tax. add-ons given free of charge are counted, and bring no money. promo codes never take money off add-ons.'}
       </p>
     </>
   )
@@ -222,7 +222,7 @@ function Channels({ report, cur, pick }: { report: ChannelsReport; cur: string; 
           <tfoot><tr><td>every channel</td><Td>{count(g.total.orders)}</Td><Td>{count(g.total.tickets)}</Td><Td>{c(g.total.taken)}</Td><Td>{c(g.total.refunds)}</Td><Td>{c(g.total.net)}</Td></tr></tfoot>
         </table>
       </TableCard>
-      <p className="admin-ops-help">taken is what guests paid for orders made on these days; refunds are what went back on these days, whenever the order was made. gift vouchers that were bought are left out here, as in sales by day.</p>
+      <p className="admin-ops-help">taken is what guests paid for orders made on these days; refunds are what went back on these days, whenever the order was made. orders given free of charge are counted, and bring no money. gift vouchers that were bought are left out here, as in sales by day.</p>
     </>
   )
 }
@@ -330,7 +330,7 @@ function Promos({ report, cur, pick }: { report: PromosReport; cur: string; pick
           <tfoot><tr><td>every code</td><td /><Td>{count(g.total.uses)}</Td><Td>{c(g.total.discount)}</Td><Td>{c(g.total.sales)}</Td></tr></tfoot>
         </table>
       </TableCard>
-      <p className="admin-ops-help">uses are paid orders made with the code on these days. sales it came with is what those orders came to, after the discount.</p>
+      <p className="admin-ops-help">uses are orders made with the code on these days. sales it came with is what guests paid for them, after the discount: an order given free of charge is a use that brings no money.</p>
     </>
   )
 }
@@ -343,7 +343,7 @@ function Vouchers({ report }: { report: VouchersReport }) {
     <>
       <TableCard>
         <table className="table">
-          <thead><tr><Th>currency</Th><Th right>sold</Th><Th right>given without a sale</Th><Th right>spent</Th><Th right>put back by refunds</Th><Th right>changed by hand</Th><Th right>still to be spent</Th></tr></thead>
+          <thead><tr><Th>currency</Th><Th right>sold</Th><Th right>given without a sale</Th><Th right>spent</Th><Th right>put back by refunds</Th><Th right>given back to buyers</Th><Th right>changed by hand</Th><Th right>still to be spent</Th></tr></thead>
           <tbody>
             {report.rows.map(r => {
               const a = (v: number) => <Amount value={v} currency={r.currency} country={r.country} />
@@ -352,7 +352,7 @@ function Vouchers({ report }: { report: VouchersReport }) {
                   <td className="strong"><Code>{r.currency}</Code></td>
                   <Td><div className="admin-ops-two"><span>{a(r.sold)}</span>{r.sold_count ? <small>{plural(r.sold_count, 'voucher')}</small> : null}</div></Td>
                   <Td><div className="admin-ops-two"><span>{a(r.given)}</span>{r.given_count ? <small>{plural(r.given_count, 'voucher')}</small> : null}</div></Td>
-                  <Td>{a(r.spent)}</Td><Td>{a(r.refunded)}</Td><Td>{a(r.adjusted)}</Td>
+                  <Td>{a(r.spent)}</Td><Td>{a(r.refunded)}</Td><Td>{a(r.given_back)}</Td><Td>{a(r.adjusted)}</Td>
                   <Td><div className="admin-ops-two"><span className="strong">{a(r.outstanding)}</span>{r.outstanding_count ? <small>on {plural(r.outstanding_count, 'voucher')}</small> : null}</div></Td>
                 </tr>
               )
@@ -360,7 +360,7 @@ function Vouchers({ report }: { report: VouchersReport }) {
           </tbody>
         </table>
       </TableCard>
-      <p className="admin-ops-help">sold, given, spent and the rest are for the days chosen. still to be spent is as things stand now: what is left on vouchers that are switched on, whatever the days. each currency is on its own line, never added to another. <Link className="link" to="/admin/vouchers">see every voucher</Link></p>
+      <p className="admin-ops-help">sold, given, spent and the rest are for the days chosen. vouchers made free of charge at the box office count as given without a sale. given back to buyers is what came off vouchers whose own price was refunded. still to be spent is as things stand now: what is left on vouchers that are switched on, whatever the days. each currency is on its own line, never added to another. <Link className="link" to="/admin/vouchers">see every voucher</Link></p>
     </>
   )
 }

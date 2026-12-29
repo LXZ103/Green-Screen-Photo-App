@@ -58,7 +58,7 @@ export function FindPanel({ runId, timezone, today, changed, active, busy, mayUn
       </form>
       {failure ? <Note tone="bad">{failure.message}</Note> : null}
       {!found && !failure ? <p className="staff-door-empty">for a guest with no code to show. the order number is in their email: 8 letters and numbers, with or without the dash.</p> : null}
-      {found && !found.result.orders.length ? <p className="staff-door-empty">nothing found for “<span className="keep">{found.asked}</span>” at this exhibition. check the spelling, or try the order number from their email.</p> : null}
+      {found && !found.result.orders.length ? <p className="staff-door-empty">nothing found for “<span className="keep">{found.asked}</span>” at this exhibition. check the spelling, or try the order number from their email. an email address has to be typed whole, or everything before the @.</p> : null}
       {found?.result.orders.map(o => {
         const tickets = o.tickets.map(t => changed[t.id] ?? t)
         const valid = tickets.filter(t => t.status === 'valid')

@@ -25,6 +25,8 @@ export interface TodayRun {
   today: string
   state: 'soon' | 'open' | 'ended'
   starts_on: string; ends_on: string
+  /** an invented exhibition: its dates and prices are made up, and lists say so */
+  is_example?: boolean
   hours: [string, string][]
   /** people booked for today, and how many today can take */
   booked: number; capacity: number
@@ -39,6 +41,7 @@ export interface TodayView {
   runs: TodayRun[]
   attention: {
     group_requests: number
+    /** emails that were refused at least once and have not gone out since: given up, or waiting for the next try */
     failed_emails: number
     ending: { id: string; name: string; venue: string; city: string; ends_on: string; days_left: number }[]
   }
@@ -57,6 +60,8 @@ export interface AdminOrderRow {
   currency: string; total: number; refunded: number; places: number
   access: Access | null; visit_date: string | null; visit_time: string | null
   created_at: string
+  /** made in practice mode, which is over: nobody paid for it, and it is in no count */
+  practice_over: boolean
 }
 export type AdminOrderList = Paged<AdminOrderRow>
 
@@ -78,7 +83,7 @@ export interface AdminTicket {
   status: 'valid' | 'used' | 'void'; used_at: string | null; used_by: string | null
 }
 export interface AdminPackage { id: string; label: L; prints: number; digital: boolean; qty: number; used: number; status: 'active' | 'void' }
-export interface AdminOrderEmail { id: string; to_email: string; subject: string; kind: string; status: 'outbox' | 'sent' | 'failed'; created_at: string }
+export interface AdminOrderEmail { id: string; to_email: string; subject: string; kind: string; status: 'outbox' | 'sent' | 'failed'; error: string | null; created_at: string; send_after: string | null }
 /** currency: what the amounts in the detail are in, when the entry is about an order, a run or something a run sells */
 export interface ActivityRow { id: string; at: string; actor: string; staff_id: string | null; action: string; entity: string | null; entity_id: string | null; detail: unknown; currency: string | null }
 
@@ -96,6 +101,8 @@ export interface AdminOrder {
   refundable: number
   promo_code: string | null
   created_at: string; paid_at: string | null; closed_at: string | null; hold_expires_at: string | null
+  /** made in practice mode, which is over: its tickets let nobody in, and a refund only cancels them */
+  practice_over: boolean
   /** how many times the booking has been moved */
   moved: number
   notes: string | null
@@ -133,8 +140,11 @@ export interface RefundPreview {
   left_after: number
 }
 
-/** a refund as it is sent: with "expect", it only goes through when it gives back exactly the amount the screen showed */
-export type RefundRequest = RefundInput & { expect?: number }
+/**
+ * a refund as it is sent: with "expect", it only goes through when it gives back exactly the amount the screen showed. "key" is made by the
+ * screen (8 to 80 letters, digits, - or _) and kept until an answer comes: the same refund sent twice then pays once, and a changed one is refused.
+ */
+export type RefundRequest = RefundInput & { expect?: number; key?: string }
 export interface RefundDone { refund: RefundPreview; order: AdminOrder }
 
 export interface MoveOptions { day: DayView; places_needed: number; access: Access }
@@ -240,7 +250,11 @@ export interface PromoInput {
   scope: 'run' | 'all'
   active: boolean
 }
-export interface AdminPromo extends PromoInput { id: string; run_id: string | null; used: number; created_at: string }
+export interface AdminPromo extends PromoInput {
+  id: string; run_id: string | null; used: number; created_at: string
+  /** an amount off: the currency it is in. null for a percentage */
+  currency: string | null
+}
 
 export interface CapacitySlot {
   time: string
@@ -301,9 +315,12 @@ export interface NewDeviceKey { device: AdminDevice; key: string }
 
 export interface AdminEmailRow {
   id: string; to_email: string; subject: string; kind: string
+  /** error says why it was refused the last time, also while it is still in the outbox. The filter "failed" finds both. */
   status: 'outbox' | 'sent' | 'failed'; error: string | null
   order_id: string | null; order_number: string | null
   created_at: string; sent_at: string | null
+  /** in the outbox: when it is tried (again). null = kept here and never sent */
+  send_after: string | null
 }
 export interface AdminEmail extends AdminEmailRow { html: string; body_text: string }
 export interface AdminEmailList extends Paged<AdminEmailRow> { kinds: string[] }

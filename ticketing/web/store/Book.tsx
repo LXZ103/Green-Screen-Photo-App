@@ -1,56 +1,81 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Access, DayView, OrderView, Quote, RunDetail } from '../../shared/api'
 import { api, ApiFailure, qs } from '../lib/api'
 import { useAction, useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, navigate, useQuery } from '../lib/router'
-import { Badge, Button, Failed, Field, Icon, Loading, Note, Stepper, TextInput } from '../ui/kit'
-import { DayWait, MonthCalendar, SlotPicker } from './Calendar'
-import { ACCESS_ICON, ComesWith, Cur, Fact, fieldProblem, focusFirstProblem, isEmail, Message, Picture, PriceSummary, tint, useConfig, useErrorText, useTitle } from './parts'
+import { Badge, Button, Failed, Field, Icon, Note, Spinner, Stepper, TextInput } from '../ui/kit'
+import { DayWait, dayOver, MonthCalendar, SlotPicker } from './Calendar'
+import { askAgainIn, loadCart, rememberOrder, saveCart, startAgain, waitingOrder, type Cart } from './cart'
+import { useWhen } from './Order'
+import { ACCESS_ICON, ComesWith, Example, Fact, fieldProblem, focusFirstProblem, isEmail, Loading, Message, Num, Picture, PriceSummary, tint, Title, useConfig, useErrorText, useNewScreen, useProblem, useTitle } from './parts'
 
 // Buying tickets, one decision at a time: when · who · your details. Paying happens on the order's own page.
 
 type Step = 'when' | 'who' | 'you'
 const STEPS: Step[] = ['when', 'who', 'you']
-/** the most tickets one online order can hold; the server says the same */
+/** the most people one online order can be for; the server says the same. A family ticket counts as many as it lets in. */
 const MOST = 20
-
-interface Cart { qty: Record<string, number>; addons: Record<string, number>; promo: string; name: string; email: string; phone: string; marketing: boolean }
-const EMPTY: Cart = { qty: {}, addons: {}, promo: '', name: '', email: '', phone: '', marketing: false }
+/** "go to payment" takes the place of "continue": for this long after the details open, the second tap of a double tap does nothing */
+const SETTLE_MS = 600
+export const tooSoon = (openedAt: number, now = performance.now()): boolean => now - openedAt < SETTLE_MS
 
 /** what the guest has chosen so far, kept for this tab so going back or reloading loses nothing */
-function useCart(slug: string): [Cart, (patch: Partial<Cart> | ((cart: Cart) => Partial<Cart>)) => void, () => void] {
-  const key = `is_cart_${slug}`
-  const [cart, setCart] = useState<Cart>(() => { try { return { ...EMPTY, ...(JSON.parse(sessionStorage.getItem(key) || '{}') as Partial<Cart>) } } catch { return EMPTY } })
-  useEffect(() => { try { sessionStorage.setItem(key, JSON.stringify(cart)) } catch { /* private mode: kept until the page is left */ } }, [key, cart])
+function useCart(slug: string): [Cart, (patch: Partial<Cart> | ((cart: Cart) => Partial<Cart>)) => void] {
+  const [cart, setCart] = useState<Cart>(() => loadCart(slug))
+  useEffect(() => saveCart(slug, cart), [slug, cart])
   // changes are worked out from the newest cart, so two quick taps never undo each other
-  return [cart, patch => setCart(now => ({ ...now, ...(typeof patch === 'function' ? patch(now) : patch) })), () => { setCart(EMPTY); try { sessionStorage.removeItem(key) } catch { /* nothing was kept */ } }]
+  return [cart, patch => setCart(now => ({ ...now, ...(typeof patch === 'function' ? patch(now) : patch) }))]
 }
 
 export default function Book({ slug }: { slug: string }) {
   const { t, suggest } = useI18n()
   const errorText = useErrorText()
   const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
+  // asked before anything else is shown: an order that waits to be paid holds places, which would look sold out to the very guest who has them
+  const waiting = useLoad(() => waitingOrder(slug), [slug])
   const run = load.data
   useTitle(run ? t('book.title', { name: run.short }) : undefined)
   useEffect(() => { if (run) suggest(run.locale) }, [run, suggest])
+  if (waiting.data) return <Unpaid order={waiting.data} onOpened={() => waiting.set(null)} />
   if (load.error && !run) {
     if (load.error.status === 404) return <Message icon="search" title={t('missing.exhibition')}><Link to="/" className="btn">{t('missing.home')}</Link></Message>
     return <Failed error={new Error(errorText(load.error))} retry={load.reload} label={t('common.tryAgain')} />
   }
-  if (!run) return <Loading />
+  if (!run || waiting.loading) return <Loading />
   if (!run.on_sale || run.state === 'ended' || !run.tickets.length) {
     return <Message icon="info" title={run.state === 'ended' ? t('show.ended') : t('show.paused')}><Link to={`/e/${run.slug}`} className="btn">{t('book.backTo', { name: run.short })}</Link></Message>
   }
   return <Flow run={run} />
 }
 
-function Flow({ run }: { run: RunDetail }) {
-  const { t, n, tl, money, date: dateText, time: timeText, locale } = useI18n()
+/** the guest came back from the pay page: the order they made is still there to be paid, or to be opened up again */
+function Unpaid({ order, onOpened }: { order: OrderView; onOpened: () => void }) {
+  const { t, n, money } = useI18n()
+  const errorText = useErrorText()
+  const when = useWhen(order)
+  const tickets = order.pricing.lines.reduce((sum, l) => sum + (l.kind === 'ticket' ? l.qty : 0), 0)
+  const change = useAction(async () => { navigate(await startAgain(order), { replace: true }); onOpened() })
+  return (
+    <Message icon="clock" title={t('unpaid.title')}>
+      <div className="stack" style={{ gap: 4 }}>
+        <p className="strong">{when}</p>
+        <p className="muted">{order.run.short} · {n('book.tickets', tickets)} · <span className="num">{money(order.pricing.total, order.currency, order.run.venue.country)}</span></p>
+      </div>
+      <Link to={`/o/${order.token}`} className="btn primary big">{t('unpaid.pay')}</Link>
+      <Button busy={change.busy} onClick={() => void change.run()}>{t('unpaid.change')}</Button>
+      <p className="faint small">{t('unpaid.changeText')}</p>
+      {change.error ? <Note tone="bad">{errorText(change.error)}</Note> : null}
+    </Message>
+  )
+}
+
+export function Flow({ run }: { run: RunDetail }) {
+  const { t, tx, n, tl, money, date: dateText, time: timeText, locale } = useI18n()
   const config = useConfig()
   const errorText = useErrorText()
   const query = useQuery()
-  const [cart, patch, clear] = useCart(run.slug)
+  const [cart, patch] = useCart(run.slug)
   const m = (amount: number) => money(amount, run.currency, run.venue.country)
 
   // the address says what has been chosen, so the back button and a reload both do what people expect
@@ -63,7 +88,7 @@ function Flow({ run }: { run: RunDetail }) {
     const a = next.access ?? access
     const d = next.date === undefined ? date : next.date
     const tm = next.time === undefined ? time : next.time
-    const s = next.step ?? wantStep
+    const s = next.step ?? step   // the step on the screen, which is not always the one the address asked for
     navigate(`/e/${run.slug}/book${qs({ access: a === run.access[0] ? undefined : a, date: a === 'open' ? undefined : d, time: a === 'timed' ? tm : undefined, step: s === 'when' ? undefined : s })}`, { replace: opts.replace, keepScroll: opts.replace })
   }
 
@@ -85,27 +110,43 @@ function Flow({ run }: { run: RunDetail }) {
   // every total comes from the server; the store never adds prices up itself
   const wantedKey = JSON.stringify({ run: run.slug, access, ...(date ? { date } : {}), ...(time ? { time } : {}), tickets: chosen.map(({ id, qty }) => ({ id, qty })), addons: extras, ...(cart.promo ? { promo: cart.promo } : {}) })
   const [quoted, setQuoted] = useState<{ key: string; quote: Quote } | null>(null)
-  const [quoteError, setQuoteError] = useState<ApiFailure | null>(null)
+  const [missed, setMissed] = useState<{ key: string; error: ApiFailure; tries: number } | null>(null)
+  const [turn, setTurn] = useState(0)
   useEffect(() => {
-    if (!bookable || !tickets) { setQuoteError(null); return }
+    if (!bookable || !tickets) return
     let live = true
     const id = setTimeout(() => {
       api.post<Quote>('/api/quote', JSON.parse(wantedKey)).then(
-        quote => { if (live) { setQuoted({ key: wantedKey, quote }); setQuoteError(null) } },
-        e => { if (live) setQuoteError(e instanceof ApiFailure ? e : null) },
+        quote => { if (live) { setQuoted({ key: wantedKey, quote }); setMissed(null) } },
+        (error: ApiFailure) => { if (live) setMissed(was => ({ key: wantedKey, error, tries: was?.key === wantedKey ? was.tries + 1 : 1 })) },
       )
     }, 180)
     return () => { live = false; clearTimeout(id) }
-  }, [wantedKey, bookable, tickets])
-  const pricing = tickets && quoted ? quoted.quote.pricing : null
+  }, [wantedKey, bookable, tickets, turn])
+  const askAgain = () => setTurn(n => n + 1)
+  // a price that did not arrive is asked for again: after a few seconds, when the connection is back, or when the guest presses the button
+  useEffect(() => {
+    const wait = missed?.key === wantedKey ? askAgainIn(missed.error, missed.tries) : null
+    if (wait === null) return
+    const id = setTimeout(askAgain, wait)
+    window.addEventListener('online', askAgain)
+    return () => { clearTimeout(id); window.removeEventListener('online', askAgain) }
+  }, [missed, wantedKey])
   const fresh = !!quoted && quoted.key === wantedKey
+  /** why there is no price for what is chosen now. The total of what was chosen before is not shown in its place. */
+  const noPrice = !fresh && missed?.key === wantedKey ? missed.error : null
+  const pricing = tickets && quoted && !noPrice ? quoted.quote.pricing : null
   const promoOn = fresh && !!quoted.quote.pricing.promo
   const promoProblem = fresh && cart.promo ? quoted.quote.promo_problem : null
 
-  const waiting = wantStep !== 'when' && !day && !dayLoad.error
+  // only when a day has been asked for: a link to a later step with no date in it starts at the calendar
+  const waiting = wantStep !== 'when' && !!viewDate && !day && !dayLoad.error
   const step: Step = wantStep === 'when' || !bookable ? 'when' : wantStep === 'you' && !tickets ? 'who' : wantStep
   const tooMany = places > left
-  useEffect(() => { window.scrollTo(0, 0) }, [step])
+  const overMost = places > MOST
+  useNewScreen(step)
+  const opened = useRef(0)
+  useEffect(() => { opened.current = performance.now(); window.scrollTo(0, 0) }, [step])
 
   const [promoDraft, setPromoDraft] = useState(cart.promo)
   const [promoOpen, setPromoOpen] = useState(!!cart.promo)
@@ -120,21 +161,24 @@ function Flow({ run }: { run: RunDetail }) {
     if (problems.name || problems.email) { focusFirstProblem(); return }
     try {
       const order = await api.post<OrderView>('/api/orders', {
-        ...(JSON.parse(wantedKey) as object), promo: promoOn ? cart.promo : undefined,
+        ...(JSON.parse(wantedKey) as object), promo: promoOn ? cart.promo : undefined, expect_total: fresh ? quoted.quote.pricing.total : undefined,
         buyer: { name: cart.name.trim(), email: cart.email.trim(), ...(cart.phone.trim() ? { phone: cart.phone.trim() } : {}) }, locale, marketing: cart.marketing,
       })
-      clear()
+      rememberOrder(run.slug, order.token)   // the basket stays as it is until the order is paid, for a guest who comes back
       navigate(`/o/${order.token}`)
     } catch (e) {
-      if (e instanceof ApiFailure && ['sold_out', 'past', 'closed', 'no_such_time'].includes(e.code)) {
-        // the places went while the guest was typing: say so and let them pick again, keeping everything else
-        setGone(errorText(e)); dayLoad.reload(); go({ step: 'when', time: null }, { replace: true }); window.scrollTo(0, 0)
+      if (e instanceof ApiFailure && ['sold_out', 'past', 'closed', 'no_such_time', 'held_limit', 'date_needed', 'time_needed'].includes(e.code)) {
+        // the places went while the guest was typing, or too many of that time wait to be paid for: say so and let them pick again, keeping everything else
+        setGone(e.code === 'past' && access === 'open' ? t('show.ended') : errorText(e)); dayLoad.reload(); go({ step: 'when', time: null }, { replace: true }); window.scrollTo(0, 0)
         return
       }
+      // a promo code has just ended, or a price was changed: the guest sees the new total before anything is ordered
+      if (e instanceof ApiFailure && e.code === 'price_changed') { setQuoted(q => q && { ...q, key: '' }); askAgain() }
       if (e instanceof ApiFailure && e.fields) setFields({ name: fieldProblem(e.fields, 'name', t), email: fieldProblem(e.fields, 'email', t), phone: fieldProblem(e.fields, 'phone', t) })
       throw e
     }
   })
+  useProblem(submit.error)
 
   const whenLong = access === 'open' ? t('way.open.title') : date ? `${dateText(date, 'long')}${access === 'timed' && time ? ` · ${timeText(time)}` : access === 'day' ? ` · ${t('access.day')}` : ''}` : ''
   const whenShort = access === 'open' ? t('way.open.title') : date ? `${dateText(date, 'short')}${access === 'timed' && time ? ` · ${timeText(time)}` : ''}` : ''
@@ -148,17 +192,18 @@ function Flow({ run }: { run: RunDetail }) {
     return a !== 'timed' && names.length > 1 && names.length <= 3 ? names.join(' · ') : ''
   }
   /** "weekdays from $32.90 · weekends from $36.90": the cheapest single ticket at each price level */
-  const levels = (): string => {
+  const levels = (): ReactNode => {
     const singles = types.filter(ty => ty.admits === 1)
-    if (!singles.length) return ''
+    if (!singles.length) return null
     const base = Math.min(...singles.map(ty => ty.price))
     const weekend = Math.min(...singles.map(ty => ty.weekend_price ?? ty.price))
     const peak = Math.min(...singles.map(ty => ty.peak_price ?? ty.weekend_price ?? ty.price))
-    const out = [weekend !== base ? t('book.weekdaysFrom', { price: m(base) }) : t('common.from', { price: m(base) })]
-    if (weekend !== base) out.push(t('book.weekendsFrom', { price: m(weekend) }))
-    if (peak !== weekend) out.push(t('book.peakFrom', { price: m(peak) }))
-    return out.join(' · ')
+    const out = [tx(weekend !== base ? 'book.weekdaysFrom' : 'common.from', { price: <Num>{m(base)}</Num> })]
+    if (weekend !== base) out.push(tx('book.weekendsFrom', { price: <Num>{m(weekend)}</Num> }))
+    if (peak !== weekend) out.push(tx('book.peakFrom', { price: <Num>{m(peak)}</Num> }))
+    return out.map((part, i) => <Fragment key={i}>{i ? ' · ' : ''}{part}</Fragment>)
   }
+  const priceNote = noPrice ? <Note tone="bad">{errorText(noPrice)}</Note> : null
 
   return (
     <div className="store-book" style={tint(run.tint)}>
@@ -180,7 +225,10 @@ function Flow({ run }: { run: RunDetail }) {
           <div className="store-book-main">
             {waiting ? <Loading /> : step === 'when' ? (
               <section className="stack" style={{ gap: 22 }}>
-                <h1>{t('book.whenTitle')}</h1>
+                <div className="stack" style={{ gap: 6 }}>
+                  <Title>{t('book.whenTitle')}</Title>
+                  <Example run={run} />
+                </div>
                 {gone ? <Note tone="warn">{gone}</Note> : null}
                 {run.access.length > 1 ? (
                   <div className="store-ways" role="radiogroup" aria-label={t('book.ways')}>
@@ -194,7 +242,7 @@ function Flow({ run }: { run: RunDetail }) {
                             <span className="store-way-text small">{t(`way.${a}.text`)}</span>
                             {kinds(a) ? <span className="small">{kinds(a)}</span> : null}
                           </span>
-                          {low != null ? <span className="small keep-line store-way-price">{t('common.from', { price: m(low) })}</span> : null}
+                          {low != null ? <span className="small keep-line store-way-price">{tx('common.from', { price: <Num>{m(low)}</Num> })}</span> : null}
                         </button>
                       )
                     })}
@@ -204,7 +252,7 @@ function Flow({ run }: { run: RunDetail }) {
                 {access === 'open' ? (
                   <div className="card pad stack">
                     <Fact icon="star">{t('book.openText', { date: dateText(run.ends_on, 'long') })}</Fact>
-                    {!day ? <DayWait error={dayLoad.error} retry={dayLoad.reload} /> : !bookable ? <Note tone="warn">{t('book.openGone')}</Note> : null}
+                    {!day ? <DayWait error={dayLoad.error} retry={dayLoad.reload} /> : !bookable ? <Note tone="warn">{t(pool?.state === 'past' ? 'show.ended' : 'book.openGone')}</Note> : null}
                   </div>
                 ) : (
                   <>
@@ -224,7 +272,7 @@ function Flow({ run }: { run: RunDetail }) {
                               <Fact icon="clock">{t('book.dayHours', { hours: day.hours.map(([a, b]) => `${timeText(a)} – ${timeText(b)}`).join(', ') })}</Fact>
                               {pool && pool.state === 'low' ? <Fact icon="info">{n('book.onlyLeft', pool.left)}</Fact> : null}
                             </div>
-                          ) : <Note tone="warn">{t('book.dayGone')}</Note>}
+                          ) : <Note tone="warn">{t(dayOver(day))}</Note>}
                       </div>
                     ) : null}
                   </>
@@ -233,14 +281,14 @@ function Flow({ run }: { run: RunDetail }) {
             ) : step === 'who' && day ? (
               <section className="stack" style={{ gap: 22 }}>
                 <div className="stack" style={{ gap: 6 }}>
-                  <h1>{t('book.whoTitle')}</h1>
+                  <Title>{t('book.whoTitle')}</Title>
                   <p className="muted">{whenLong} · <button type="button" className="link" onClick={() => go({ step: 'when' })}>{t('common.change')}</button></p>
                 </div>
                 {left <= 10 ? <Note tone="warn">{n('book.onlyLeft', left)}</Note> : null}
                 <div className="store-rows">
                   {types.map(ty => {
                     const q = cart.qty[ty.id] ?? 0
-                    const room = Math.max(0, Math.min(Math.floor((left - places) / ty.admits), MOST - tickets))
+                    const room = Math.max(0, Math.floor((Math.min(left, MOST) - places) / ty.admits))
                     return (
                       <div key={ty.id} className="store-row">
                         <div className="grow stack" style={{ gap: 2 }}>
@@ -255,7 +303,7 @@ function Flow({ run }: { run: RunDetail }) {
                   })}
                 </div>
                 {tooMany ? <Note tone="bad">{n('book.tooMany', left)}</Note> : null}
-                {tickets >= MOST ? <Note>{t('book.most', { n: MOST })} {run.programmes.length ? <Link to={`/e/${run.slug}/groups`} className="link">{t('show.groupAsk')}</Link> : null}</Note> : null}
+                {types.some(ty => places + ty.admits > MOST) ? <Note tone={overMost ? 'bad' : undefined}>{t('book.most', { n: MOST })} {run.programmes.length ? <Link to={`/e/${run.slug}/groups`} className="link">{t('show.groupAsk')}</Link> : null}</Note> : null}
 
                 {run.addons.length ? (
                   <div className="stack" style={{ gap: 12 }}>
@@ -286,18 +334,18 @@ function Flow({ run }: { run: RunDetail }) {
                         <Button type="submit" disabled={!promoDraft.trim()}>{t('book.promoApply')}</Button>
                       </form>
                       {promoOn && pricing?.promo ? (
-                        <p className="small"><Badge tone="ok"><span className="keep">{pricing.promo.code}</span></Badge> {tl(pricing.promo.label)} · −{m(pricing.discount)} · <button type="button" className="link" onClick={() => { patch({ promo: '' }); setPromoDraft('') }}>{t('common.remove')}</button></p>
+                        <p className="small"><Badge tone="ok"><span className="keep">{pricing.promo.code}</span></Badge> {tl(pricing.promo.label)} · <Num>−{m(pricing.discount)}</Num> · <button type="button" className="link" onClick={() => { patch({ promo: '' }); setPromoDraft('') }}>{t('common.remove')}</button></p>
                       ) : promoProblem ? <p className="small store-bad">{t(`promo.${promoProblem}`)}</p>
                         : cart.promo && !tickets ? <p className="small faint">{t('promo.no_tickets')}</p> : null}
                     </>
                   ) : <div><button type="button" className="link" onClick={() => setPromoOpen(true)}>{t('book.promoAsk')}</button></div>}
                 </div>
-                {quoteError ? <Note tone="bad">{errorText(quoteError)}</Note> : null}
+                {priceNote}
               </section>
             ) : day ? (
-              <form id="book-form" className="stack" style={{ gap: 18 }} noValidate onSubmit={e => { e.preventDefault(); void submit.run() }}>
+              <form id="book-form" className="stack" style={{ gap: 18 }} noValidate onSubmit={e => { e.preventDefault(); if (!tooSoon(opened.current)) void submit.run() }}>
                 <div className="stack" style={{ gap: 6 }}>
-                  <h1>{t('book.youTitle')}</h1>
+                  <Title>{t('book.youTitle')}</Title>
                   <p className="muted">{whenLong} · {n('book.tickets', tickets)}</p>
                 </div>
                 <Field label={t('form.name')} error={fields.name}>
@@ -312,6 +360,8 @@ function Flow({ run }: { run: RunDetail }) {
                 <label className="check"><input type="checkbox" checked={cart.marketing} onChange={e => patch({ marketing: e.target.checked })} />{t('book.marketing')}</label>
 
                 {pricing ? <div className={`card pad store-book-sums ${fresh ? '' : 'stale'}`}><PriceSummary pricing={pricing} country={run.venue.country} /></div> : null}
+                {promoProblem ? <p className="small store-bad">{t(`promo.${promoProblem}`)}</p> : null}
+                {priceNote}
                 <ul className="store-ticks plain small">
                   <li><Icon name="clock" size={17} />{t('book.holdNote', { minutes: config.hold_minutes })}</li>
                   <li><Icon name="refresh" size={17} />{access === 'open' ? t('book.openMoveNote') : run.reschedule_cutoff_hours == null ? t('show.moveStaff') : n('show.move', run.reschedule_cutoff_hours)}</li>
@@ -331,7 +381,7 @@ function Flow({ run }: { run: RunDetail }) {
                   <span className="muted small">{run.venue.name} · {run.venue.city}</span>
                 </div>
                 {whenLong && (access === 'open' || date) ? <Fact icon={ACCESS_ICON[access]}>{whenLong}</Fact> : null}
-                {pricing ? <div className={fresh ? '' : 'stale'}><PriceSummary pricing={pricing} country={run.venue.country} /></div> : <p className="faint small">{t('book.summaryEmpty')}</p>}
+                {pricing ? <div className={fresh ? '' : 'stale'}><PriceSummary pricing={pricing} country={run.venue.country} /></div> : <p className="faint small">{t(noPrice ? 'book.noPrice' : 'book.summaryEmpty')}</p>}
               </div>
             </div>
           </aside>
@@ -342,19 +392,21 @@ function Flow({ run }: { run: RunDetail }) {
         <div className="store-bar-in">
           <div className="stack grow" style={{ gap: 0, minWidth: 0 }}>
             {step === 'when' ? (
-              <span className={bookable ? 'strong store-clip' : 'muted store-clip'}>{bookable ? whenShort : access === 'timed' && date ? t('book.chooseTime') : access === 'open' ? t('way.open.title') : t('book.chooseDate')}</span>
-            ) : pricing ? (
+              <span className={bookable ? 'strong store-clip' : 'muted'}>{bookable ? whenShort : access === 'timed' && date ? t('book.chooseTime') : access === 'open' ? t('way.open.title') : t('book.chooseDate')}</span>
+            ) : pricing || noPrice ? (
               <>
-                <span className={`strong num ${fresh ? '' : 'stale'}`}>{m(pricing.total)} <Cur code={pricing.currency} beside={m(pricing.total)} /></span>
-                <span className="faint tiny store-clip">{n('book.tickets', tickets)} · {whenShort}</span>
+                {pricing ? <span className={`strong num ${fresh ? '' : 'stale'}`}>{m(pricing.total)}</span> : <span className="muted">{t('book.noPrice')}</span>}
+                {noPrice ? <span><button type="button" className="link small" onClick={() => { setMissed(null); askAgain() }}>{t('common.tryAgain')}</button></span>
+                  : <span className="faint tiny store-clip">{n('book.tickets', tickets)} · {whenShort}</span>}
               </>
-            ) : <span className="muted store-clip">{t('book.chooseTickets')}</span>}
+            ) : tickets ? <Spinner small label={t('common.loading')} /> : <span className="muted store-clip">{t('book.chooseTickets')}</span>}
           </div>
+          {/* the keys keep these three apart: as one button, "continue" would turn into the form's own button while it is being pressed and send the form in the same press */}
           {step === 'you'
-            ? <Button type="submit" form="book-form" variant="primary" busy={submit.busy} disabled={!fresh}>{t('book.toPay')}</Button>
+            ? <Button key="pay" type="submit" form="book-form" variant="primary" busy={submit.busy || (!fresh && !noPrice)} disabled={!fresh}>{t('book.toPay')}</Button>
             : step === 'who'
-              ? <Button variant="primary" disabled={!tickets || tooMany} onClick={() => go({ step: 'you' })}>{t('common.continue')}</Button>
-              : <Button variant="primary" disabled={!bookable} onClick={() => go({ step: 'who' })}>{t('common.continue')}</Button>}
+              ? <Button key="to-details" variant="primary" disabled={!tickets || tooMany || overMost} onClick={() => go({ step: 'you' })}>{t('common.continue')}</Button>
+              : <Button key="to-tickets" variant="primary" disabled={!bookable} onClick={() => go({ step: 'who' })}>{t('common.continue')}</Button>}
         </div>
       </div>
     </div>

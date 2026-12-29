@@ -5,7 +5,7 @@ import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useQuery } from '../../lib/router'
 import { Button, Failed, Field, Loading, Select, TextInput } from '../../ui/kit'
 import { Empty, Page, Pager, SearchBox } from '../parts/parts'
-import { ACCESS, at, CHANNEL, cityOf, day, money, ORDER_STATUS, people, Status, time } from '../parts/words'
+import { ACCESS, at, CHANNEL, cityOf, day, money, ONLY_PRACTICE, ORDER_STATUS, people, Status, time } from '../parts/words'
 
 const FILTERS = ['q', 'run', 'status', 'channel', 'visit_from', 'visit_to', 'bought_from', 'bought_to'] as const
 type Filter = typeof FILTERS[number]
@@ -30,7 +30,7 @@ export default function OrderList() {
           <Field label="exhibition">
             <Select className="small" value={now.run} onChange={e => go({ run: e.target.value })}>
               <option value="">every run</option>
-              {(runs.data ?? []).map(r => <option key={r.id} value={r.id}>{r.exhibition} · {r.city}</option>)}
+              {(runs.data ?? []).map(r => <option key={r.id} value={r.id}>{r.exhibition} · {r.city}{r.is_example ? ' · example' : ''}</option>)}
             </Select>
           </Field>
           <Field label="status">
@@ -57,13 +57,13 @@ export default function OrderList() {
         <Empty>{filtered || page ? 'no orders match that.' : 'no orders yet. they appear here the moment someone starts to buy.'}</Empty>
       ) : (
         <>
-          <div className="bo-table-card scroll-x" style={{ opacity: list.loading ? .6 : 1 }}>
+          <div className="bo-table-card scroll-x bo-orders" style={{ opacity: list.loading ? .6 : 1 }}>
             <table className="table">
               <thead><tr><th>order</th><th>guest</th><th>for</th><th>visit</th><th className="right">total</th><th>status</th><th className="bo-wide-only">bought</th></tr></thead>
               <tbody>
                 {data.rows.map(o => (
                   <tr key={o.id} className="click" onClick={() => navigate(`/admin/orders/${o.id}`)}>
-                    <td><div className="bo-two-line"><Link to={`/admin/orders/${o.id}`} className="mono strong" onClick={e => e.stopPropagation()}>{o.number}</Link><small>{CHANNEL[o.channel]}</small></div></td>
+                    <td><div className="bo-two-line"><Link to={`/admin/orders/${o.id}`} className="mono strong bo-nowrap" onClick={e => e.stopPropagation()}>{o.number}</Link><small>{CHANNEL[o.channel]}</small></div></td>
                     <td><div className="bo-two-line"><span className="keep">{o.buyer_name || <span className="faint">no name</span>}</span><small className="keep">{o.buyer_email}</small></div></td>
                     <td><div className="bo-two-line"><span>{o.run_short}</span><small>{o.city}</small></div></td>
                     <td className="bo-nowrap">
@@ -72,8 +72,8 @@ export default function OrderList() {
                         {o.places ? <small>{people(o.places)}</small> : null}
                       </div>
                     </td>
-                    <td className="right num bo-nowrap"><div className="bo-two-line"><span className="strong">{money(o.total, o.currency, o.country)}</span>{o.refunded ? <small>{money(o.refunded, o.currency, o.country)} given back</small> : null}</div></td>
-                    <td><Status of={ORDER_STATUS[o.status]} /></td>
+                    <td className="right num"><div className="bo-two-line"><span className="strong bo-nowrap">{money(o.total, o.currency, o.country)}</span>{o.refunded ? <small>{money(o.refunded, o.currency, o.country)} given back</small> : null}</div></td>
+                    <td><Status of={o.practice_over ? ONLY_PRACTICE : ORDER_STATUS[o.status]} /></td>
                     <td className="bo-wide-only bo-nowrap"><div className="bo-two-line"><span>{at(o.created_at, o.timezone)}</span><small>{cityOf(o.timezone)} time</small></div></td>
                   </tr>
                 ))}

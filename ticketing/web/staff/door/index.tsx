@@ -13,7 +13,7 @@ import { FindPanel } from './find'
 import { Answer, CameraNotice, CodePanel, Counts, Glyph, Mark, Today, type Detail, type Shown, type TodayList, type UndoTarget } from './parts'
 import { signal, wakeSound, type Signal } from './sound'
 import { useWedge } from './wedge'
-import { admit, atVenue, HEADLINE, sentenceOf, TONE, usedLine, whenFor, type Source, type Tone } from './words'
+import { admit, atVenue, HEADLINE, sentenceOf, TONE, undoneLine, usedLine, whenFor, type Source, type Tone } from './words'
 import './door.css'
 
 // The door: the screen staff hold at the entrance, on a phone in one hand or a tablet on a stand.
@@ -379,8 +379,8 @@ export default function Door({ me, run, onExit }: StaffAreaProps) {
       // said as large as an answer, and gone at the next scan (never over a question that is still waiting for a person)
       const now = live.current.shown
       if (!now || now.tone === 'ok' || now.tone === 'no' || now.tone === 'done') {
-        present({ tone: 'done', reason: 'undone', headline: 'scan undone', sentence: 'this ticket can be used again', note: null, source: 'list', code: null, undo: null, confirm: null, retry: null,
-          details: [{ kind: 'ticket', text: target.what }, ...(target.order_number ? [{ kind: 'order' as const, text: target.order_number }] : [])] })
+        // with its time as it is now: a ticket whose order was moved in the meantime has gone along to the new one
+        present({ tone: 'done', reason: 'undone', headline: 'scan undone', sentence: undoneLine(ticket), note: null, source: 'list', code: null, undo: null, confirm: null, retry: null, details: detailsOf(ticket, today) })
       }
     } catch (e) {
       failed(toFailure(e))
@@ -482,7 +482,7 @@ export default function Door({ me, run, onExit }: StaffAreaProps) {
         {undoing ? (
           <div className="stack" style={{ gap: 16 }}>
             <p><span className="strong">{undoing.what}</span>{undoing.order_number ? <> · order <span className="mono keep">{undoing.order_number}</span></> : null}</p>
-            <p className="muted">the ticket will count as not used, and can be scanned in again.</p>
+            <p className="muted">the ticket will count as not used, and can be scanned in again. if its order was refunded it is cancelled instead.</p>
             {undo.error ? <Note tone="bad">{undo.error.message}</Note> : null}
             <Button variant="white" size="big" block busy={undo.busy} onClick={() => void undo.run(undoing)}>undo the scan</Button>
             <Button block disabled={undo.busy} onClick={closeUndo}>keep it</Button>

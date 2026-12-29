@@ -221,7 +221,7 @@ html.kiosk-locked input { -webkit-user-select: text; user-select: text; }
 .kiosk-tell-words b { font-size: 1.2em; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; overflow-wrap: anywhere; }
 .kiosk-tell-words span { color: var(--im-t2); font-size: .86em; }
 .kiosk-keep { text-transform: none; }
-/* money keeps its capitals: "12,50 GBP", not "gbp". The words around it are written small already. */
+/* money keeps its capitals: "AED 65", not "aed 65". The words around it are written small already. */
 .kiosk-from, .kiosk-way-price, .kiosk-row-price, .kiosk-total b, .kiosk-line span:last-child, .kiosk-sum-note { text-transform: none; }
 
 /* ---- a question over everything ---- */

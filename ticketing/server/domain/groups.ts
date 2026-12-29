@@ -2,7 +2,7 @@ import type { Access, L, Locale } from '../../shared/api'
 import { GROUP_STATUSES, type GroupConfirmInput, type GroupQuoteInput, type GroupStatus, type OpsGroup, type OpsGroupList, type OpsGroupRow } from '../../shared/api-ops'
 import { clock, escapeHtml as h, longDate, moment } from '../../shared/format'
 import { formatMoney } from '../../shared/money'
-import { computePricing } from '../../shared/pricing'
+import { computePricing, MOST_MONEY } from '../../shared/pricing'
 import { sql, type Db } from '../db/index'
 import { bad, conflict, HttpError, notFound } from '../lib/http'
 import { todayIn } from '../lib/tz'
@@ -102,16 +102,18 @@ const W = {
 
 const mailRow = (label: string, value: string) => `<tr><td style="padding:4px 16px 4px 0;color:#666;vertical-align:top">${h(label)}</td><td style="padding:4px 0;font-weight:600">${value}</td></tr>`
 
+/** the same sum an order makes: no booking fee for a group, and the venue's tax */
+const groupPricing = (run: RunRow, size: number, each: number) => computePricing({
+  currency: run.currency, promo: null, tax: run.tax, fee: { per_ticket: run.fee_per_ticket, display: run.fee_display }, chargeFee: false,
+  lines: [{ kind: 'ticket', id: 'group', code: 'group', name: { en: 'Group', es: 'Grupo' }, qty: size, unit: each, total: each * size, admits: 1 }],
+})
+
 /** a short quote for a group, in the contact's language. The same plain look as every other email (server/domain/emails.ts). */
 export function groupQuote(g: { reference: string; contact_email: string; locale: Locale; group_name: string; size: number; preferred_date: string | null; preferred_time: string | null; price_per_head: number; message: string | null }, run: RunRow, practice: boolean): Mail {
   const L = g.locale
   const t = (key: keyof typeof W) => W[key][L]
   const money = (amount: number) => formatMoney(amount, run.currency, L, run.country)
-  // the same sum an order makes: no booking fee for a group, and the venue's tax
-  const pricing = computePricing({
-    currency: run.currency, promo: null, tax: run.tax, fee: { per_ticket: run.fee_per_ticket, display: run.fee_display }, chargeFee: false,
-    lines: [{ kind: 'ticket', id: 'group', code: 'group', name: { en: 'Group', es: 'Grupo' }, qty: g.size, unit: g.price_per_head, total: g.price_per_head * g.size, admits: 1 }],
-  })
+  const pricing = groupPricing(run, g.size, g.price_per_head)
   const tax = pricing.tax > 0 ? `${t('includes')} ${money(pricing.tax)} ${pricing.tax_label[L] || pricing.tax_label.en}` : ''
   const when = g.preferred_date ? `${longDate(g.preferred_date, L)}${g.preferred_time ? ` · ${clock(g.preferred_time, L)}` : ''}` : ''
   const body = `<table style="font-size:15px;border-collapse:collapse">
@@ -161,6 +163,8 @@ export async function quoteGroup(db: Db, who: Who, id: string, input: GroupQuote
     const g = await locked(tx, who.orgId, id)
     if (g.status !== 'requested' && g.status !== 'quoted') throw conflict('settled', `${settled(g)}: it cannot be quoted again`)
     const run = await runById(tx, who.orgId, g.run_id)
+    const { subtotal, total } = groupPricing(run, g.size, input.price_per_head)
+    if (Math.max(subtotal, total) > MOST_MONEY) throw bad('too_much', `${g.size} people at that price is more money than one booking can hold: lower the price, or book them as two groups`)
     const notes = input.staff_notes?.trim() ? addNote(g.staff_notes, stamp(o.now, run.timezone, who, input.staff_notes.trim())) : g.staff_notes
     await tx.run(sql`update group_bookings set status = 'quoted', price_per_head = ${input.price_per_head}, staff_notes = ${notes}, updated_at = ${o.now} where id = ${g.id} and org_id = ${who.orgId}`)
     await queueEmail(tx, who.orgId, groupQuote({ ...g, price_per_head: input.price_per_head, message: input.message?.trim() || null }, run, o.practice))

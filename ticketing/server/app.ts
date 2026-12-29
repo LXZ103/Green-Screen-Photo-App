@@ -4,8 +4,9 @@ import { migrate } from './db/schema'
 import { seedExamples } from './db/seed/index'
 import { seedExampleSales } from './db/seed/sales'
 import { bootstrap, deviceFromRequest, staffFromRequest } from './domain/auth'
-import { checkLimit, sweepLimits } from './domain/ratelimit'
-import { compileRoutes, errorResponse, forbidden, HttpError, json, readBody, ROLE_LEVEL, unauthorized, type Ctx, type Role, type Route } from './lib/http'
+import { freePracticePlaces } from './domain/orders'
+import { checkLimit, forgetAddresses, oneVisitor } from './domain/ratelimit'
+import { bad, compileRoutes, decoded, errorResponse, forbidden, HttpError, json, notFound, readBody, ROLE_LEVEL, unauthorized, type Ctx, type Role, type Route } from './lib/http'
 import { adminRoutes } from './routes/admin'
 import { adminOpsRoutes } from './routes/admin-ops'
 import { authRoutes } from './routes/auth'
@@ -17,8 +18,8 @@ import { staffRoutes } from './routes/staff'
 import { staffCoreRoutes } from './routes/staff-core'
 
 export interface App {
-  /** answers one request to /api/… */
-  fetch(req: Request, info?: { ip?: string }): Promise<Response>
+  /** answers one request to /api/…. What is known about the sender comes from toRequest (lib/nodehttp.ts). */
+  fetch(req: Request, info?: { ip?: string; local?: boolean }): Promise<Response>
   /** makes the tables, the company and the first owner, and loads the examples into an empty database */
   ready(): Promise<string>
   db: Db
@@ -33,34 +34,48 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
   const clock = opts.now ?? (() => new Date())
   let starting: Promise<string> | null = null
   const ready = () => (starting ??= (async () => {
-    await migrate(db)
+    await migrate(db, config.practice)
     const orgId = await bootstrap(db, config)
     if (config.seedExamples) await seedExamples(db, orgId, clock())
     if (config.seedExamples && config.seedSales) await seedExampleSales(db, orgId, clock())
-    await sweepLimits(db)
+    if (!config.practice) await freePracticePlaces(db)
+    await forgetAddresses(db, clock())
     return orgId
   })().catch(e => { starting = null; throw e }))
 
-  async function handle(req: Request, info: { ip?: string } = {}): Promise<Response> {
+  const site = config.publicUrl ? new URL(config.publicUrl).host : undefined
+  let hinted = false
+
+  async function handle(req: Request, info: { ip?: string; local?: boolean } = {}): Promise<Response> {
     const url = new URL(req.url)
     const setHeaders = new Headers()
     try {
       const method = req.method.toUpperCase()
       const found = routes.find(r => r.method === method && r.re.test(url.pathname))
       if (!found) throw new HttpError(routes.some(r => r.re.test(url.pathname)) ? 405 : 404, 'not_found', 'there is nothing at that address')
-      // anything that changes data must come from this site's own pages
+      // Anything that changes data must come from this site's own pages: from the address the request was sent to, or from the one the
+      // site is known by, because a proxy in front may ask for the server by another name.
       const origin = req.headers.get('origin')
-      if (method !== 'GET' && origin && origin !== 'null' && new URL(origin).host !== url.host) throw forbidden('that request came from another site')
+      if (method !== 'GET' && origin && origin !== 'null') {
+        const page = URL.canParse(origin) ? new URL(origin) : null
+        if (!page || ![url.host, site].includes(page.host)) {
+          if (page && !hinted) console.warn(`[api] refused a request from a page at ${page.origin}: this site is at ${config.publicUrl || url.origin}. If that page is this site's own, set PUBLIC_URL to its address and have the proxy in front pass the Host header on. (This is said once.)`)
+          hinted ||= !!page
+          throw forbidden('that request came from another site')
+        }
+        if (page.protocol === 'https:') url.protocol = 'https:'   // the page knows, also when a proxy forgot to say so: the session cookie is then for HTTPS only
+      }
 
       const defaultOrg = await ready()
-      const ip = info.ip || 'unknown'
+      const ip = oneVisitor(info.ip || 'unknown')
       let staff = null, device = null, orgId = defaultOrg
       if (found.access === 'public') {
         // a kiosk sends its key with the same requests guests make. A key of ours that no longer works is told so:
         // a kiosk that was switched off must stop, not carry on quietly as an ordinary guest.
+        // Signing in and out is for people, not devices: staff must still get in at such a kiosk, to clear it or set it up again.
         const shown = /^Bearer\s+isd_/i.test(req.headers.get('authorization') || '')
         device = shown ? await deviceFromRequest(db, req) : null
-        if (shown && !device) throw unauthorized('this device is not set up: check its key')
+        if (shown && !device && !url.pathname.startsWith('/api/auth/')) throw unauthorized('this device is not set up: check its key')
         if (device && device.kind !== 'kiosk') device = null
         if (device) orgId = device.org_id
       } else if (found.access === 'booth' || found.access === 'kiosk') {
@@ -77,9 +92,13 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
 
       const match = found.re.exec(url.pathname)!
       const params: Record<string, string> = {}
-      found.keys.forEach((k, i) => { params[k] = decodeURIComponent(match[i + 1]) })
+      for (const [i, k] of found.keys.entries()) {
+        const part = decoded(match[i + 1])
+        if (part === undefined || part.includes('\0')) throw notFound('there is nothing at that address')
+        params[k] = part
+      }
       const ctx: Ctx = {
-        req, url, params, db, config, now: clock(), ip, orgId, staff, device, setHeaders,
+        req, url, params, db, config, now: clock(), ip, local: !!info.local, orgId, staff, device, setHeaders,
         baseUrl: config.publicUrl || `${url.protocol}//${url.host}`,
         body: schema => readBody(req, schema),
         query: name => url.searchParams.get(name) ?? undefined,
@@ -92,8 +111,11 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
       return json(out ?? { ok: true }, 200, setHeaders)
     } catch (e) {
       if (e instanceof HttpError) return errorResponse(e, setHeaders)
-      // the database refusing a duplicate (an email, a code) is the caller's mistake, not a crash
-      if ((e as { code?: string })?.code === '23505') return errorResponse(new HttpError(409, 'duplicate', 'that already exists'), setHeaders)
+      // the database refusing a duplicate (an email, a code) is the caller's mistake, not a crash; so is a character it cannot keep
+      const code = (e as { code?: string })?.code
+      if (code === '23505') return errorResponse(new HttpError(409, 'duplicate', 'that already exists'), setHeaders)
+      if (code === '22021' || code === '22P05') return errorResponse(bad('bad_text', 'there is a character in that which cannot be used here'), setHeaders)
+      if (code === '22003') return errorResponse(bad('too_much', 'that is a bigger number than can be kept here'), setHeaders)
       console.error('[api]', req.method, url.pathname, e)
       return json({ error: { code: 'server', message: 'something went wrong on our side' } }, 500)
     }

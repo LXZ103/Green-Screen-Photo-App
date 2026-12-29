@@ -62,6 +62,27 @@ describe('prices', () => {
     expect(data.promo_problem).toBe('unknown')
     expect(data.pricing.discount).toBe(0)
   })
+  it('are never higher than the total the guest has just seen: the order is refused before it takes a place, and the new total can be agreed to', async () => {
+    const visit = timed(w, 2, { promo: 'TEST10' })
+    const total = async () => (await w.api('POST', '/api/quote', visit)).data.pricing.total
+    const order = (expect_total?: number) => w.api('POST', '/api/orders', { ...visit, ...(expect_total === undefined ? {} : { expect_total }) })
+    // (4000 - 400 + 400 fee) and 10% tax
+    const shown = await total()
+    expect(shown).toBe(4400)
+    for (const change of [sql`update promo_codes set active = false where code = 'TEST10'`, sql`update ticket_types set price = price + 100 where id = ${w.ids.adult}`]) {
+      const before = await total()
+      await w.db.run(change)
+      const no = await order(before)
+      expect([no.status, no.data.error?.code]).toEqual([409, 'price_changed'])
+      expect((await w.db.query(sql`select id from orders`))).toHaveLength(0)
+      expect(await left(w, '2027-03-11', '11:00')).toBe(5)
+    }
+    const now = await order(await total())
+    expect(now.status, JSON.stringify(now.data)).toBe(200)
+    expect(now.data.pricing).toMatchObject({ discount: 0, total: 5060 })
+    // a kiosk shows the whole sum again before paying, so it sends none
+    expect((await order()).status).toBe(200)
+  })
   it('refuses tickets of different kinds in one order, and dates the doors are shut', async () => {
     const mixed = await w.api('POST', '/api/quote', { run: w.slug, access: 'timed', date: '2027-03-11', time: '11:00', tickets: [{ id: w.ids.adult, qty: 1 }, { id: w.ids.day, qty: 1 }] })
     expect(mixed.status).toBe(400)
@@ -99,7 +120,8 @@ describe('buying', () => {
     expect(await left(w)).toBe(4)
   })
   it('never sells more places than there are, however many people ask at once', async () => {
-    const tries = await Promise.all(Array.from({ length: 12 }, () => w.api('POST', '/api/orders', timed(w, 1))))
+    // twelve different people: one of them alone gives up an older order for a newer one (tests/holds.test.ts)
+    const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => w.api('POST', '/api/orders', timed(w, 1, { buyer: { ...buyer, email: `guest${i}@example.com` } }))))
     expect(tries.filter(t => t.status === 200)).toHaveLength(5)
     expect(tries.filter(t => t.status === 409 && t.data.error.code === 'sold_out')).toHaveLength(7)
     expect(await left(w)).toBe(0)
@@ -219,6 +241,200 @@ describe('buying', () => {
     await expect(moveOrder(w.db, row.id, { date: '2027-03-12', time: '11:00' }, { ...stranger, byStaff: true })).rejects.toMatchObject({ status: 404 })
     await expect(refundOrder(w.db, row.id, { reason: 'test' }, stranger)).rejects.toMatchObject({ status: 404 })
     expect((await w.api('GET', `/api/orders/${order.token}`)).data).toMatchObject({ status: 'paid', visit_date: '2027-03-11', refunded: 0 })
+  })
+})
+
+describe('a promo code with a limit', () => {
+  const guest = { cookie: '' }
+  /** a code worth half off that may be used once, unless told otherwise */
+  async function code(more: Record<string, unknown> = {}): Promise<void> {
+    await w.signIn()
+    const made = await w.api('POST', `/api/admin/runs/${w.runId}/promos`, { code: 'ONCE', label: { en: 'Half price', es: 'Mitad de precio' }, kind: 'percent', value: 50, max_uses: 1, starts_on: null, ends_on: null, scope: 'run', active: true, ...more })
+    expect(made.status, JSON.stringify(made.data)).toBe(200)
+  }
+  const start = async (extra: Record<string, unknown> = {}) => (await w.api('POST', '/api/orders', timed(w, 1, { promo: 'ONCE', ...extra }), guest)).data
+  const pay = (token: string) => w.api('POST', `/api/orders/${token}/pay`, { outcome: 'approve' }, guest)
+  const used = async () => (await w.db.one<{ used: number }>(sql`select used from promo_codes where code = 'ONCE'`))!.used
+
+  it('is not used more often than it may be, however many orders were started with it', async () => {
+    await code()
+    const orders = [await start(), await start({ time: '11:30' }), await start({ time: '12:00' })]
+    expect(orders.map(o => o.pricing.discount)).toEqual([1000, 1000, 1000])
+    const answers = await Promise.all(orders.map(o => pay(o.token)))
+    expect(answers.filter(a => a.status === 200)).toHaveLength(1)
+    expect(answers.filter(a => a.status !== 200).map(a => [a.status, a.data.error.code])).toEqual([[409, 'promo_over'], [409, 'promo_over']])
+    expect(await used()).toBe(1)
+    // whoever came too late was charged nothing and still has their places: they can give the order up and start again without the code
+    expect(await w.db.query(sql`select id from payments where status = 'succeeded'`)).toHaveLength(1)
+    const late = orders[answers.findIndex(a => a.status !== 200)]
+    expect((await w.api('GET', `/api/orders/${late.token}`, undefined, guest)).data).toMatchObject({ status: 'pending', paid: 0, tickets: [] })
+    expect(await left(w, '2027-03-11', late.visit_time)).toBe(4)
+    expect((await w.api('POST', `/api/orders/${late.token}/cancel`, undefined, guest)).status).toBe(200)
+    const again = await start({ time: late.visit_time, promo: undefined })
+    expect(again.pricing.discount).toBe(0)
+    expect((await pay(again.token)).status).toBe(200)
+  })
+
+  it('is good for whoever ordered on its last day, as long as the time to pay runs', async () => {
+    await code({ max_uses: null, ends_on: '2027-03-10' })
+    w.setNow('2027-03-10T23:55:00Z')
+    const [inTime, late] = [await start({ date: '2027-03-12' }), await start({ date: '2027-03-12', time: '11:30' })]
+    w.setNow('2027-03-11T00:04:00Z')   // its last day is over, the ten minutes are not
+    expect((await start({ date: '2027-03-12' })).pricing.discount).toBe(0)
+    expect((await pay(inTime.token)).data).toMatchObject({ status: 'paid', pricing: { discount: 1000 } })
+    w.setNow('2027-03-11T00:06:00Z')
+    const no = await pay(late.token)
+    expect([no.status, no.data.error?.code]).toEqual([409, 'promo_over'])
+    expect(await used()).toBe(1)
+  })
+
+  it('no longer pays for an order when it was switched off since the order was started', async () => {
+    await code({ max_uses: null })
+    const order = await start()
+    await w.db.run(sql`update promo_codes set active = false where code = 'ONCE'`)
+    expect((await pay(order.token)).data.error?.code).toBe('promo_over')
+    // switched on again, the same order goes through
+    await w.db.run(sql`update promo_codes set active = true where code = 'ONCE'`)
+    expect((await pay(order.token)).data).toMatchObject({ status: 'paid', pricing: { discount: 1000 } })
+    expect(await used()).toBe(1)
+  })
+})
+
+describe('paying after the time to pay ran out', () => {
+  const guest = { cookie: '' }
+  const TODAY = '2027-03-10'
+  const pay = (token: string, headers = guest) => w.api('POST', `/api/orders/${token}/pay`, { outcome: 'approve' }, headers)
+  const start = async (body: Record<string, unknown>, headers = guest) => { const r = await w.api('POST', '/api/orders', body, headers); expect(r.status, JSON.stringify(r.data)).toBe(200); return r.data }
+  /** anyone looking at the run gives lapsed places back; the answer must be the same whether or not somebody did */
+  const look = (date = TODAY) => w.api('GET', `/api/runs/${w.slug}/day?date=${date}`, undefined, guest)
+  const taken = async (kind = 'slot') => (await w.db.query<{ sold: number; held: number }>(sql`select sold, held from slots where kind = ${kind} and (sold > 0 or held > 0)`))
+
+  it('is refused once the entry time has started, and nothing is charged', async () => {
+    w.setNow(`${TODAY}T10:50:00Z`)
+    const seen = await start(timed(w, 1, { date: TODAY, time: '11:00' })), unseen = await start(timed(w, 1, { date: TODAY, time: '11:00' }))
+    w.setNow(`${TODAY}T10:56:00Z`)
+    const inTime = await start(timed(w, 1, { date: TODAY, time: '11:00' }))
+    w.setNow(`${TODAY}T11:05:00Z`)
+    expect((await pay(unseen.token)).data.error).toMatchObject({ code: 'past', message: 'that entry time has passed' })
+    await look()
+    const no = await pay(seen.token)
+    expect([no.status, no.data.error?.code]).toEqual([409, 'past'])
+    expect(await w.db.query(sql`select id from payments`)).toHaveLength(0)
+    // whoever is still inside their ten minutes may finish paying
+    expect((await pay(inTime.token)).data.status).toBe('paid')
+    expect(await taken()).toEqual([{ sold: 1, held: 0 }])
+  })
+
+  it('is refused for a day that is over, a day ticket after last entry and an exhibition that has ended', async () => {
+    const day = await start({ run: w.slug, access: 'day', date: TODAY, tickets: [{ id: w.ids.day, qty: 1 }], addons: [], buyer, locale: 'en' })
+    const open = await start({ run: w.slug, access: 'open', tickets: [{ id: w.ids.flex, qty: 1 }], addons: [], buyer, locale: 'en' })
+    w.setNow(`${TODAY}T17:01:00Z`)
+    expect((await pay(day.token)).data.error?.code).toBe('past')
+    await w.db.run(sql`update runs set ends_on = '2027-03-09'`)
+    expect((await pay(open.token)).data.error?.code).toBe('past')
+    w.setNow('2027-03-11T08:00:00Z')
+    expect((await pay(day.token)).data.error?.code).toBe('past')
+    expect(await w.db.query(sql`select id from tickets`)).toHaveLength(0)
+  })
+
+  it('is refused where a new order would be: tickets off sale, a day that was closed, an entry time that is gone', async () => {
+    const orders = [await start(timed(w, 1)), await start(timed(w, 1, { time: '11:30' })), await start({ run: w.slug, access: 'day', date: '2027-03-11', tickets: [{ id: w.ids.day, qty: 1 }], addons: [], buyer: { ...buyer, email: 'other@example.com' }, locale: 'en' })]
+    const answers = async () => { const out = []; for (const o of orders) { const r = await pay(o.token); out.push(r.status === 200 ? r.data.status : `${r.status} ${r.data.error.code}`) } return out }
+    w.setNow(`${TODAY}T09:11:00Z`)
+    await w.db.run(sql`update runs set status = 'paused'`)
+    expect(await answers()).toEqual(Array(3).fill('409 not_on_sale'))
+    await w.db.run(sql`update runs set status = 'on_sale', closed_dates = '["2027-03-11"]'::jsonb`)
+    expect(await answers()).toEqual(Array(3).fill('409 closed'))
+    // entry once an hour instead of every half
+    await w.db.run(sql`update runs set closed_dates = '[]'::jsonb, slot_minutes = 60`)
+    expect(await answers()).toEqual(['paid', '409 no_such_time', 'paid'])
+    expect(await w.db.query(sql`select id from payments`)).toHaveLength(2)
+  })
+
+  it('goes through while the time to pay runs, whatever was changed meanwhile: it was promised', async () => {
+    const order = await start(timed(w, 1))
+    await w.db.run(sql`update runs set status = 'paused', closed_dates = '["2027-03-11"]'::jsonb`)
+    w.setNow(`${TODAY}T09:09:00Z`)
+    expect((await pay(order.token)).data.status).toBe('paid')
+  })
+
+  it('still goes through at a kiosk while the entry time is running, as a new sale there would', async () => {
+    await w.signIn()
+    const kiosk = { cookie: '', authorization: `Bearer ${(await w.api('POST', '/api/kiosk/devices', { name: 'foyer', run_id: w.runId })).data.token}` }
+    w.setNow(`${TODAY}T11:02:00Z`)
+    const [one, two] = [await start(timed(w, 1, { date: TODAY, time: '11:00', buyer: {} }), kiosk), await start(timed(w, 1, { date: TODAY, time: '11:00', buyer: {} }), kiosk)]
+    w.setNow(`${TODAY}T11:20:00Z`)
+    expect((await pay(one.token, kiosk)).data.status).toBe('paid')
+    w.setNow(`${TODAY}T11:30:00Z`)
+    expect((await pay(two.token, kiosk)).data.error?.code).toBe('past')
+  })
+
+  it('works for a day and no longer, whatever was bought', async () => {
+    const forDay = '2027-03-12'
+    const voucher = async () => (await w.api('POST', '/api/voucher-orders', { run: w.slug, amount: 2500, buyer, locale: 'en', recipient_name: 'Example Friend', recipient_email: 'friend@example.com' }, guest)).data
+    const [a, b, gift, gift2] = [await start(timed(w, 1, { date: forDay })), await start(timed(w, 1, { date: forDay })), await voucher(), await voucher()]
+    w.setNow('2027-03-11T08:59:00Z')
+    expect((await pay(a.token)).data.status).toBe('paid')
+    expect((await pay(gift.token)).data.status).toBe('paid')
+    w.setNow('2027-03-11T09:00:00Z')
+    for (const order of [b, gift2]) {
+      const no = await pay(order.token)
+      expect([no.status, no.data.error?.code]).toEqual([409, 'too_old'])
+    }
+    expect(await w.db.query(sql`select id from vouchers`)).toHaveLength(1)
+    expect(await left(w, forDay)).toBe(4)
+  })
+
+  it('counts places that other people let go again as free', async () => {
+    const mine = await start(timed(w, 3))
+    w.setNow(`${TODAY}T09:11:00Z`)
+    await start(timed(w, 5))   // every place, once mine had gone back on sale: and never paid for
+    expect((await pay(mine.token)).data.error?.code).toBe('hold_expired')
+    w.setNow(`${TODAY}T09:22:00Z`)
+    expect((await pay(mine.token)).data.status).toBe('paid')
+    expect(await taken()).toEqual([{ sold: 3, held: 0 }])
+  })
+})
+
+describe('open tickets at the end of a run', () => {
+  const open = (w: World) => ({ run: w.slug, access: 'open', tickets: [{ id: w.ids.flex, qty: 1 }], addons: [], buyer, locale: 'en' })
+  const atDesk = (w: World) => w.api('POST', '/api/staff/sales', { run_id: w.runId, access: 'open', tickets: [{ id: w.ids.flex, qty: 1 }], tenders: [{ type: 'cash', tendered: 5000 }] })
+
+  it('are sold until the last entry of the last open day, and by staff until the doors close', async () => {
+    await w.signIn()
+    // the run ends on a Sunday, when the doors stay shut: Saturday the 13th, 10:00 to 18:00, is the last chance to go in
+    await w.db.run(sql`update runs set ends_on = '2027-03-14'`)
+    const answers = async (at: string) => {
+      w.setNow(at)
+      const online = await w.api('POST', '/api/orders', open(w), { cookie: '' }), desk = await atDesk(w)
+      return [online, desk].map(r => (r.status === 200 ? 'sold' : r.data.error.code))
+    }
+    expect(await answers('2027-03-12T20:00:00Z')).toEqual(['sold', 'sold'])   // closed for today, open tomorrow
+    expect(await answers('2027-03-13T17:00:00Z')).toEqual(['sold', 'sold'])
+    expect(await answers('2027-03-13T17:01:00Z')).toEqual(['past', 'sold'])
+    expect(await answers('2027-03-13T18:01:00Z')).toEqual(['past', 'past'])
+    expect(await answers('2027-03-14T11:00:00Z')).toEqual(['past', 'past'])
+    expect(await answers('2027-03-15T11:00:00Z')).toEqual(['past', 'past'])
+  })
+
+  it('are shown as over from the same minute on', async () => {
+    await w.signIn()
+    await w.db.run(sql`update runs set ends_on = '2027-03-14'`)
+    const guest = { cookie: '' }
+    const shown = async (at: string) => {
+      w.setNow(at)
+      const today = at.slice(0, 10)
+      const store = (await w.api('GET', `/api/runs/${w.slug}/day?date=${today}`, undefined, guest)).data.open.state
+      const month = (await w.api('GET', `/api/runs/${w.slug}/calendar?access=open&month=2027-03`, undefined, guest)).data.days.find((d: any) => d.date === today).state
+      const desk = (await w.api('GET', `/api/staff/runs/${w.runId}/day?date=${today}`)).data.day.open.state
+      return [store, month, desk]
+    }
+    // an ordinary evening: nobody gets in today any more, but the ticket is good for tomorrow
+    expect(await shown('2027-03-12T17:30:00Z')).toEqual(['available', 'past', 'available'])
+    expect(await shown('2027-03-13T17:00:00Z')).toEqual(['available', 'available', 'available'])
+    expect(await shown('2027-03-13T17:01:00Z')).toEqual(['past', 'past', 'available'])
+    expect(await shown('2027-03-13T18:01:00Z')).toEqual(['past', 'past', 'past'])
+    expect(await shown('2027-03-14T11:00:00Z')).toEqual(['past', 'closed', 'past'])
   })
 })
 

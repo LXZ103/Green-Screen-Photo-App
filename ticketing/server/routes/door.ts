@@ -6,6 +6,7 @@ import { sql, type Sql } from '../db/index'
 import { actorOf, audit } from '../domain/audit'
 import { runById, slotTimesOn, ticketTypesOf, type RunRow } from '../domain/catalog'
 import { scanTicket, scanTicketView, undoScan } from '../domain/door'
+import { countedTickets } from '../domain/orders'
 import { bad, ROLE_LEVEL, route, z, zId, type Ctx, type Route } from '../lib/http'
 import { addDays, isDate, minutesOf, utcToZoned, zonedToUtc } from '../lib/tz'
 
@@ -45,7 +46,7 @@ export const doorRoutes: Route[] = [
   route('POST', '/api/door/scan', 'door', async (c): Promise<ScanResult> => {
     const input = await c.body(z.object({ code: z.string().trim().min(1, 'scan or type a code').max(600), run_id: zId, confirm: z.boolean().optional() }))
     await runById(c.db, c.orgId, input.run_id)
-    const out = await scanTicket(c.db, c.orgId, input, { now: c.now, staffId: c.staff!.id })
+    const out = await scanTicket(c.db, c.orgId, input, { now: c.now, staffId: c.staff!.id, practice: c.config.practice })
     // every scan is in the door's own log (checkins). Letting someone in against a warning is a decision a person made, so it is also in the audit log.
     if (input.confirm && out.result === 'ok' && out.ticket) {
       const last = await c.db.one<{ result: string }>(sql`select result from checkins where org_id = ${c.orgId} and ticket_id = ${out.ticket.id} order by at desc limit 1`)
@@ -77,7 +78,7 @@ export const doorRoutes: Route[] = [
         select t.access, coalesce(t.visit_time, '') as time, sum(t.admits)::int as booked,
                coalesce(sum(t.admits) filter (where t.status = 'used'), 0)::int as inside
         from tickets t
-        where t.org_id = ${c.orgId} and t.run_id = ${run.id} and t.visit_date = ${date} and t.status in ('valid', 'used') and t.access in ('timed', 'day')
+        where t.org_id = ${c.orgId} and t.run_id = ${run.id} and t.visit_date = ${date} and t.status in ('valid', 'used') and t.access in ('timed', 'day') ${countedTickets(c.config.practice)}
         group by t.access, coalesce(t.visit_time, '')`),
       // everyone let in during this day at the venue, whatever their ticket was for
       c.db.one<{ everyone: number; open_in: number; other_in: number }>(sql`
@@ -85,7 +86,7 @@ export const doorRoutes: Route[] = [
                coalesce(sum(t.admits) filter (where t.access = 'open' or t.visit_date is null), 0)::int as open_in,
                coalesce(sum(t.admits) filter (where t.access <> 'open' and t.visit_date is not null and t.visit_date <> ${date}), 0)::int as other_in
         from tickets t
-        where t.org_id = ${c.orgId} and t.run_id = ${run.id} and t.status = 'used' and t.used_at >= ${dayStart}::timestamptz and t.used_at < ${dayEnd}::timestamptz`),
+        where t.org_id = ${c.orgId} and t.run_id = ${run.id} and t.status = 'used' and t.used_at >= ${dayStart}::timestamptz and t.used_at < ${dayEnd}::timestamptz ${countedTickets(c.config.practice)}`),
       c.db.query<{ id: string; at: Date; result: string; code: string; ticket_id: string | null; label: L | null; admits: number | null; ticket_status: ScanTicket['status'] | null; order_number: string | null; staff: string | null }>(sql`
         select k.id, k.at, k.result, k.code, k.ticket_id, t.label, t.admits, t.status as ticket_status, o.number as order_number, s.name as staff
         from checkins k
@@ -132,7 +133,7 @@ export const doorRoutes: Route[] = [
     }
   }),
 
-  // for a guest with no code to show: their order by its number (with or without the dash), their name or their email
+  // for a guest with no code to show: their order by its number (with or without the dash), its own code or link, their name or their email
   // a POST, so that the name or email being looked for never sits in an address (addresses are kept in server logs)
   route('POST', '/api/door/find', 'door', async (c): Promise<DoorFind> => {
     const input = await c.body(z.object({ run_id: z.string().max(64).optional(), q: z.string().max(300).optional() }))
@@ -149,10 +150,12 @@ export const doorRoutes: Route[] = [
     const named = (column: Sql): Sql => sql`(${sql.join(words.map(w => sql`strpos(${plainSql(column)}, ${w}) > 0`), sql` and `)})`
     const match: Sql[] = [named(sql`o.buyer_name`)]
     if (/^[A-Z0-9]{4,8}$/.test(packed)) match.push(sql`strpos(replace(o.number, '-', ''), ${packed}) = 1`)
-    // an email is matched from its start: the whole address, or the part before the @ as the guest reads it out
-    if (email.length >= 3) match.push(sql`strpos(lower(coalesce(o.buyer_email, '')), ${email}) = 1`)
-    // a ticket's own code (or its link) typed here finds the order it belongs to
+    // an email is matched whole, or by the whole part before the @ as the guest reads it out. Never by how it begins: asking for one more
+    // letter at a time would spell out the address that the answer keeps to itself
+    if (email.length >= 3) match.push(sql`${email} in (lower(o.buyer_email), split_part(lower(o.buyer_email), '@', 1))`)
+    // the order's own code (the one for the photo booth), or a ticket's: typed here, either finds the order
     const code = codeFromScan(q)
+    match.push(sql`o.token = ${code.toLowerCase()}`)
     const coded = /^[A-Z0-9]{16}$/.test(code)
     if (coded) match.push(sql`exists (select 1 from tickets t where t.org_id = ${c.orgId} and t.order_id = o.id and t.code = ${code})`)
 
@@ -182,5 +185,5 @@ export const doorRoutes: Route[] = [
       found.push({ id: null, number: null, status: null, buyer_name: t.holder_name, email_hint: null, access: t.access, visit_date: t.visit_date, visit_time: t.visit_time, tickets: [scanTicketView(t)] })
     }
     return { orders: found, more: orders.length > MOST_ORDERS || loose.length > room }
-  }),
+  }, { name: 'door-find', max: 60, windowSec: 60 }),
 ]

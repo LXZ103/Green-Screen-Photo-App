@@ -22,8 +22,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--im-ink); color: var(--im-t1); font: 400 16px/1.5 var(--im-font); text-transform: lowercase; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-/* what people type, and codes they must copy exactly, keep their capitals */
-input, textarea, select, code, .keep { text-transform: none; }
+/* what people type, codes they must copy exactly, and prices ("MX$390", "COP 84,000") keep their capitals */
+input, textarea, select, code, .keep, .num { text-transform: none; }
 h1, h2, h3, h4 { margin: 0; line-height: 1.12; letter-spacing: -.02em; font-weight: 700; }
 p { margin: 0; }
 a { color: inherit; }
@@ -128,7 +128,7 @@ select.input { appearance: none; background-image: url("data:image/svg+xml,%3Csv
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 
 .toasts { position: fixed; left: 0; right: 0; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 80; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; padding: 0 16px; }
-.toast { background: #fff; color: #000; border-radius: 999px; padding: 12px 22px; font-weight: 600; font-size: 15px; box-shadow: var(--im-shadow); animation: rise .2s; max-width: 100%; }
+.toast { background: #fff; color: #000; border-radius: var(--im-radius); padding: 12px 22px; font-weight: 600; font-size: 15px; box-shadow: var(--im-shadow); animation: rise .2s; max-width: 100%; }
 .toast.bad { background: var(--im-bad); }
 
 .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--im-line-2); border-top-color: #fff; animation: spin .8s linear infinite; }

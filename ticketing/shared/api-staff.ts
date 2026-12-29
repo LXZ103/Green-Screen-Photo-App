@@ -2,7 +2,13 @@
 import type { Access, L } from './api'
 
 export type Role = 'door' | 'box_office' | 'manager' | 'owner'
-export interface Me { id: string; name: string; email: string; role: Role; org: string; practice: boolean }
+export interface Me {
+  id: string; name: string; email: string; role: Role; org: string
+  /** payments are pretend */
+  practice: boolean
+  /** a sending service is set up, so emails really leave. Without one they are kept in the back office. */
+  mail: boolean
+}
 
 /** a run as the staff screens list it */
 export interface StaffRun {
@@ -13,6 +19,8 @@ export interface StaffRun {
   state: 'soon' | 'open' | 'ended'
   status: 'draft' | 'on_sale' | 'paused' | 'ended'
   starts_on: string; ends_on: string
+  /** an invented exhibition: its dates and prices are made up, and lists say so */
+  is_example?: boolean
 }
 
 export interface ScanTicket {
@@ -25,7 +33,7 @@ export interface ScanTicket {
 /** ok = let them in · warn = staff decide (send again with confirm) · reject = do not let them in */
 export interface ScanResult {
   result: 'ok' | 'warn' | 'reject'
-  reason: 'admitted' | 'already_used' | 'void' | 'not_found' | 'wrong_exhibition' | 'wrong_day' | 'early' | 'late'
+  reason: 'admitted' | 'already_used' | 'void' | 'not_found' | 'order_code' | 'wrong_exhibition' | 'wrong_day' | 'early' | 'late'
   /** a short sentence for the person at the door */
   message: string
   ticket: ScanTicket | null
@@ -154,6 +162,8 @@ export interface OrderHit {
   /** tickets that have not been cancelled, and how many of them have gone in */
   tickets: number; used: number
   created_at: string
+  /** made in practice mode, which is over: nobody paid for it, and its tickets let nobody in */
+  practice_over: boolean
   /** the search was this order's own number, link, ticket code or gift voucher code */
   exact: boolean
 }
@@ -177,7 +187,7 @@ export interface StaffTicket {
   /** what one of these cost on this order, before any discount, fee or tax */
   price: number
 }
-export interface StaffEmail { id: string; to: string; subject: string; kind: string; status: 'outbox' | 'sent' | 'failed'; at: string; error: string | null }
+export interface StaffEmail { id: string; to: string; subject: string; kind: string; status: 'outbox' | 'sent' | 'failed'; at: string; error: string | null; send_after: string | null }
 export interface AuditEntry { id: string; at: string; actor: string; action: string; detail: Record<string, unknown> | null }
 
 /** one order in full, for staff */
@@ -203,10 +213,13 @@ export interface StaffOrder {
 }
 
 /** full: everything left, every unused ticket cancelled · tickets: only the ones named · amount: money back and nothing cancelled */
-export type RefundInput =
+export type RefundInput = (
   | { kind: 'full'; reason: string }
   | { kind: 'tickets'; ticket_ids: string[]; reason: string }
   | { kind: 'amount'; amount: number; reason: string }
+)
+  /** key: the screen's own id for this one refund (8 to 80 letters, digits, - or _). The same key again gets the same answer and pays nothing twice. */
+  & { key?: string }
 /** what a refund does: how much goes back, where to, and what stops working */
 export interface RefundPlan {
   amount: number

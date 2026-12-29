@@ -218,7 +218,7 @@ describe('signing in', () => {
 })
 
 describe('a guest with no email', () => {
-  const order = (buyer?: unknown) => ({ run: w.slug, access: 'timed', date: '2027-03-11', time: '13:00', tickets: [{ id: w.ids.adult, qty: 1 }], addons: [], locale: 'en', ...(buyer === undefined ? {} : { buyer }) })
+  const order = (buyer?: unknown) => ({ run: w.slug, access: 'timed', date: '2027-03-10', time: '13:00', tickets: [{ id: w.ids.adult, qty: 1 }], addons: [], locale: 'en', ...(buyer === undefined ? {} : { buyer }) })
 
   it('cannot buy online', async () => {
     expect((await w.api('POST', '/api/orders', order())).status).toBe(400)
@@ -255,8 +255,10 @@ describe('with practice mode switched off', () => {
     const pretended = async () => (await w.db.one<{ n: number }>(sql`select count(*)::int as n from payments where provider = 'practice'`))!.n
     const before = await pretended()
 
-    // online: the order is held, and there is no way to pay for it
-    const order = (await ask('POST', '/api/orders', visit({ run: w.slug, buyer: { name: 'A Guest', email: 'guest@example.com' }, locale: 'en' }))).data
+    // online: there is no way to pay, so an order is not even started, and one from before cannot be paid for
+    const wanted = visit({ run: w.slug, buyer: { name: 'A Guest', email: 'guest@example.com' }, locale: 'en' })
+    expect(await ask('POST', '/api/orders', wanted)).toMatchObject({ status: 501, data: { error: { code: 'no_payments' } } })
+    const order = (await w.api('POST', '/api/orders', wanted)).data
     expect(order.status).toBe('pending')
     for (const outcome of ['approve', 'decline']) {
       const pay = await ask('POST', `/api/orders/${order.token}/pay`, { outcome })
@@ -265,12 +267,10 @@ describe('with practice mode switched off', () => {
     }
     expect((await ask('GET', `/api/orders/${order.token}`)).data).toMatchObject({ status: 'pending', tickets: [] })
 
-    // a kiosk is told so, and its orders cannot be paid for either
+    // a kiosk is told so, and starts no order either
     const kiosk = { authorization: `Bearer ${kioskKey}` }
     expect((await ask('GET', '/api/kiosk/me', undefined, kiosk)).data.practice).toBe(false)
-    const atKiosk = (await ask('POST', '/api/orders', visit({ run: w.slug, date: '2027-03-10', buyer: {}, locale: 'en' }), kiosk)).data
-    expect(atKiosk.channel).toBe('kiosk')
-    expect((await ask('POST', `/api/orders/${atKiosk.token}/pay`, { outcome: 'approve' }, kiosk)).status).toBe(501)
+    expect((await ask('POST', '/api/orders', visit({ run: w.slug, date: '2027-03-10', buyer: {}, locale: 'en' }), kiosk)).status).toBe(501)
 
     // the box office still takes cash, which is real money in a real till; it has never had a pretend way of paying to offer
     const staff = { cookie: cookies.box_office! }
@@ -295,7 +295,10 @@ describe('the example password', () => {
     const { EXAMPLE_OWNER_PASSWORD } = await import('../server/config')
     const { staffWithExamplePassword } = await import('../server/domain/auth')
     expect(await staffWithExamplePassword(w.db)).toEqual([])
-    const id = await createStaff(w.db, w.orgId, { email: 'forgotten@example.test', name: 'Forgotten', role: 'manager', password: EXAMPLE_OWNER_PASSWORD })
+    // nobody can be given it any more, so this is an account from before that rule
+    const { hashPassword } = await import('../server/lib/crypto')
+    const id = await createStaff(w.db, w.orgId, { email: 'forgotten@example.test', name: 'Forgotten', role: 'manager', password: 'a-long-test-password' })
+    await w.db.run(sql`update staff set password_hash = ${await hashPassword(EXAMPLE_OWNER_PASSWORD)} where id = ${id}`)
     expect(await staffWithExamplePassword(w.db)).toEqual(['forgotten@example.test'])
     // switched off, the account cannot sign in, so it no longer counts
     await w.db.run(sql`update staff set active = false where id = ${id}`)

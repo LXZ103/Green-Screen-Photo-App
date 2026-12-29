@@ -1,12 +1,14 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { KioskMe, KioskRun } from '../../shared/api-kiosk'
 import { api, ApiFailure, setDeviceToken } from '../lib/api'
+import { Safely } from '../ui/kit'
 import { loadDevice, type StoredDevice } from './device'
 import { Guest } from './Guest'
 import './kiosk.css'
 import { useHold, useLockdown } from './lock'
 import { Setup } from './Setup'
 import { StaffDoor } from './StaffDoor'
+import { rightNow, type Closed, type Nothing } from './today'
 import { say } from './words'
 
 // The self-serve kiosk: a touch screen in the foyer where guests buy their own tickets for today.
@@ -22,7 +24,7 @@ type Mode =
   | { is: 'starting' }
   | { is: 'selling'; rules: KioskRun; practice: boolean; skew: number }
   /** the key was switched off, the exhibition was taken down, or there is no way to take a card: calm, not an error */
-  | { is: 'closed' }
+  | { is: 'closed'; why: Closed }
   /** the server cannot be reached */
   | { is: 'trouble' }
 
@@ -33,6 +35,8 @@ const HOLD_CORNER_MS = 3000
 function Running({ device, onStopped }: { device: StoredDevice; onStopped: () => void }) {
   const [mode, setMode] = useState<Mode>({ is: 'starting' })
   const [door, setDoor] = useState(false)
+  /** in guest mode, but with nothing to sell today: why */
+  const [shut, setShut] = useState<Nothing | null>(null)
   const doorOpen = useRef(false)
   doorOpen.current = door
   const sells = useRef<string | null>(null)
@@ -46,12 +50,12 @@ function Running({ device, onStopped }: { device: StoredDevice; onStopped: () =>
       const me = await api.get<KioskMe>('/api/kiosk/me')
       const skew = Date.parse(me.now) - (asked + Date.now()) / 2
       const rules = me.run
-      if (!rules || !me.practice) { setMode({ is: 'closed' }); return 'closed' }   // nothing to sell, or (until a card reader is connected) no way to be paid
+      if (!rules || !me.practice) { setMode({ is: 'closed', why: rules ? 'card' : 'run' }); return 'closed' }   // nothing to sell, or (until a card reader is connected) no way to be paid
       sells.current = rules.name
       setMode(m => (m.is === 'selling' && m.practice === me.practice && JSON.stringify(m.rules) === JSON.stringify(rules) && Math.abs(m.skew - skew) < 2000 ? m : { is: 'selling', rules, practice: me.practice, skew }))
       return 'ok'
     } catch (e) {
-      if (e instanceof ApiFailure && e.status === 401) { setMode({ is: 'closed' }); return 'closed' }
+      if (e instanceof ApiFailure && e.status === 401) { setMode({ is: 'closed', why: 'key' }); return 'closed' }
       return 'offline'
     }
   }, [device.token])
@@ -92,20 +96,30 @@ function Running({ device, onStopped }: { device: StoredDevice; onStopped: () =>
   }, [starting, start, look])
   useEffect(() => () => setDeviceToken(null), [])
 
-  const onClosed = useCallback(() => setMode({ is: 'closed' }), [])
+  const onClosed = useCallback((why: Closed) => setMode({ is: 'closed', why }), [])
   const onTrouble = useCallback(() => setMode({ is: 'trouble' }), [])
   const corner = useHold(HOLD_CORNER_MS, () => setDoor(true))
 
   return (
     <div className="kiosk">
       {mode.is === 'selling'
-        ? <Guest rules={mode.rules} practice={mode.practice} skew={mode.skew} paused={door} check={look} onClosed={onClosed} onTrouble={onTrouble} />
+        ? <Safely instead={<Broken wait={door} />}><Guest rules={mode.rules} practice={mode.practice} skew={mode.skew} paused={door} check={look} onShut={setShut} onClosed={onClosed} onTrouble={onTrouble} /></Safely>
         : mode.is === 'starting' ? <div className="kiosk-shut"><span className="spinner" role="status" aria-label="starting" /></div>
           : <Shut trouble={mode.is === 'trouble'} />}
       <div className="kiosk-corner" {...corner} />
-      {door ? <StaffDoor device={device} sells={sells.current} state={mode.is === 'selling' ? 'selling' : mode.is === 'closed' ? 'closed' : 'trouble'} onBack={() => setDoor(false)} onStopped={onStopped} /> : null}
+      {door ? <StaffDoor device={device} sells={sells.current} now={rightNow(mode.is === 'selling' ? shut : mode.is === 'closed' ? mode.why : 'trouble')} onBack={() => setDoor(false)} onStopped={onStopped} /> : null}
     </div>
   )
+}
+
+/** a screen that could not be drawn: nobody stands here to reload the page, so it says so and starts afresh by itself. wait = staff have their panel open. */
+function Broken({ wait }: { wait: boolean }) {
+  useEffect(() => {
+    if (wait) return
+    const id = setTimeout(() => location.reload(), RETRY_EVERY)
+    return () => clearTimeout(id)
+  }, [wait])
+  return <Shut trouble />
 }
 
 /** closed, or not working: said calmly, in both languages, because nobody has chosen one yet */

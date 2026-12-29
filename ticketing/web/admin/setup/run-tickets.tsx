@@ -125,7 +125,7 @@ function TicketDialog({ run, extras, editing, onClose, onSaved }: { run: AdminRu
             {extras.map(a => (
               <label key={a.id}>
                 <input type="checkbox" checked={f.includes.includes(a.id)} onChange={e => set({ includes: e.target.checked ? [...f.includes, a.id] : f.includes.filter(id => id !== a.id) })} />
-                <span className="grow"><span className="strong">{a.name.en}</span><span className="faint tiny">{ADDON_KIND[a.kind]} · {money(a.price, run.currency, run.country)} on its own{a.active ? '' : ' · not on sale now'}</span></span>
+                <span className="grow"><span className="strong">{a.name.en}</span><span className="faint tiny">{ADDON_KIND[a.kind]} · <span className="num">{money(a.price, run.currency, run.country)}</span> on its own{a.active ? '' : ' · not on sale now'}</span></span>
               </label>
             ))}
           </div>

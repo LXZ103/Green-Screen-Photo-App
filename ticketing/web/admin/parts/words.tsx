@@ -2,7 +2,7 @@ import type { Weekday, Weekly } from '../../../shared/api'
 import type { AddonKind, OrderChannel, OrderStatus, RunStatus } from '../../../shared/api-admin'
 import type { Role } from '../../../shared/api-staff'
 import { clock, longDate, mediumDate, moment, shortDate } from '../../../shared/format'
-import { currencyDigits, formatMoney, parseMoney, plainMoney } from '../../../shared/money'
+import { formatMoney, parseMoney, plainMoney } from '../../../shared/money'
 import { Field, TextInput, Badge } from '../../ui/kit'
 import type { Errors } from './parts'
 import type { ReactNode } from 'react'
@@ -51,6 +51,8 @@ export const ORDER_STATUS: Record<OrderStatus, Tone> = {
   expired: { label: 'not paid in time', tone: 'off', line: true },
   cancelled: { label: 'given up', tone: 'off', line: true },
 }
+/** the same for an order from practice mode once that is over, whatever became of it */
+export const ONLY_PRACTICE: Tone = { label: 'only practice', tone: 'off', line: true }
 export const CHANNEL: Record<OrderChannel, string> = { online: 'online', box_office: 'box office', kiosk: 'kiosk', group: 'group' }
 export const ROLE: Record<Role, { label: string; can: string }> = {
   owner: { label: 'owner', can: 'everything, including staff accounts and settings' },
@@ -65,7 +67,6 @@ const PROVIDERS: Record<string, string> = { practice: 'practice card', card: 'ca
 export const provider = (p: string): string => PROVIDERS[p] ?? p.replace(/_/g, ' ')
 const EMAIL_KINDS: Record<string, string> = { confirmation: 'tickets', moved: 'booking moved', refund: 'refund', find: 'find my tickets', voucher: 'gift voucher', voucher_receipt: 'gift receipt', group: 'group request' }
 export const emailKind = (k: string): string => EMAIL_KINDS[k] ?? k.replace(/_/g, ' ')
-export const EMAIL_STATUS: Record<'outbox' | 'sent' | 'failed', Tone> = { sent: { label: 'sent', tone: 'ok' }, outbox: { label: 'waiting', tone: 'warn' }, failed: { label: 'failed', tone: 'bad' } }
 
 export const Status = ({ of }: { of: Tone }) => <Badge tone={of.tone} line={of.line}>{of.label}</Badge>
 export const OnOff = ({ on }: { on: boolean }) => <Badge tone={on ? 'ok' : 'off'} line={!on}>{on ? 'on' : 'off'}</Badge>
@@ -77,13 +78,13 @@ export const WEEK: { key: Weekday; name: string }[] = [
 export const emptyWeek = (): Weekly => ({ mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] })
 const minutes = (t: string): number => { const [h, m] = t.split(':').map(Number); return h * 60 + m }
 const clockOf = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
-/** the entry times one day's hours give: from opening, every so many minutes, until the last entry before closing. The server works them out the same way. */
+/** the entry times one day's hours give: from opening, every so many minutes, until the last entry, and never one that starts when the doors close. The server works them out the same way (slotTimesOn). */
 export function entryTimes(hours: [string, string][], slotMinutes: number, lastEntryMinutes: number): string[] {
   const out: string[] = []
   if (!(slotMinutes >= 5)) return out
   for (const [open, close] of hours) {
     if (!/^\d\d:\d\d$/.test(open) || !/^\d\d:\d\d$/.test(close)) continue
-    for (let m = minutes(open); m <= minutes(close) - lastEntryMinutes; m += slotMinutes) out.push(clockOf(m))
+    for (let m = minutes(open); m <= minutes(close) - lastEntryMinutes && m < minutes(close); m += slotMinutes) out.push(clockOf(m))
   }
   return out
 }
@@ -108,9 +109,6 @@ export function moneyFrom(text: string, currency: string, name: string, problems
   const n = parseMoney(text, currency)
   const example = plainMoney(1250, currency)
   if (n === null) { problems[name] = `use an amount like ${example}`; return null }
-  const digits = currencyDigits(currency)
-  const typed = text.trim().replace(',', '.').split('.')[1]?.length ?? 0
-  if (typed > digits) { problems[name] = digits ? `${currency} has ${digits} decimal places` : `${currency} has no decimal places`; return null }
   if (o.min !== undefined && n < o.min) { problems[name] = 'more than zero'; return null }
   return n
 }

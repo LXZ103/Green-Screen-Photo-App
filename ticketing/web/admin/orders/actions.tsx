@@ -1,14 +1,24 @@
 import { useEffect, useState } from 'react'
 import type { AdminOrder, MoveOptions, RefundDone, RefundPreview, RefundRequest } from '../../../shared/api-admin'
 import { api, ApiFailure, qs } from '../../lib/api'
+import { elsewhere, placesOf } from '../../lib/booking'
 import { useLoad } from '../../lib/hooks'
+import { mailWords } from '../../lib/mail'
+import { sendOnce } from '../../lib/once'
 import { Button, Field, Note, Segmented, Spinner, TextArea, TextInput, useToast } from '../../ui/kit'
 import { Dialog, DialogFoot, MainButton, Says, useForm, type Errors } from '../parts/parts'
 import { ACCESS, day, dayYear, money, moneyFrom, MoneyField, people, plural, provider, time } from '../parts/words'
 
 // What a manager can do to an order. Each one says exactly what will happen before the red button is pressed.
 
-type Props = { order: AdminOrder; open: boolean; onClose: () => void; onDone: (order: AdminOrder) => void }
+type Props = { order: AdminOrder; /** a sending service is set up, so what the guest is told by email really reaches them */ mail: boolean; open: boolean; onClose: () => void; onDone: (order: AdminOrder) => void }
+
+/** what became of the email that went with it: the newest comes first */
+const mailed = (order: AdminOrder, mail: boolean): string => {
+  const [m] = order.emails
+  const now = m ? mailWords(m, mail, order.run.timezone) : ''
+  return !m ? '' : now === 'sent' ? `sent to ${m.to_email}` : `email to ${m.to_email}: ${now}`
+}
 
 /** a value that only changes once it has stopped changing for a moment */
 function useSettled<T>(value: T, ms: number): T {
@@ -17,7 +27,7 @@ function useSettled<T>(value: T, ms: number): T {
   return settled
 }
 
-export function ResendDialog({ order, open, onClose, onDone, practice }: Props & { practice: boolean }) {
+export function ResendDialog({ order, mail, open, onClose, onDone }: Props) {
   const [email, setEmail] = useState(order.buyer.email ?? '')
   const form = useForm()
   const toast = useToast()
@@ -26,8 +36,9 @@ export function ResendDialog({ order, open, onClose, onDone, practice }: Props &
   const send = () => form.run(async (problems, check) => {
     if (!email.trim()) problems.email = 'needed'
     check()
-    onDone(await api.post<AdminOrder>(`/api/admin/orders/${order.id}/resend`, corrected ? { email: email.trim() } : {}))
-    toast(practice ? 'done: in practice mode the email is kept under emails' : `sent to ${email.trim().toLowerCase()}`)
+    const next = await api.post<AdminOrder>(`/api/admin/orders/${order.id}/resend`, corrected ? { email: email.trim() } : {})
+    onDone(next)
+    toast(mailed(next, mail))
     onClose()
   })
   return (
@@ -36,12 +47,13 @@ export function ResendDialog({ order, open, onClose, onDone, practice }: Props &
         <TextInput type="email" value={email} bad={!!form.err('email')} onChange={e => setEmail(e.target.value)} autoFocus />
       </Field>
       <p className="muted small">the same email as when they bought: every ticket, with its code.</p>
+      {mail ? null : <Note tone="warn">no sending service is set up: the email is kept under emails, and the guest gets nothing.</Note>}
       <DialogFoot form={form} label={corrected ? 'correct and send' : 'send again'} onSave={send} onCancel={onClose} />
     </Dialog>
   )
 }
 
-export function MoveDialog({ order, open, onClose, onDone }: Props) {
+export function MoveDialog({ order, mail, open, onClose, onDone }: Props) {
   const [date, setDate] = useState(order.visit_date ?? order.run.today)
   const [chosen, setChosen] = useState<string | null>(null)
   const form = useForm()
@@ -52,16 +64,27 @@ export function MoveDialog({ order, open, onClose, onDone }: Props) {
   const view = options.data && options.data.day.date === date ? options.data : null   // never the day that was showing a moment ago
   const sameDay = date === order.visit_date
   const need = view?.places_needed ?? order.places
+  /** places a move to that time takes. Tickets of one booking can be for different times, and those that are there already stay as they are. */
+  const needs = (at: string | null) => placesOf(elsewhere(order.tickets, date, at))
+  const astray = elsewhere(order.tickets, order.visit_date, order.visit_time)
+  /** the whole booking is there already */
+  const there = (at: string | null) => sameDay && at === order.visit_time && !needs(at)
   const dayLeft = view?.day?.day?.left ?? 0
-  const ready = timed ? !!chosen : !sameDay && !!view?.day.hours.length && dayLeft >= need
+  const ready = timed ? !!chosen : !there(null) && !!view?.day.hours.length && dayLeft >= needs(null)
   const move = () => form.run(async () => {
-    onDone(await api.post<AdminOrder>(`/api/admin/orders/${order.id}/move`, timed ? { date, time: chosen } : { date }))
-    toast('moved: the guest has been sent the new details')
+    const next = await api.post<AdminOrder>(`/api/admin/orders/${order.id}/move`, timed ? { date, time: chosen } : { date })
+    onDone(next)
+    toast(next.buyer.email ? `moved · ${mailed(next, mail)}` : 'moved')
     onClose()
   })
   return (
     <Dialog open={open} onClose={onClose} title="move this booking" wide={timed}>
       <p className="muted small">now: <b className="strong">{order.visit_date ? day(order.visit_date) : ''}{order.visit_time ? ` at ${time(order.visit_time)}` : ''}</b> · {people(need)}. as a manager you can move it at any time, to any time that has room. the price stays as paid: nothing is charged or given back.</p>
+      {astray.length ? (
+        <Note tone="warn">
+          {plural(astray.length, 'ticket')} of this booking {astray.length === 1 ? 'is' : 'are'} for {[...new Set(astray.map(t => (t.visit_date ? `${day(t.visit_date)}${t.visit_time ? `, ${time(t.visit_time)}` : ''}` : 'any open day')))].join(' and ')}. choose the booking's own {timed ? 'time' : 'date'} to bring {astray.length === 1 ? 'it' : 'them'} along, or a new one for everybody.
+        </Note>
+      ) : null}
       <Field label="move to" hint={`${order.run.venue}, ${order.run.city}`}>
         <TextInput type="date" value={date} min={order.run.today} onChange={e => { setDate(e.target.value); setChosen(null) }} style={{ maxWidth: 240 }} />
       </Field>
@@ -72,20 +95,21 @@ export function MoveDialog({ order, open, onClose, onDone }: Props) {
           <span className="bo-group-label">entry time</span>
           <div className="bo-times">
             {view.day.slots.map(s => {
-              const current = sameDay && s.time === order.visit_time
-              const off = current || s.state === 'past' || s.state === 'closed' || s.left < need
+              const want = needs(s.time)
+              const current = there(s.time)
+              const off = current || s.state === 'past' || s.state === 'closed' || s.left < want
               return (
                 <button key={s.time} type="button" className="bo-time" aria-pressed={chosen === s.time} disabled={off} onClick={() => setChosen(s.time)}>
                   <span>{time(s.time)}</span>
-                  <small>{current ? 'where it is now' : s.state === 'past' ? 'over' : s.state === 'closed' ? 'closed' : s.left < need ? (s.left ? `only ${s.left} left` : 'full') : `${s.left} left`}</small>
+                  <small>{current ? 'where it is now' : s.state === 'past' ? 'over' : s.state === 'closed' ? 'closed' : s.left < want ? (s.left ? `only ${s.left} left` : 'full') : sameDay && s.time === order.visit_time ? 'its own time' : `${s.left} left`}</small>
                 </button>
               )
             })}
           </div>
         </div>
       ) : (
-        <Note tone={sameDay || dayLeft < need ? 'warn' : undefined}>
-          {sameDay ? 'that is the day it is already booked for.' : dayLeft < need ? `there ${dayLeft === 1 ? 'is' : 'are'} only ${plural(dayLeft, 'day ticket')} left that day, and this booking needs ${need}.` : `${plural(dayLeft, 'day ticket')} left on ${dayYear(date)}.`}
+        <Note tone={there(null) || dayLeft < needs(null) ? 'warn' : undefined}>
+          {there(null) ? 'that is the day it is already booked for.' : dayLeft < needs(null) ? `there ${dayLeft === 1 ? 'is' : 'are'} only ${plural(dayLeft, 'day ticket')} left that day, and this booking needs ${needs(null)}.` : `${plural(dayLeft, 'day ticket')} left on ${dayYear(date)}.`}
         </Note>
       )}
       <DialogFoot form={form} disabled={!ready} onSave={move} onCancel={onClose}
@@ -96,7 +120,8 @@ export function MoveDialog({ order, open, onClose, onDone }: Props) {
 
 type Mode = RefundRequest['mode']
 
-export function RefundDialog({ order, open, onClose, onDone }: Props) {
+export function RefundDialog({ order, mail, open, onClose, onDone }: Props) {
+  const [once] = useState(sendOnce)
   const live = order.tickets.filter(t => t.status === 'valid')
   const [mode, setMode] = useState<Mode>('full')
   const [picked, setPicked] = useState<string[]>([])
@@ -121,11 +146,13 @@ export function RefundDialog({ order, open, onClose, onDone }: Props) {
     check()
     if (!current || !ask) return
     try {
-      const done = await api.post<RefundDone>(`/api/admin/orders/${order.id}/refund`, { ...ask, reason: reason.trim(), expect: current.amount })
+      const done = await once(key => api.post<RefundDone>(`/api/admin/orders/${order.id}/refund`, { ...ask, reason: reason.trim(), expect: current.amount, key }))
       onDone(done.order)
-      toast(`${fmt(done.refund.amount)} given back`)
+      toast(done.refund.amount > 0 ? `${fmt(done.refund.amount)} given back` : `${plural(done.refund.tickets_cancelled, 'ticket')} cancelled`)
       onClose()
     } catch (e) {
+      // the one before was made, only its answer got lost: away with the dialog, so that the order can be looked at again
+      if (e instanceof ApiFailure && e.code === 'refund_made') { onClose(); toast(e.message, true); return }
       if (e instanceof ApiFailure && e.code === 'changed') preview.reload()
       throw e
     }
@@ -135,7 +162,7 @@ export function RefundDialog({ order, open, onClose, onDone }: Props) {
     <Dialog open={open} onClose={onClose} title="refund" wide>
       <div className="row wrapping between">
         <Segmented<Mode> label="what to refund" value={mode} onChange={setMode}
-          options={[{ value: 'full', label: order.refunded ? 'everything left' : 'everything' }, ...(live.length > 1 ? [{ value: 'tickets' as const, label: 'chosen tickets' }] : []), { value: 'amount', label: 'an amount' }]} />
+          options={[{ value: 'full', label: order.refunded ? 'everything left' : 'everything' }, ...(live.length > 1 ? [{ value: 'tickets' as const, label: 'chosen tickets' }] : []), ...(order.refundable > 0 ? [{ value: 'amount' as const, label: 'an amount' }] : [])]} />
         <span className="muted small num">paid {fmt(order.paid)}{order.refunded ? ` · ${fmt(order.refunded)} already given back` : ''}</span>
       </div>
 
@@ -161,13 +188,13 @@ export function RefundDialog({ order, open, onClose, onDone }: Props) {
           : (
             <>
               <span className="eyebrow">goes back to the guest</span>
-              <span className="amount">{fmt(current.amount)}</span>
+              <span className="amount num">{fmt(current.amount)}</span>
               <ul>
-                {current.back_to.map((b, i) => <li key={i}>{fmt(b.amount)} to {provider(b.provider)}{b.reference && b.provider === 'voucher' ? <> <span className="mono">{b.reference}</span></> : null}</li>)}
+                {current.back_to.map((b, i) => <li key={i} className="num">{fmt(b.amount)} to {provider(b.provider)}{b.reference && b.provider === 'voucher' ? <> <span className="mono">{b.reference}</span></> : null}</li>)}
                 <li>{current.tickets_cancelled ? `${plural(current.tickets_cancelled, 'ticket')} cancelled${current.places_freed ? `, and ${plural(current.places_freed, 'place')} go${current.places_freed === 1 ? 'es' : ''} back on sale` : ''}` : 'no ticket is cancelled: every ticket stays valid'}</li>
                 {current.packages_cancelled ? <li>{plural(current.packages_cancelled, 'photo package')} cancelled</li> : null}
-                <li>{current.closes_order ? 'the order is then closed as refunded' : `the order stays open, with ${fmt(current.left_after)} that could still be refunded`}</li>
-                {order.buyer.email ? <li>the guest gets an email saying so</li> : null}
+                <li className="num">{current.closes_order ? 'the order is then closed as refunded' : `the order stays open${current.left_after > 0 ? `, with ${fmt(current.left_after)} that could still be refunded` : ''}`}</li>
+                {order.buyer.email ? <li>{mail ? 'the guest gets an email saying so' : 'emails are kept, not sent: tell the guest yourself'}</li> : null}
               </ul>
             </>
           )}
@@ -179,7 +206,7 @@ export function RefundDialog({ order, open, onClose, onDone }: Props) {
       <div className="bo-dialog-foot">
         <Says form={form} />
         <Button variant="ghost" onClick={onClose}>cancel</Button>
-        <MainButton onClick={refund} busy={form.busy} disabled={!current || current.amount <= 0 && !current.tickets_cancelled}>{current ? `refund ${fmt(current.amount)}` : 'refund'}</MainButton>
+        <MainButton onClick={refund} busy={form.busy} disabled={!current || (current.amount <= 0 && !current.tickets_cancelled)}>{!current ? 'refund' : current.amount > 0 ? <span className="num">refund {fmt(current.amount)}</span> : `cancel ${plural(current.tickets_cancelled, 'ticket')}`}</MainButton>
       </div>
     </Dialog>
   )

@@ -7,8 +7,21 @@ import { build } from 'esbuild'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-if (!existsSync('dist/index.html')) { console.error('dist/ is missing: run "vite build" first (npm run build:vercel does)'); process.exit(1) }
-if (!existsSync('dist/exhibits')) { console.error('dist/exhibits is missing: run "npm run art" first, then build again'); process.exit(1) }
+const stop = why => { console.error(why); process.exit(1) }
+
+// Addresses that point at this project but must not show the site: VERCEL_CLOSED_HOSTS=name.vercel.app,other.example
+// (for a practice site that lives at an unlisted address, close the project's own guessable one this way).
+const closed = (process.env.VERCEL_CLOSED_HOSTS || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
+// Without PUBLIC_URL the function makes its links from the project's own address (server/config.ts). When that is the closed one, every link in
+// an email and every QR code leads to nothing, and the first to notice would be a guest.
+const address = (process.env.PUBLIC_URL || '').trim()
+const host = /^https?:\/\/([^/?#@:]+)(:\d+)?\/*$/i.exec(address)?.[1].toLowerCase()
+if (!host || closed.includes(host)) {
+  stop(`PUBLIC_URL is ${address ? `"${address}"` : 'not set'}${host ? ', an address that VERCEL_CLOSED_HOSTS closes' : ''}. Links in emails and QR codes are made from it: set it to the address people open, with nothing after it, like https://tickets.example.com, here and in the project's settings on Vercel. Then build again.`)
+}
+
+if (!existsSync('dist/index.html')) stop('dist/ is missing: run "vite build" first (npm run build:vercel does)')
+if (!existsSync('dist/exhibits')) stop('dist/exhibits is missing: run "npm run art" first, then build again')
 
 const out = '.vercel/output'
 rmSync(out, { recursive: true, force: true })
@@ -48,20 +61,27 @@ const headers = {
   'permissions-policy': 'camera=(self), microphone=(), geolocation=()',
   'x-robots-tag': 'noindex, nofollow',
 }
-// Addresses that point at this project but must not show the site: VERCEL_CLOSED_HOSTS=name.vercel.app,other.example
-// (for a practice site that lives at an unlisted address, close the project's own guessable one this way).
-const closed = (process.env.VERCEL_CLOSED_HOSTS || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
 if (closed.length) writeFileSync(join(out, 'static/_closed.txt'), 'there is nothing at this address\n')
+writeFileSync(join(out, 'static/_missing.txt'), 'there is no such file\n')
+
+// once a day, the most the free plan allows, Vercel asks the function to send the emails that are still waiting (server/vercel.ts)
+const cron = '/api/cron/emails'
 
 writeFileSync(join(out, 'config.json'), JSON.stringify({
   version: 3,
+  crons: [{ path: cron, schedule: '0 13 * * *' }],
   routes: [
     { src: '/(.*)', headers, continue: true },
+    // Vercel asks at the project's own address, also when that one is closed
+    { src: cron, has: [{ type: 'header', key: 'user-agent', value: 'vercel-cron/.*' }], dest: '/api' },
     ...closed.map(host => ({ src: '/(.*)', has: [{ type: 'host', value: host.replace(/[.]/g, '\\.') }], dest: '/_closed.txt', status: 404 })),
     { src: '/assets/(.*)', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true },
     { src: '/(exhibits|fonts|logo)/(.*)', headers: { 'cache-control': 'public, max-age=86400' }, continue: true },
     { src: '/api/(.*)', dest: '/api' },
     { handle: 'filesystem' },
+    // A script or picture that is not there (its name changed with the last build) must say so. Shown the page instead, a browser would keep
+    // that page under the script's name for a year. What is said here goes over what was said about these addresses above.
+    { src: '/(assets|exhibits|fonts|logo)/(.*)', headers: { 'cache-control': 'no-store' }, dest: '/_missing.txt', status: 404 },
     { src: '/(.*)', dest: '/index.html' },   // every other address is a page of the app
   ],
 }, null, 2))

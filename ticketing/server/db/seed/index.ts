@@ -50,7 +50,7 @@ export async function seedOne(db: Db, orgId: string, ex: SeedExhibition, sort: n
   if (ex.programmes.length) await db.run(sql`insert into programmes (id, org_id, run_id, code, kind, name, description, price_per_head, min_size) values ${sql.rows(
     ex.programmes.map(p => [newId('prg'), orgId, runId, p.code, p.kind, sql.json(p.name), sql.json(p.description), p.price_per_head, p.min_size]))}`)
   for (const p of ex.promos) {
-    await db.run(sql`insert into promo_codes (id, org_id, run_id, code, label, kind, value) values (${newId('prm')}, ${orgId}, ${runId}, ${p.code.toUpperCase()}, ${sql.json(p.label)}, ${p.kind}, ${p.value}) on conflict (org_id, code) do nothing`)
+    await db.run(sql`insert into promo_codes (id, org_id, run_id, code, label, kind, value, currency) values (${newId('prm')}, ${orgId}, ${runId}, ${p.code.toUpperCase()}, ${sql.json(p.label)}, ${p.kind}, ${p.value}, ${p.kind === 'amount' ? v.currency : null}) on conflict (org_id, code) do nothing`)
   }
   return runId
 }

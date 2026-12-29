@@ -53,8 +53,8 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 .bo-facts dt { color: var(--im-t3); }
 .bo-facts dd { margin: 0; overflow-wrap: anywhere; }
 
-/* lists that are tables on a wide screen */
-.bo-table-card { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); overflow: hidden; }
+/* lists that are tables on a wide screen. Each is a .scroll-x too: what finds no room is a swipe away, never cut off */
+.bo-table-card { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); }
 .bo-table-card .table th:first-child, .bo-table-card .table td:first-child { padding-left: 20px; }
 .bo-table-card .table th:last-child, .bo-table-card .table td:last-child { padding-right: 20px; }
 .bo-table-card .table tr:first-child td { border-top-color: var(--im-line); }
@@ -64,7 +64,15 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 .bo-two-line small { color: var(--im-t3); font-size: 13px; overflow-wrap: anywhere; }
 .bo-nowrap { white-space: nowrap; }
 .bo-off td { color: var(--im-t3); }
+@media (max-width: 1100px) {
+  .bo-table-card .table th, .bo-table-card .table td { padding-left: 7px; padding-right: 7px; }
+  .bo-table-card .table th { white-space: normal; vertical-align: bottom; }
+  .bo-table-card .table th:first-child, .bo-table-card .table td:first-child { padding-left: 14px; }
+  .bo-table-card .table th:last-child, .bo-table-card .table td:last-child { padding-right: 14px; }
+}
 @media (max-width: 1000px) { .bo-wide-only { display: none; } }
+/* the order list needs more room than any iPad has beside the menu */
+@media (max-width: 1400px) { .bo-orders .bo-wide-only { display: none; } }
 
 /* filters above a list: small fields with their names above them */
 .bo-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; align-items: end; }
@@ -102,7 +110,7 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 .bo-run { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .bo-run h3 { font-size: 17px; }
 .bo-run .big { font-size: 26px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
-.bo-run-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.bo-run-nums { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; }
 .bo-run-nums > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bo-run-nums .n { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bo-run-nums .l { font-size: 12px; color: var(--im-t3); }

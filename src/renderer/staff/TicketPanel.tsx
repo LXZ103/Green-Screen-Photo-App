@@ -3,7 +3,7 @@
 // box the console already sends photos from. A handheld scanner types the code and presses enter.
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { cleanError } from '../../shared/friendly'
-import { packageContents, packageLeft, ticketsLine, visitLabel, type TicketLookup, type TicketPackage } from '../../shared/tickets'
+import { noAnswer, packageContents, packageLeft, ticketsLine, ticketsMessage, visitLabel, type TicketLookup, type TicketPackage } from '../../shared/tickets'
 import { isEmail } from '../kiosk/ShareScreen'
 import { Icon } from '../theme/Icon'
 import { Modal } from './Panels'
@@ -18,17 +18,26 @@ function Words({ text, photo }: { text: string; photo: string }) {
 
 const STATUS: Record<string, string> = { refunded: 'this order was refunded. its packages can’t be used.', cancelled: 'this order was cancelled. its packages can’t be used.' }
 
-export function TicketPanel({ item, pipe, shareEnabled, onClose, onSendTo }: {
+/**
+ * The presses of "use" that had no answer, by photo and package. Tickets may have counted them, so that button stays, whatever is left in
+ * the package: pressed again it is the same press, and it finds the use that is there. Out here, so closing the panel forgets nothing.
+ */
+const unanswered = new Set<string>()
+const pressOf = (item: Item, pkg: TicketPackage) => `${item.key} ${pkg.id}`
+
+export function TicketPanel({ item, pipe, shareEnabled, scanned, onClose, onSendTo }: {
   /** the photo that is selected in the list, if one is */
   item?: Item
   pipe: Pipeline
   /** online sharing is on, so the console has a box to email a photo from */
   shareEnabled: boolean
+  /** a code that was scanned while the panel was closed: it is looked up right away */
+  scanned?: string
   onClose(): void
   /** put this address in the selected photo's email box */
   onSendTo(email: string): void
 }) {
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(scanned ?? '')
   const [found, setFound] = useState<TicketLookup | null>(null)
   const [busy, setBusy] = useState<'lookup' | 'undo' | `use:${string}` | null>(null)
   /** what just went wrong, in plain words */
@@ -40,7 +49,7 @@ export function TicketPanel({ item, pipe, shareEnabled, onClose, onSendTo }: {
   const asked = useRef(0)
   const photo = item ? pipe.label(item) : ''
 
-  useEffect(() => { input.current?.focus() }, [])
+  useEffect(() => { input.current?.focus(); if (scanned) void lookup(scanned) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // a scanner types wherever the focus happens to be: its letters go to the box, so a scan always works
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -76,11 +85,14 @@ export function TicketPanel({ item, pipe, shareEnabled, onClose, onSendTo }: {
       const r = await window.booth.tickets.redeem(pkg.id, photo)
       // only now does the photo count as prepaid
       pipe.prepay(item.key, prepaidLink(found.order, pkg, r))
+      unanswered.delete(pressOf(item, pkg))
       setFound(f => f && withPackage(f, r.package))
       setFresh(true)
     } catch (e) {
       // nothing changed on the photo. show what tickets has now: somebody else may have used the last one
-      setOops(cleanError(e, 'that package could not be used. try again.'))
+      const words = cleanError(e, 'that package could not be used. try again.')
+      setOops(words)
+      if (noAnswer(words)) unanswered.add(pressOf(item, pkg)); else if (words === ticketsMessage('none-left')) unanswered.delete(pressOf(item, pkg))
       void lookup(found.order.number, true)
     } finally { setBusy(null) }
   }
@@ -94,12 +106,21 @@ export function TicketPanel({ item, pipe, shareEnabled, onClose, onSendTo }: {
       pipe.prepay(item.key, null)
       setFound(f => f && withPackage(f, r.package))
       setDone(`${link.label} was given back. ${photo} is not prepaid any more.`)
-    } catch (e) { setOops(cleanError(e, 'that could not be given back. try again.')) } finally { setBusy(null) }
+    } catch (e) {
+      const words = cleanError(e, 'that could not be given back. try again.')
+      if (words !== ticketsMessage('not-found', { doing: 'unredeem' })) { setOops(words); return }
+      // tickets has no such use any more: it was given back before, and the booth never heard. the photo must not stay prepaid with it
+      pipe.prepay(item.key, null)
+      setDone(`${link.label} had been given back already. ${photo} is not prepaid any more.`)
+      if (found) void lookup(found.order.number, true)
+    } finally { setBusy(null) }
   }
 
   const order = found?.order
   const email = order?.buyerEmail?.trim() ?? ''
-  const usable = found ? found.packages.filter(p => prepaidBlock(item, found.order, p) === null) : []
+  const again = (p: TicketPackage) => !!item && !item.prepaid && unanswered.has(pressOf(item, p))
+  const blocked = (p: TicketPackage) => prepaidBlock(item, found!.order, again(p) ? { remaining: 1 } : p)
+  const usable = found ? found.packages.filter(p => blocked(p) === null) : []
   const mailWhy = !email ? '' : !isEmail(email) ? 'the email on this order does not look right, so it is not filled in.'
     : !item ? 'select a photo first to send it to this address.'
     : item.practice ? 'practice photos are not sent.'
@@ -144,11 +165,12 @@ export function TicketPanel({ item, pipe, shareEnabled, onClose, onSendTo }: {
           {found.packages.length === 0 ? <p className="st-empty">no photo package was bought with this order.</p> : (
             <ul className="st-tk-packs">
               {found.packages.map(p => {
-                const why = prepaidBlock(item, found.order, p), mine = item?.prepaid?.entitlementId === p.id && item.prepaid.order === order.number
+                const why = blocked(p), mine = item?.prepaid?.entitlementId === p.id && item.prepaid.order === order.number
                 const what = packageContents(p)
                 return (
-                  <li key={p.id} className={p.remaining > 0 ? '' : 'none'}>
-                    <span className="st-tk-pack"><b>{p.label || 'photo package'}</b><small>{what}{mine && <>{what ? ' · ' : ''}used for <span className="st-tk-up">{photo}</span></>}</small></span>
+                  <li key={p.id} className={p.remaining > 0 || again(p) ? '' : 'none'}>
+                    <span className="st-tk-pack"><b>{p.label || 'photo package'}</b><small>{what}{mine && <>{what ? ' · ' : ''}used for <span className="st-tk-up">{photo}</span></>}
+                      {again(p) && <>{what ? ' · ' : ''}no answer came for <span className="st-tk-up">{photo}</span>. press again, it counts once</>}</small></span>
                     <span className="st-tk-left">{packageLeft(p)}</span>
                     {/* red only when there is exactly one thing to press. what the order or the roll says is said once, not on every row */}
                     {!why || why === 'no-photo'

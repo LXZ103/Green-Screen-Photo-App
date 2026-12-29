@@ -20,9 +20,9 @@ export interface TicketOrder {
 export interface TicketPackage { id: string; label: string; prints: number; digital: boolean; qty: number; used: number; remaining: number }
 /** POST /api/booth/lookup { code } */
 export interface TicketLookup { order: TicketOrder; packages: TicketPackage[] }
-/** POST /api/booth/redeem { entitlementId, reference? }: one photo of one package per call */
+/** POST /api/booth/redeem { entitlementId, reference?, requestId? }: one photo of one package per call. The same requestId again gets the same answer, and counts once */
 export interface TicketRedemption { redemptionId: string; package: TicketPackage }
-/** POST /api/booth/unredeem { redemptionId } */
+/** POST /api/booth/unredeem { redemptionId, requestId? } */
 export interface TicketUnredeemed { package: TicketPackage }
 
 export type TicketsAction = 'open' | 'ping' | 'lookup' | 'redeem' | 'unredeem'
@@ -51,10 +51,53 @@ export function normalizeTicketCode(input: unknown): string | null {
   return s && s.length <= MAX_TICKET_CODE ? s : null
 }
 
+// ─── a handheld scanner on a screen where single letters are shortcuts ───
+/**
+ * Two keys within this time (ms) are a scanner. It is long on purpose: a slow scanner's p must not print a photo either.
+ * The price: a shortcut acts this much later, and a person who presses two of them faster than this gets neither.
+ */
+export const SCANNER_GAP_MS = 120
+/** once it is surely a scanner, a stutter this long still belongs to the same scan */
+const SAME_SCAN_MS = 300
+/** nothing shorter is a code */
+const SHORTEST_SCAN = 6
+
+/**
+ * Tells a scanner from a person at the keyboard. A scanner types the whole link of a ticket as keys, and a p or an r in it must not print or
+ * retake a photo. So a letter waits SCANNER_GAP_MS: when no other key follows, a person pressed it, and `person` gets it. When one does, all
+ * of it is collected, and the enter (or tab) at the end hands it to `scan`. A run that never ends, or is too short for a code, does nothing.
+ */
+export function scannerKeys(o: { person(key: string): void; scan(text: string): void }): { press(key: string, at: number): boolean } {
+  let run = '', last = 0, wait: ReturnType<typeof setTimeout> | undefined
+  const settle = () => { clearTimeout(wait); const was = run; run = ''; if (was.length === 1) o.person(was) }
+  return {
+    /** one key and the time it was pressed. true = it is taken care of here, and the screen leaves it alone */
+    press(key, at) {
+      if (run && at - last > (run.length > 1 ? SAME_SCAN_MS : SCANNER_GAP_MS)) settle()
+      const scanning = run.length > 1
+      if (key === 'Enter' || key === 'Tab') {
+        const text = run
+        settle()
+        if (text.length >= SHORTEST_SCAN) o.scan(text)
+        return scanning
+      }
+      if (key === ' ' && !scanning) { settle(); return false } // no code starts with a space, and space takes the photo
+      if (key.length !== 1) return false                        // shift, arrows, esc: never part of a code
+      clearTimeout(wait)
+      run += key; last = at
+      if (run.length === 1) wait = setTimeout(settle, SCANNER_GAP_MS)
+      return true
+    }
+  }
+}
+
 // ─── the server's address ───
 export type TicketsAddress =
   | { ok: true; /** what is saved and what every request starts with: no slash at the end */ base: string; origin: string; /** the page staff work on */ staffUrl: string }
   | { ok: false; reason: 'empty' | 'bad' }
+
+/** the pages of the tickets site itself: an address copied from the browser while one of them is open has it on the end */
+const OWN_PAGE = /\/((staff|admin|kiosk|gift|find)(\/.*)?|[eot]\/.+)$/i
 
 /**
  * Only https, or plain http on this computer (http://localhost, http://127.0.0.1) for trying things out. Everything else is refused:
@@ -71,7 +114,7 @@ export function ticketsAddress(input: unknown): TicketsAddress {
   const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1'
   if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return { ok: false, reason: 'bad' }
   if (!u.hostname || u.username || u.password) return { ok: false, reason: 'bad' }
-  const base = u.origin + u.pathname.replace(/\/+$/, '')
+  const base = u.origin + u.pathname.replace(OWN_PAGE, '').replace(/\/+$/, '')
   return { ok: true, base, origin: u.origin, staffUrl: `${base}/staff` }
 }
 
@@ -130,6 +173,12 @@ export function ticketsMessage(kind: TicketsFailure, o: { doing?: TicketsAction;
     case 'server': return 'tickets is having trouble right now. wait a moment and try again.'
   }
 }
+
+/**
+ * Only the words reach the screen. Do they say that tickets gave no answer? Then it may have counted the press all the same, and pressing
+ * again is how to find out: the press goes out under the same id, so it still counts once.
+ */
+export const noAnswer = (words: string): boolean => (['offline', 'server', 'unreadable'] as const).some(k => ticketsMessage(k) === words)
 
 /** Which of the above an answer that is not a 2xx means. `body` is the parsed json, or undefined when it was not json. */
 export function ticketsFailureOf(status: number, body: unknown): { kind: TicketsFailure; detail?: string } {

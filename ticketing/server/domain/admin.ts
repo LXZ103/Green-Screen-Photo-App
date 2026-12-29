@@ -10,7 +10,8 @@ import { bad, conflict, HttpError, notFound } from '../lib/http'
 import { newId } from '../lib/ids'
 import { addDays, daysBetween, minutesOf, todayIn, utcToZoned, zonedToUtc } from '../lib/tz'
 import { allRuns, hoursOn, releaseExpiredHolds, runById, runState, slotTimesOn, type RunRow } from './catalog'
-import { refundOrder, type Acting, type OrderRow } from './orders'
+import { REFUSED } from './emails'
+import { countedOrders, countedTickets, practiceOver, refundableOf, refundOnce, refundOrder, worthNothing, type Acting, type OrderRow } from './orders'
 
 // The back office's own rules and longer questions. Everything here is asked for one company (orgId) and never reaches into another's rows.
 // Orders are only ever changed through the functions in orders.ts; this file reads them, and sets up what is sold.
@@ -89,7 +90,7 @@ function dayLoad(run: RunRow, date: string, rows: SlotRow[], sells: Set<Access>)
   return { date, open: hours.length > 0, booked, capacity }
 }
 
-export async function todayView(db: Db, orgId: string, now: Date): Promise<TodayView> {
+export async function todayView(db: Db, orgId: string, now: Date, practice: boolean): Promise<TodayView> {
   const all = await allRuns(db, orgId)
   const onSale = all.filter(r => r.status === 'on_sale')
   const runs: TodayRun[] = []
@@ -106,12 +107,12 @@ export async function todayView(db: Db, orgId: string, now: Date): Promise<Today
       const zoneIds = onSale.filter(r => r.timezone === tz).map(r => r.id)
       const day = todayIn(tz, now)
       const from = zonedToUtc(day, '00:00', tz), to = zonedToUtc(addDays(day, 1), '00:00', tz)
-      const inside = await db.query<{ run_id: string; n: number }>(sql`select run_id, coalesce(sum(admits), 0)::int as n from tickets
-        where org_id = ${orgId} and run_id in ${sql.in(zoneIds)} and status = 'used' and used_at >= ${from} and used_at < ${to} group by run_id`)
+      const inside = await db.query<{ run_id: string; n: number }>(sql`select t.run_id, coalesce(sum(t.admits), 0)::int as n from tickets t
+        where t.org_id = ${orgId} and t.run_id in ${sql.in(zoneIds)} and t.status = 'used' and t.used_at >= ${from} and t.used_at < ${to} ${countedTickets(practice)} group by t.run_id`)
       for (const row of inside) admitted.set(row.run_id, row.n)
-      const money = await db.query<{ run_id: string; n: number }>(sql`select o.run_id, coalesce(sum(case when p.kind = 'charge' then p.amount else -p.amount end), 0)::int as n
+      const money = await db.query<{ run_id: string; n: number }>(sql`select o.run_id, coalesce(sum(case when p.kind = 'charge' then p.amount else -p.amount end), 0)::float8 as n
         from payments p join orders o on o.id = p.order_id
-        where p.org_id = ${orgId} and o.run_id in ${sql.in(zoneIds)} and p.status = 'succeeded' and p.provider not in ('comp', 'voucher') and p.created_at >= ${from} and p.created_at < ${to}
+        where p.org_id = ${orgId} and o.run_id in ${sql.in(zoneIds)} and p.status = 'succeeded' and p.provider not in ('comp', 'voucher') and p.created_at >= ${from} and p.created_at < ${to} ${countedOrders(practice)}
         group by o.run_id`)
       for (const row of money) taken.set(row.run_id, row.n)
     }
@@ -123,7 +124,7 @@ export async function todayView(db: Db, orgId: string, now: Date): Promise<Today
       const now0 = load(day)
       runs.push({
         id: run.id, slug: run.slug, name: run.name, short: run.short, tint: run.tint, venue: run.venue_name, city: run.city, country: run.country, currency: run.currency, timezone: run.timezone,
-        today: day, state: runState(run, now), starts_on: run.starts_on, ends_on: run.ends_on, hours: hoursOn(run, day),
+        today: day, state: runState(run, now), starts_on: run.starts_on, ends_on: run.ends_on, is_example: run.is_example, hours: hoursOn(run, day),
         booked: now0.booked, capacity: now0.capacity, admitted: admitted.get(run.id) ?? 0, taken: taken.get(run.id) ?? 0,
         days: Array.from({ length: 7 }, (_x, i) => load(addDays(day, i + 1))),
       })
@@ -131,7 +132,7 @@ export async function todayView(db: Db, orgId: string, now: Date): Promise<Today
   }
   const [groups, failed] = await Promise.all([
     db.one<{ n: number }>(sql`select count(*)::int as n from group_bookings where org_id = ${orgId} and status = 'requested'`),
-    db.one<{ n: number }>(sql`select count(*)::int as n from emails where org_id = ${orgId} and status = 'failed'`),
+    db.one<{ n: number }>(sql`select count(*)::int as n from emails m where m.org_id = ${orgId} and ${REFUSED}`),
   ])
   const ending = all.filter(r => r.status === 'on_sale' || r.status === 'paused')
     .map(r => ({ id: r.id, name: r.name, venue: r.venue_name, city: r.city, ends_on: r.ends_on, days_left: daysBetween(todayIn(r.timezone, now), r.ends_on) }))
@@ -151,7 +152,7 @@ export const ORDERS_PER_PAGE = 50
 /** an order nobody paid for in time is "expired" from that moment, even before anything has tidied it away */
 const statusNow = (now: Date): Sql => sql`(case when o.status = 'pending' and o.hold_expires_at < ${now} then 'expired' else o.status end)`
 
-export async function listOrders(db: Db, orgId: string, f: OrderFilters, now: Date): Promise<AdminOrderList> {
+export async function listOrders(db: Db, orgId: string, f: OrderFilters, now: Date, practice: boolean): Promise<AdminOrderList> {
   const where: Sql[] = [sql`o.org_id = ${orgId}`]
   const q = f.q?.trim()
   if (q) {
@@ -181,7 +182,7 @@ export async function listOrders(db: Db, orgId: string, f: OrderFilters, now: Da
   const total = (await db.one<{ n: number }>(sql`select count(*)::int as n ${from}`))?.n ?? 0
   const rows = await db.query<Omit<AdminOrderRow, 'created_at'> & { created_at: Date }>(sql`
     select o.id, o.number, o.kind, ${statusNow(now)} as status, o.channel, o.buyer_name, o.buyer_email, o.run_id, e.name as run_name, e.short as run_short, v.city, v.country, v.timezone,
-           o.currency, o.total, o.refunded, o.places, o.access, o.visit_date, o.visit_time, o.created_at
+           o.currency, o.total, o.refunded, o.places, o.access, o.visit_date, o.visit_time, o.created_at, ${practiceOver(practice)} as practice_over
     ${from} order by o.created_at desc, o.id desc limit ${ORDERS_PER_PAGE} offset ${f.page * ORDERS_PER_PAGE}`)
   return { rows: rows.map(r => ({ ...r, created_at: iso(r.created_at)! })), page: f.page, per_page: ORDERS_PER_PAGE, total, has_more: (f.page + 1) * ORDERS_PER_PAGE < total }
 }
@@ -192,7 +193,7 @@ export const activityRow = (a: { id: string; at: Date; actor: string; staff_id: 
 type OrderJoined = OrderRow & { run_slug: string; run_name: string; run_short: string; venue_name: string; city: string; country: string; timezone: string; staff_name: string | null; device_name: string | null; device_kind: string | null }
 
 /** everything there is to know about one order */
-export async function orderDetail(db: Db, orgId: string, id: string, now: Date): Promise<AdminOrder> {
+export async function orderDetail(db: Db, orgId: string, id: string, now: Date, practice: boolean): Promise<AdminOrder> {
   const found = await db.one<{ run_id: string }>(sql`select run_id from orders where org_id = ${orgId} and id = ${id}`)
   if (!found) throw notFound('that order does not exist')
   await releaseExpiredHolds(db, found.run_id, now)
@@ -215,8 +216,8 @@ export async function orderDetail(db: Db, orgId: string, id: string, now: Date):
       sql`select id, label, prints, digital, qty, used, status from entitlements where org_id = ${orgId} and order_id = ${o.id} order by created_at, id`),
     db.one<{ code: string; initial: number; balance: number; status: 'active' | 'void'; recipient_name: string | null; recipient_email: string | null }>(
       sql`select code, initial, balance, status, recipient_name, recipient_email from vouchers where org_id = ${orgId} and order_id = ${o.id}`),
-    db.query<{ id: string; to_email: string; subject: string; kind: string; status: 'outbox' | 'sent' | 'failed'; created_at: Date }>(
-      sql`select id, to_email, subject, kind, status, created_at from emails where org_id = ${orgId} and order_id = ${o.id} order by created_at desc, id`),
+    db.query<{ id: string; to_email: string; subject: string; kind: string; status: 'outbox' | 'sent' | 'failed'; error: string | null; created_at: Date; send_after: Date | null }>(
+      sql`select id, to_email, subject, kind, status, error, created_at, send_after from emails where org_id = ${orgId} and order_id = ${o.id} order by created_at desc, id`),
     db.query<Parameters<typeof activityRow>[0]>(
       sql`select id, at, actor, staff_id, action, entity, entity_id, detail from audit_log where org_id = ${orgId} and entity = 'order' and entity_id = ${o.id} order by at desc, ctid desc limit 200`),
   ])
@@ -225,21 +226,22 @@ export async function orderDetail(db: Db, orgId: string, id: string, now: Date):
   const place = (l: { kind: string; ref_id: string | null }) => { const i = pricing.lines.findIndex(p => p.kind === l.kind && p.id === l.ref_id); return i < 0 ? 999 : i }
   const live = tickets.filter(t => t.status === 'valid')
   const paid = o.status === 'paid'
+  const refundable = paid ? await refundableOf(db, o, practice) : 0
   return {
     id: o.id, number: o.number, token: o.token, kind: o.kind, status: o.status, channel: o.channel, locale: o.locale, currency: o.currency,
     buyer: { name: o.buyer_name, email: o.buyer_email, phone: o.buyer_phone, marketing: o.marketing },
     run: { id: o.run_id, slug: o.run_slug, name: o.run_name, short: o.run_short, venue: o.venue_name, city: o.city, country: o.country, timezone: o.timezone, today: todayIn(o.timezone, now) },
     access: o.access, visit_date: o.visit_date, visit_time: o.visit_time, places: o.places, pricing,
-    paid: o.paid, refunded: o.refunded, refundable: paid ? Math.max(0, o.paid - o.refunded) : 0, promo_code: o.promo_code,
+    paid: o.paid, refunded: o.refunded, refundable, promo_code: o.promo_code,
     created_at: iso(o.created_at)!, paid_at: iso(o.paid_at), closed_at: iso(o.closed_at), hold_expires_at: o.status === 'pending' ? iso(o.hold_expires_at) : null,
-    moved: o.moved, notes: o.notes, sold_by: o.staff_name ?? (o.device_name ? `${o.device_kind}: ${o.device_name}` : null), group_booking_id: o.group_booking_id,
+    practice_over: worthNothing(o, practice) && ['paid', 'refunded'].includes(o.status), moved: o.moved, notes: o.notes, sold_by: o.staff_name ?? (o.device_name ? `${o.device_kind}: ${o.device_name}` : null), group_booking_id: o.group_booking_id,
     lines: lines.sort((a, b) => place(a) - place(b)).map(l => ({ id: l.id, kind: l.kind, code: l.code, name: l.name, qty: l.qty, unit_price: l.unit_price, total: l.total, admits: l.admits, includes: (l.meta?.includes ?? []).map(a => a.name) })),
     payments: payments.map(p => ({ id: p.id, kind: p.kind, provider: p.provider, amount: p.amount, status: p.status, reference: p.reference, reason: p.detail?.reason ?? null, by: p.by, at: iso(p.created_at)! })),
     tickets: tickets.map(t => ({ ...t, used_at: iso(t.used_at) })),
     packages, voucher: voucher ?? null,
-    emails: emails.map(m => ({ ...m, created_at: iso(m.created_at)! })),
+    emails: emails.map(m => ({ ...m, created_at: iso(m.created_at)!, send_after: iso(m.send_after) })),
     activity: activity.map(a => activityRow({ ...a, currency: o.currency })),
-    can: { resend: paid, move: paid && o.kind === 'tickets' && (o.access === 'timed' || o.access === 'day') && live.length > 0, refund: paid },
+    can: { resend: paid, move: paid && o.kind === 'tickets' && (o.access === 'timed' || o.access === 'day') && live.length > 0 && !worthNothing(o, practice), refund: paid && (refundable > 0 || live.length > 0) },
   }
 }
 
@@ -268,7 +270,7 @@ async function refundInside(tx: Db, orgId: string, orderId: string, input: Refun
   return {
     amount: after.refunded - before.refunded, currency: after.currency, back_to: backTo,
     tickets_cancelled: gone.length, places_freed: after.slot_id ? gone.reduce((n, t) => n + t.admits, 0) : 0,
-    packages_cancelled: was.packages - is.packages, closes_order: after.status === 'refunded', left_after: after.status === 'paid' ? Math.max(0, after.paid - after.refunded) : 0,
+    packages_cancelled: was.packages - is.packages, closes_order: after.status === 'refunded', left_after: after.status === 'paid' ? await refundableOf(tx, after, o.practice) : 0,
   }
 }
 
@@ -283,12 +285,19 @@ export async function previewRefund(db: Db, orgId: string, orderId: string, inpu
   throw new Error('a dry run always ends by undoing itself')
 }
 
-/** gives the money back. When the screen showed an amount first, the refund only goes through if that is still the amount. */
-export async function refund(db: Db, orgId: string, orderId: string, input: RefundInput, o: Acting, expect?: number): Promise<RefundPreview> {
+/**
+ * Gives the money back. When the screen showed an amount first, the refund only goes through if that is still the amount.
+ * With a key, the same refund sent twice gives the money back once and answers the first result again.
+ */
+export async function refund(db: Db, orgId: string, orderId: string, input: RefundInput, o: Acting & { key?: string }, expect?: number): Promise<RefundPreview> {
   return db.tx(async tx => {
-    const done = await refundInside(tx, orgId, orderId, input, o)
-    if (expect !== undefined && done.amount !== expect) throw conflict('changed', 'this order changed while you were looking at it: check the amount again')
-    return done
+    const order = await tx.one<Pick<OrderRow, 'id' | 'org_id' | 'number'>>(sql`select id, org_id, number from orders where org_id = ${orgId} and id = ${orderId}`)
+    if (!order) throw notFound('that order does not exist')
+    return refundOnce(tx, order, o.key, input, o, async () => {
+      const done = await refundInside(tx, orgId, orderId, input, o)
+      if (expect !== undefined && done.amount !== expect) throw conflict('changed', 'this order changed while you were looking at it: check the amount again')
+      return done
+    })
   })
 }
 
@@ -302,33 +311,33 @@ export async function addOrderNote(db: Db, orgId: string, orderId: string, note:
 
 // ---- runs ----
 
-const RUN_COLUMNS = sql`
+const runColumns = (practice: boolean): Sql => sql`
   r.id, r.slug, r.status, r.starts_on, r.ends_on, r.is_example,
   r.exhibition_id, e.name as exhibition, e.short, e.tint, e.active as exhibition_active,
   r.venue_id, v.name as venue, v.city, v.country, v.currency, v.timezone,
   (select count(*)::int from ticket_types t where t.run_id = r.id and t.active) as ticket_types,
-  (select coalesce(sum(t.admits), 0)::int from tickets t where t.run_id = r.id and t.status <> 'void') as people`
+  (select coalesce(sum(t.admits), 0)::int from tickets t where t.run_id = r.id and t.status <> 'void' ${countedTickets(practice)}) as people`
 const RUN_FROM = sql`from runs r join exhibitions e on e.id = r.exhibition_id join venues v on v.id = r.venue_id`
 
 type RunListRow = Omit<AdminRunRow, 'state'>
 const withState = <T extends RunListRow>(r: T, now: Date): T & { state: AdminRunRow['state'] } => ({ ...r, state: runState(r, now) })
 
-export async function listRuns(db: Db, orgId: string, now: Date): Promise<AdminRunRow[]> {
-  const rows = await db.query<RunListRow>(sql`select ${RUN_COLUMNS} ${RUN_FROM} where r.org_id = ${orgId} order by e.name, r.starts_on, r.id`)
+export async function listRuns(db: Db, orgId: string, now: Date, practice: boolean): Promise<AdminRunRow[]> {
+  const rows = await db.query<RunListRow>(sql`select ${runColumns(practice)} ${RUN_FROM} where r.org_id = ${orgId} order by e.name, r.starts_on, r.id`)
   return rows.map(r => withState(r, now))
 }
 
-export async function getRun(db: Db, orgId: string, id: string, now: Date): Promise<AdminRun> {
+export async function getRun(db: Db, orgId: string, id: string, now: Date, practice: boolean): Promise<AdminRun> {
   const r = await db.one<RunListRow & RunInput>(sql`
-    select ${RUN_COLUMNS}, r.weekly, r.closed_dates, r.peak_dates, r.slot_minutes, r.slot_capacity, r.last_entry_minutes, r.day_capacity, r.open_capacity,
+    select ${runColumns(practice)}, r.weekly, r.closed_dates, r.peak_dates, r.slot_minutes, r.slot_capacity, r.last_entry_minutes, r.day_capacity, r.open_capacity,
            r.fee_per_ticket, r.fee_display, r.reschedule_cutoff_hours, r.early_minutes, r.late_minutes
     ${RUN_FROM} where r.org_id = ${orgId} and r.id = ${id}`)
   if (!r) throw notFound('that run does not exist')
   const today = todayIn(r.timezone, now)
   const [orders, ahead] = await Promise.all([
     db.one<{ n: number }>(sql`select count(*)::int as n from orders where org_id = ${orgId} and run_id = ${id} and status = 'paid'`),
-    db.one<{ people: number; last: string | null }>(sql`select coalesce(sum(admits), 0)::int as people, max(visit_date) as last from tickets
-      where org_id = ${orgId} and run_id = ${id} and status = 'valid' and visit_date >= ${today}`),
+    db.one<{ people: number; last: string | null }>(sql`select coalesce(sum(t.admits), 0)::int as people, max(t.visit_date) as last from tickets t
+      where t.org_id = ${orgId} and t.run_id = ${id} and t.status = 'valid' and t.visit_date >= ${today} ${countedTickets(practice)}`),
   ])
   return { ...withState(r, now), today, orders: orders?.n ?? 0, upcoming_people: ahead?.people ?? 0, last_booked_date: ahead?.last ?? null }
 }
@@ -339,11 +348,11 @@ type Schedule = Pick<RunInput, 'starts_on' | 'ends_on' | 'weekly' | 'closed_date
  * What new dates, hours or entry times would leave behind: people already booked on a day that would be closed,
  * or at an entry time that would no longer exist. A change never cancels anything; this is only so the form can say so with numbers.
  */
-export async function runImpact(db: Db, orgId: string, runId: string, timezone: string, next: Schedule, now: Date): Promise<RunImpact> {
+export async function runImpact(db: Db, orgId: string, runId: string, timezone: string, next: Schedule, now: Date, practice: boolean): Promise<RunImpact> {
   const booked = await db.query<{ visit_date: string; visit_time: string | null; people: number; orders: number }>(sql`
-    select visit_date, visit_time, coalesce(sum(admits), 0)::int as people, count(distinct order_id)::int as orders
-    from tickets where org_id = ${orgId} and run_id = ${runId} and status = 'valid' and visit_date is not null and visit_date >= ${todayIn(timezone, now)}
-    group by visit_date, visit_time order by visit_date, visit_time`)
+    select t.visit_date, t.visit_time, coalesce(sum(t.admits), 0)::int as people, count(distinct t.order_id)::int as orders
+    from tickets t where t.org_id = ${orgId} and t.run_id = ${runId} and t.status = 'valid' and t.visit_date is not null and t.visit_date >= ${todayIn(timezone, now)} ${countedTickets(practice)}
+    group by t.visit_date, t.visit_time order by t.visit_date, t.visit_time`)
   const out: RunImpact = { closed_day_people: 0, no_time_people: 0, orders: 0, dates: [] }
   const dates = new Set<string>()
   for (const b of booked) {

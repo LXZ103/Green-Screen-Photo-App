@@ -1,20 +1,47 @@
-import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Access, L, Pricing, PublicConfig, RunCard } from '../../shared/api'
 import { hasKey, type Key } from '../../shared/i18n/index'
 import { ApiFailure } from '../lib/api'
 import { useI18n } from '../lib/i18n'
 import { Link } from '../lib/router'
-import { Icon, type IconName } from '../ui/kit'
+import { Icon, Loading as Circle, type IconName } from '../ui/kit'
 
 // Pieces the store's pages share.
 
-export const StoreConfig = createContext<PublicConfig>({ org: '', practice: true, hold_minutes: 10 })
+export const StoreConfig = createContext<PublicConfig>({ org: '', practice: true, mail: false, hold_minutes: 10 })
 export const useConfig = (): PublicConfig => useContext(StoreConfig)
 
 /** the browser tab's name for a page */
 export function useTitle(title: string | undefined): void {
-  useEffect(() => { document.title = title ? `${title} · imagine tickets` : 'imagine tickets' }, [title])
+  const { t } = useI18n()
+  const brand = `imagine ${t('app.tickets')}`
+  useEffect(() => { document.title = title ? `${title} · ${brand}` : brand }, [title, brand])
 }
+
+/** the heading a visit began with. It never takes the focus: nobody has pressed anything yet. */
+let began: HTMLElement | null = null
+/** a page's heading. On a new page, on a new step and after a form is sent, the keyboard and a screen reader carry on from here, unless the guest has already moved on to something else. */
+export function Title({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    began ??= ref.current
+    if (ref.current !== began && document.activeElement === document.body) ref.current?.focus({ preventScroll: true })
+  }, [])
+  return <h1 ref={ref} tabIndex={-1}>{children}</h1>
+}
+/** call it with what names the screen: on another screen, whatever was pressed to get there lets go of the focus, so the new heading can take it. `page`: these are whole pages, so the guest went from one to the other; a step can also change by itself, while a link to it loads. */
+export function useNewScreen(screen: string, page?: boolean): void {
+  const last = useRef(screen)
+  useLayoutEffect(() => {
+    if (last.current === screen) return
+    last.current = screen
+    if (page) began ??= document.body   // the visit is under way, also when the page before had no heading (a ticket) or not yet
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }, [screen, page])
+}
+
+/** shown while a page is on its way */
+export const Loading = () => <Circle spoken={useI18n().t('common.loading')} />
 
 /** an exhibition's colour for the things drawn in it */
 export const tint = (colour: string): CSSProperties => ({ ['--tint' as string]: colour })
@@ -31,16 +58,17 @@ export function Picture({ src, tall, alt = '', className, eager }: { src: string
   )
 }
 
-/** what went wrong, in the guest's language. The server writes plain English; Spanish comes from our own words for each kind of problem. */
-export function useErrorText(): (e: ApiFailure | Error | null | undefined) => string {
+/** kinds of trouble the page puts into its own words in English too: the ones it finds itself, and the ones where the server's sentence does not say what the guest can do now */
+const OWN_WORDS = new Set(['offline', 'timeout', 'server', 'error', 'promo_over', 'too_old', 'no_payments', 'not_on_sale', 'no_vouchers', 'held_limit', 'mail_limit', 'unknown_ticket', 'unknown_addon', 'unknown_programme', 'cannot_move', 'bad_text', 'too_big'])
+/** what went wrong, in the guest's language. The server writes plain English; Spanish comes from our own words for each kind of problem, or from `otherwise` for a kind we have no words for. */
+export function useErrorText(): (e: ApiFailure | Error | null | undefined, otherwise?: Key) => string {
   const { t, locale } = useI18n()
-  return e => {
+  return (e, otherwise) => {
     if (!e) return ''
     if (!(e instanceof ApiFailure)) return t('err.server')
     const key = `err.${e.code}`
-    if (e.code === 'offline' || e.code === 'timeout' || e.code === 'server' || e.code === 'error') return t(hasKey(key) ? key : 'err.server')
-    if (locale === 'en') return e.message
-    return hasKey(key) ? t(key) : e.message
+    if (locale === 'en' && !OWN_WORDS.has(e.code)) return e.message
+    return t(hasKey(key) ? key : otherwise ?? 'err.server')
   }
 }
 
@@ -48,8 +76,15 @@ export function useErrorText(): (e: ApiFailure | Error | null | undefined) => st
 export const fieldProblem = (fields: Record<string, string> | undefined, name: string, t: (k: Key) => string): string | undefined =>
   fields && Object.keys(fields).some(k => k === name || k.endsWith(`.${name}`)) ? t('form.check') : undefined
 
-/** after a form was refused: put the guest on the first field that needs another look */
-export const focusFirstProblem = (): void => { requestAnimationFrame(() => document.querySelector<HTMLElement>('.input.bad')?.focus()) }
+/** after a form was refused: put the guest on the first field that needs another look, or bring the words that say why onto the screen. They can be far below the button that was pressed. */
+export const showProblem = (): void => {
+  const field = document.querySelector<HTMLElement>('.input.bad')
+  if (field) field.focus()
+  else document.querySelector('form .note.bad')?.scrollIntoView({ block: 'center' })
+}
+export const focusFirstProblem = (): void => { requestAnimationFrame(showProblem) }
+/** the same for what the server refused */
+export const useProblem = (error: unknown): void => useEffect(() => { if (error) showProblem() }, [error])
 
 export const isEmail = (s: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim())
 
@@ -59,24 +94,30 @@ export function RunDates({ run }: { run: Pick<RunCard, 'state' | 'starts_on' | '
   return <>{run.state === 'soon' ? t('run.opens', { date: date(run.starts_on, 'medium') }) : t('run.until', { date: date(run.ends_on, 'medium') })}</>
 }
 
-/** the currency's letters beside a price, left out when the price already carries them ("AED 65", "COP 42,000") */
+/** an amount inside a sentence: it keeps its capitals ("AED 65") on a page that is written in lowercase */
+export const Num = ({ children }: { children: ReactNode }) => <span className="num">{children}</span>
+
+/** prices in more than one currency on the same page: only there do they need their letters */
+export const mixed = (runs: { currency: string }[]): boolean => new Set(runs.map(r => r.currency)).size > 1
+
+/** the currency's letters beside a price, left out when the price already carries them ("AED 65") */
 export function Cur({ code, beside }: { code: string; beside: string }) {
   return beside.toUpperCase().includes(code.toUpperCase()) ? null : <span className="store-cur">{code}</span>
 }
 
-/** "from $22.90" with the currency's letters beside it, so dollars in Toronto are not taken for dollars in Chicago */
-export function FromPrice({ run, className }: { run: Pick<RunCard, 'from_price' | 'currency' | 'venue'>; className?: string }) {
-  const { t, money } = useI18n()
+/** "from $22.90". letters: with the currency's letters beside it, so dollars in Toronto are not taken for dollars in Chicago */
+export function FromPrice({ run, letters, className }: { run: Pick<RunCard, 'from_price' | 'currency' | 'venue'>; letters?: boolean; className?: string }) {
+  const { tx, money } = useI18n()
   if (run.from_price == null) return null
   const price = money(run.from_price, run.currency, run.venue.country)
-  return <span className={className}>{t('common.from', { price })} <Cur code={run.currency} beside={price} /></span>
+  return <span className={className}>{tx('common.from', { price: <Num>{price}</Num> })}{letters ? <> <Cur code={run.currency} beside={price} /></> : null}</span>
 }
 
 export const ACCESS_ICON: Record<Access, IconName> = { timed: 'clock', day: 'calendar', open: 'star' }
 
 /** the sums of an order, exactly as the server worked them out */
 export function PriceSummary({ pricing, country, compact }: { pricing: Pricing; country?: string; compact?: boolean }) {
-  const { t, tl, money } = useI18n()
+  const { t, tx, tl, money } = useI18n()
   const m = (amount: number) => money(amount, pricing.currency, country)
   const rate = `${Number((pricing.tax_rate_bps / 100).toFixed(3))}%`
   return (
@@ -96,10 +137,10 @@ export function PriceSummary({ pricing, country, compact }: { pricing: Pricing; 
       {pricing.fees > 0 ? <div className="store-sum"><span>{t('sum.fees')}</span><span className="num">{m(pricing.fees)}</span></div> : null}
       {pricing.tax_mode === 'added' && pricing.tax > 0 ? <div className="store-sum"><span>{tl(pricing.tax_label)} ({rate})</span><span className="num">{m(pricing.tax)}</span></div> : null}
       <div className="store-sum total">
-        <span>{t('sum.total')} <Cur code={pricing.currency} beside={m(pricing.total)} /></span>
+        <span>{t('sum.total')}</span>
         <span className="num">{m(pricing.total)}</span>
       </div>
-      {!compact && pricing.tax_mode === 'included' && pricing.tax > 0 ? <p className="faint small">{t('sum.includes', { amount: m(pricing.tax), label: tl(pricing.tax_label), rate })}</p> : null}
+      {!compact && pricing.tax_mode === 'included' && pricing.tax > 0 ? <p className="faint small">{tx('sum.includes', { amount: <Num>{m(pricing.tax)}</Num>, label: tl(pricing.tax_label), rate })}</p> : null}
     </div>
   )
 }
@@ -114,6 +155,12 @@ export function ComesWith({ includes }: { includes: { kind: string; name: L }[] 
 /** a line with a small picture in front of it */
 export const Fact = ({ icon, children }: { icon: IconName; children: ReactNode }) => <span className="store-fact"><Icon name={icon} size={17} />{children}</span>
 
+/** an invented exhibition says so itself, also when practice mode is off */
+export function Example({ run }: { run: Pick<RunCard, 'is_example'> }) {
+  const { t } = useI18n()
+  return run.is_example ? <p className="muted small"><Fact icon="info">{t('show.example')}</Fact></p> : null
+}
+
 export function BackLink({ to, children }: { to: string; children: ReactNode }) {
   return <Link to={to} className="store-back no-print"><Icon name="chevron-left" size={18} />{children}</Link>
 }
@@ -123,7 +170,7 @@ export function Message({ icon, title, children }: { icon?: IconName; title: Rea
   return (
     <div className="store-message">
       {icon ? <span className="store-message-icon"><Icon name={icon} size={30} /></span> : null}
-      <h1>{title}</h1>
+      <Title>{title}</Title>
       {children}
     </div>
   )

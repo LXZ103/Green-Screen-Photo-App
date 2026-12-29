@@ -10,7 +10,7 @@ import { capacityOf, hoursOn, releaseExpiredHolds, runState, slotTimesOn, ticket
 
 // Partner sellers: other companies sell tickets on their own systems and send us the list, so their tickets scan at our door.
 // A list is checked first (nothing is saved), then imported: every good row becomes a ticket of ours with the partner's own code.
-// Timed and day tickets take places from the same entry times as everything we sell ourselves.
+// Every one takes its places from the same entry time, day or limit for open tickets as everything we sell ourselves.
 
 export const MOST_ROWS = 5000
 /** how many skipped rows are listed; the count of skipped rows is always exact */
@@ -123,6 +123,8 @@ interface Read { total: number; good: Good[]; problems: ImportProblem[] }
 
 const COLUMNS = ['code', 'name', 'date', 'time', 'type', 'admits'] as const
 const CODE_OK = /^[A-Z0-9._-]{4,64}$/
+/** the first so many characters: never half an emoji, which the database refuses */
+const cut = (s: string, most: number): string => [...s].slice(0, most).join('')
 
 /**
  * Reads a partner's list against one run: which rows are good tickets, and what is wrong with the others.
@@ -150,7 +152,7 @@ export function readList(csv: string, run: RunRow, kinds: Set<Access>): Read {
   for (const r of data) {
     const raw = cell(r, 'code')
     const code = codeFromScan(raw)
-    const skip = (problem: string) => { problems.push({ row: r.row, code: (code || raw).slice(0, 80) || null, problem }) }
+    const skip = (problem: string) => { problems.push({ row: r.row, code: cut(code || raw, 80) || null, problem }) }
     if (!code) { skip('no code'); continue }
     if (!CODE_OK.test(code)) { skip('a code is 4 to 64 letters and digits (and - _ .)'); continue }
     const first = seen.get(code)
@@ -182,19 +184,26 @@ export function readList(csv: string, run: RunRow, kinds: Set<Access>): Read {
         if (!kinds.has('day') || !run.day_capacity) { skip(kinds.has('timed') ? 'this exhibition has no day tickets: add an entry time' : 'this exhibition has no day tickets: leave the date out'); continue }
         access = 'day'
       }
+    } else if (!kinds.has('open') || !run.open_capacity) {
+      skip(`this exhibition has no open tickets: add a date${kinds.has('day') && run.day_capacity ? '' : ' and an entry time'}`); continue
     }
-    const type = cell(r, 'type').slice(0, 80)
-    good.push({ row: r.row, code, holder: cell(r, 'name').slice(0, 120) || null, label: type ? { en: type, es: type } : DEFAULT_LABEL, admits, access, date: date || null, time: access === 'timed' ? time : null })
+    const type = cut(cell(r, 'type'), 80)
+    good.push({ row: r.row, code, holder: cut(cell(r, 'name'), 120) || null, label: type ? { en: type, es: type } : DEFAULT_LABEL, admits, access, date: date || null, time: access === 'timed' ? time : null })
   }
   return { total: data.length, good, problems }
 }
 
-/** takes out the rows whose code is already a ticket: ours, this partner's or anyone's. A code is never overwritten. */
-async function dropExisting(db: Db, list: Good[], problems: ImportProblem[]): Promise<Good[]> {
+/**
+ * Takes out the rows whose code is already a ticket: ours, this partner's or anyone's.
+ * The one kind of ticket that may be replaced is a cancelled one from a partner's list of this company: only undoing its list
+ * cancels it, before anyone used it, so that the list can be put right and go in again.
+ */
+async function dropExisting(db: Db, orgId: string, list: Good[], problems: ImportProblem[]): Promise<Good[]> {
   const taken = new Set<string>()
   for (let i = 0; i < list.length; i += 1000) {
     // on purpose not narrowed to this company: a ticket code is one of a kind across the whole system
-    const rows = await db.query<{ code: string }>(sql`select code from tickets where code in ${sql.in(list.slice(i, i + 1000).map(g => g.code))}`)
+    const rows = await db.query<{ code: string }>(sql`select code from tickets where code in ${sql.in(list.slice(i, i + 1000).map(g => g.code))}
+      and not (org_id = ${orgId} and source = 'partner' and status = 'void')`)
     for (const r of rows) taken.add(r.code)
   }
   for (const g of list) if (taken.has(g.code)) problems.push({ row: g.row, code: g.code, problem: 'a ticket with this code already exists' })
@@ -202,15 +211,14 @@ async function dropExisting(db: Db, list: Good[], problems: ImportProblem[]): Pr
 }
 
 const kindOf = (access: Access): 'slot' | 'day' | 'open' => (access === 'timed' ? 'slot' : access)
-const full = (g: Good): string => (g.access === 'timed' ? `not enough places left at ${g.time}` : 'not enough places left on that day')
-const shut = (g: Good): string => (g.access === 'timed' ? `entry at ${g.time} is closed` : 'that day is closed')
+const full = (g: Good): string => (g.access === 'timed' ? `not enough places left at ${g.time}` : g.access === 'day' ? 'not enough places left on that day' : 'not enough open tickets left')
+const shut = (g: Good): string => (g.access === 'timed' ? `entry at ${g.time} is closed` : g.access === 'day' ? 'that day is closed' : 'open tickets are closed')
 
-/** the rows that take places, by the entry time or day they take them from, in the order of the file */
+/** the rows by where they take their places from: an entry time, a day, or the run's one limit for open tickets; in the order of the file */
 function byPlace(list: Good[]): Map<string, Good[]> {
   const out = new Map<string, Good[]>()
   for (const g of list) {
-    if (g.access === 'open') continue   // open tickets take no places
-    const key = `${kindOf(g.access)}|${g.date}|${g.time ?? ''}`
+    const key = `${kindOf(g.access)}|${g.date ?? ''}|${g.time ?? ''}`
     const at = out.get(key)
     if (at) at.push(g); else out.set(key, [g])
   }
@@ -244,13 +252,12 @@ async function ready(db: Db, orgId: string, partnerId: string, run: RunRow, now:
 export async function checkImport(db: Db, orgId: string, run: RunRow, input: { partner_id: string; csv: string }, now: Date): Promise<ImportOutcome> {
   const { kinds } = await ready(db, orgId, input.partner_id, run, now)
   const list = readList(input.csv, run, kinds)
-  const fresh = await dropExisting(db, list.good, list.problems)
-  const places = byPlace(fresh)
-  const made = fresh.filter(g => g.access === 'open')
+  const places = byPlace(await dropExisting(db, orgId, list.good, list.problems))
+  const made: Good[] = []
   if (places.size) {
     const [slots, stale] = await Promise.all([
       db.query<{ id: string; kind: string; date: string; time: string; capacity_override: number | null; sold: number; held: number; closed: boolean }>(
-        sql`select id, kind, date, time, capacity_override, sold, held, closed from slots where run_id = ${run.id} and kind in ('slot', 'day')`),
+        sql`select id, kind, date, time, capacity_override, sold, held, closed from slots where run_id = ${run.id}`),
       // places still held for orders whose time to pay has run out: they come back as soon as anyone looks, so they do not count
       db.query<{ slot_id: string; n: number }>(sql`select slot_id, sum(places)::int as n from orders
         where org_id = ${orgId} and run_id = ${run.id} and status = 'pending' and hold_expires_at < ${now} and slot_id is not null group by slot_id`),
@@ -275,14 +282,14 @@ export async function runImport(db: Db, who: Who, run: RunRow, input: { partner_
   return db.tx(async tx => {
     const { partner, kinds } = await ready(tx, orgId, input.partner_id, run, now)
     const list = readList(input.csv, run, kinds)
-    const fresh = await dropExisting(tx, list.good, list.problems)
+    const fresh = await dropExisting(tx, orgId, list.good, list.problems)
     await releaseExpiredHolds(tx, run.id, now)
 
-    const made = fresh.filter(g => g.access === 'open')
+    const made: Good[] = []
     const slotOf = new Map<Good, string>()
     for (const rows of byPlace(fresh).values()) {
       const kind = kindOf(rows[0].access)
-      const date = rows[0].date!, time = rows[0].time ?? ''
+      const date = rows[0].date ?? '', time = rows[0].time ?? ''
       const capacity = capacityOf(run, kind)
       await tx.run(sql`insert into slots (id, run_id, kind, date, time) values (${newId('slt')}, ${run.id}, ${kind}, ${date}, ${time}) on conflict (run_id, kind, date, time) do nothing`)
       // the one statement that decides: the count goes up only if everything still fits
@@ -314,10 +321,15 @@ export async function runImport(db: Db, who: Who, run: RunRow, input: { partner_
       const rows = made.slice(i, i + 400).map(g => [newId('tkt'), orgId, run.id, g.code, sql.json(g.label), g.admits, g.access, slotOf.get(g) ?? null, g.date, g.time, 'valid', 'partner', partner.id, id, g.holder, now])
       const done = await tx.query<{ code: string }>(sql`
         insert into tickets (id, org_id, run_id, code, label, admits, access, slot_id, visit_date, visit_time, status, source, partner_id, import_id, holder_name, created_at)
-        values ${sql.rows(rows)} on conflict (code) do nothing returning code`)
+        values ${sql.rows(rows)}
+        on conflict (code) do update set run_id = excluded.run_id, label = excluded.label, admits = excluded.admits, access = excluded.access, slot_id = excluded.slot_id,
+          visit_date = excluded.visit_date, visit_time = excluded.visit_time, status = excluded.status, partner_id = excluded.partner_id, import_id = excluded.import_id,
+          holder_name = excluded.holder_name, created_at = excluded.created_at
+        where tickets.org_id = excluded.org_id and tickets.source = 'partner' and tickets.status = 'void'
+        returning code`)
       written += done.length
     }
-    // a code is never overwritten: if someone made a ticket with one of these codes in the same moment, start again
+    // a ticket that is not from an undone list is never overwritten: if someone made one with one of these codes in the same moment, start again
     if (written !== made.length) throw conflict('busy', 'some of these codes were taken while the list was being imported: nothing was saved. check the list again')
 
     const result = outcome(list.total, made, list.problems)
@@ -343,11 +355,15 @@ const IMPORTS = (orgId: string) => sql`
       from tickets where org_id = ${orgId} and source = 'partner' group by import_id
     ) n on n.import_id = i.id
   where i.org_id = ${orgId}`
-const importRow = (i: ImportRow): OpsImportRow => ({
-  id: i.id, partner_id: i.partner_id, partner: i.partner, run_id: i.run_id, run: i.run, city: i.city, filename: i.filename, total: i.total, created: i.created, skipped: i.skipped,
-  used: i.used, voided: i.voided, by: i.by, created_at: i.created_at.toISOString(),
-  undone: i.created > 0 && i.live === 0 && i.used === 0, can_undo: i.used === 0 && i.live > 0,
-})
+const importRow = (i: ImportRow): OpsImportRow => {
+  const undone = i.created > 0 && i.live === 0 && i.used === 0
+  return {
+    id: i.id, partner_id: i.partner_id, partner: i.partner, run_id: i.run_id, run: i.run, city: i.city, filename: i.filename, total: i.total, created: i.created, skipped: i.skipped,
+    // undoing cancels every ticket of a list, also those that have since gone in again with a later one
+    used: i.used, voided: undone ? i.created : i.voided, by: i.by, created_at: i.created_at.toISOString(),
+    undone, can_undo: i.used === 0 && i.live > 0,
+  }
+}
 
 export async function listImports(db: Db, orgId: string, partnerId: string | null): Promise<OpsImportRow[]> {
   const rows = await db.query<ImportRow>(sql`${IMPORTS(orgId)} ${partnerId ? sql`and i.partner_id = ${partnerId}` : sql``} order by i.created_at desc, i.id limit 200`)

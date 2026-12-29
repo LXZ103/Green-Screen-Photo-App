@@ -1,12 +1,12 @@
 import type { Access, Buyer, IncludedView, L, Locale, OrderView, PriceLine, Pricing, PromoProblem, QuoteInput, TicketView } from '../../shared/api'
-import { computePricing, priceOn, type PromoRule } from '../../shared/pricing'
-import { sql, type Db } from '../db/index'
+import { computePricing, MOST_MONEY, priceOn, ticketShares, type PromoRule } from '../../shared/pricing'
+import { sql, type Db, type Sql } from '../db/index'
 import { bad, conflict, HttpError, notFound } from '../lib/http'
 import { newId, newOrderNumber, newOrderToken, newTicketCode, newVoucherCode, tidyCode, voucherCodeFrom } from '../lib/ids'
 import { minutesOf, utcToZoned, zonedToUtc } from '../lib/tz'
 import { audit } from './audit'
-import { addonsOf, capacityOf, hoursOn, lastEntryOn, releaseExpiredHolds, runById, slotTimesOn, ticketTypesOf, type RunRow } from './catalog'
-import { orderConfirmation, orderMoved, orderRefunded, queueEmail, voucherGift, voucherReceipt, type MailOrder } from './emails'
+import { addonsOf, capacityOf, dayTicketsUntil, hoursOn, openTicketsOver, releaseExpiredHolds, runById, slotTimesOn, ticketTypesOf, type RunRow } from './catalog'
+import { orderConfirmation, orderMoved, orderRefunded, queueEmail, voucherGift, voucherReceipt, type Mail, type MailOrder } from './emails'
 
 export type Channel = 'online' | 'box_office' | 'kiosk' | 'group'
 /** how an order is paid. practice = the pretend card; the rest are taken in person by staff. */
@@ -24,6 +24,8 @@ export interface OrderRow {
   promo_code_id: string | null; promo_code: string | null; paid: number; refunded: number
   hold_expires_at: Date | null; created_at: Date; paid_at: Date | null; closed_at: Date | null
   staff_id: string | null; device_id: string | null; group_booking_id: string | null; moved: number; notes: string | null
+  /** paid for in practice mode: worth nothing once practice mode is off */
+  practice: boolean
 }
 export interface ItemRow { id: string; order_id: string; kind: 'ticket' | 'addon' | 'voucher'; ref_id: string | null; code: string | null; name: L; qty: number; unit_price: number; total: number; admits: number; meta: any }
 export interface TicketRow {
@@ -37,6 +39,13 @@ export interface Acting {
   now: Date; actor: string; staffId?: string | null; deviceId?: string | null; baseUrl: string; practice: boolean; holdMinutes: number
   /** the company whoever is acting belongs to: with it, an order of another company does not exist */
   orgId?: string
+  /** the buyer has had enough emails for one day: what this step writes to them is kept in the back office and never sent */
+  keepMail?: boolean
+}
+/** writes an email down to be sent, or only to be kept: staff can read that one in the back office, and it never leaves */
+export async function writeEmail(tx: Db, orgId: string, mail: Mail, kept: boolean): Promise<void> {
+  const id = await queueEmail(tx, orgId, mail)
+  if (kept) await tx.run(sql`update emails set send_after = null where id = ${id}`)
 }
 /** the order being changed, locked until the change is done. It must be one of the acting company's. */
 async function lockOrder(tx: Db, orderId: string, o: Pick<Acting, 'orgId'>): Promise<OrderRow> {
@@ -59,19 +68,20 @@ const isStaffSale = (c: Channel) => c === 'box_office' || c === 'group'
 /** sold at the venue itself, where the buyer can walk straight in: the entry time that is running is still on sale there */
 const isAtVenue = (c: Channel) => isStaffSale(c) || c === 'kiosk'
 
-function merge(list: { id: string; qty: number }[]): { id: string; qty: number }[] {
+/** what was chosen, each thing once */
+export function merge(list: { id: string; qty: number }[]): { id: string; qty: number }[] {
   const m = new Map<string, number>()
   for (const x of list) if (x.qty > 0) m.set(x.id, (m.get(x.id) ?? 0) + x.qty)
   return [...m].map(([id, qty]) => ({ id, qty }))
 }
 
-interface PromoRow { id: string; run_id: string | null; code: string; label: L; kind: 'percent' | 'amount'; value: number; max_uses: number | null; used: number; starts_at: Date | null; ends_at: Date | null; active: boolean }
+interface PromoRow { id: string; run_id: string | null; code: string; label: L; kind: 'percent' | 'amount'; value: number; currency: string | null; max_uses: number | null; used: number; starts_at: Date | null; ends_at: Date | null; active: boolean }
 
 async function findPromo(db: Db, run: RunRow, code: string | undefined, hasTickets: boolean, now: Date): Promise<{ promo: PromoRow | null; problem: PromoProblem | null }> {
   if (!code || !tidyCode(code)) return { promo: null, problem: null }
-  const p = await db.one<PromoRow>(sql`select id, run_id, code, label, kind, value, max_uses, used, starts_at, ends_at, active from promo_codes where org_id = ${run.org_id} and code = ${tidyCode(code)}`)
+  const p = await db.one<PromoRow>(sql`select id, run_id, code, label, kind, value, currency, max_uses, used, starts_at, ends_at, active from promo_codes where org_id = ${run.org_id} and code = ${tidyCode(code)}`)
   const problem: PromoProblem | null = !p || !p.active ? 'unknown'
-    : p.run_id && p.run_id !== run.id ? 'other_exhibition'
+    : (p.run_id && p.run_id !== run.id) || (p.kind === 'amount' && p.currency && p.currency !== run.currency) ? 'other_exhibition'
     : p.starts_at && p.starts_at > now ? 'not_yet'
     : p.ends_at && p.ends_at < now ? 'ended'
     : p.max_uses != null && p.used >= p.max_uses ? 'used_up'
@@ -90,7 +100,7 @@ export async function buildQuote(db: Db, run: RunRow, input: QuoteInput, o: { ch
   const [types, addons] = await Promise.all([ticketTypesOf(db, run.id), addonsOf(db, run.id)])
   const lines: PriceLine[] = []
   const meta = new Map<string, unknown>()
-  let count = 0
+  let count = 0, people = 0
   for (const want of merge(input.tickets)) {
     const type = types.find(t => t.id === want.id)
     if (!type || (!staff && !type.online)) throw bad('unknown_ticket', 'one of those tickets is not on sale')
@@ -99,8 +109,10 @@ export async function buildQuote(db: Db, run: RunRow, input: QuoteInput, o: { ch
     lines.push({ kind: 'ticket', id: type.id, code: type.code, name: type.name, qty: want.qty, unit, total: unit * want.qty, admits: type.admits, ...(type.includes.length ? { includes: type.includes.map(a => a.name) } : {}) })
     // what comes with the ticket is kept with the order: a later change in the back office leaves what was sold alone
     if (type.includes.length) meta.set(type.id, { includes: type.includes })
-    count += want.qty
+    count += want.qty; people += want.qty * type.admits
   }
+  // for guests the limit is for people, not tickets: a family ticket is four or five of them
+  if (!staff && people > MOST[o.channel]) throw bad('too_many', `one order is for up to ${MOST[o.channel]} people; for more, ask about group bookings`)
   if (count > MOST[o.channel]) throw bad('too_many', `you can book up to ${MOST[o.channel]} tickets at once; for more, ask about group bookings`)
   for (const want of merge(input.addons)) {
     const addon = addons.find(a => a.id === want.id)
@@ -110,23 +122,44 @@ export async function buildQuote(db: Db, run: RunRow, input: QuoteInput, o: { ch
     meta.set(addon.id, { addon_kind: addon.kind, photo: addon.photo })
   }
   if (!lines.length || (!count && !staff)) throw bad('empty', 'choose at least one ticket')
-  if (count) {
-    if (input.access !== 'open') {
-      if (!input.date) throw bad('date_needed', 'choose a date')
-      if (!hoursOn(run, input.date).length) throw bad('closed', 'the exhibition is closed that day')
-    }
-    if (input.access === 'timed') {
-      if (!input.time) throw bad('time_needed', 'choose an entry time')
-      if (!slotTimesOn(run, input.date!).includes(input.time)) throw bad('no_such_time', 'there is no entry at that time')
-    }
-  }
+  const no = count ? notOffered(run, input.access, input.date, input.time) : null
+  if (no) throw bad(...no)
   const { promo, problem } = await findPromo(db, run, input.promo, count > 0, o.now)
   const rule: PromoRule | null = promo ? { code: promo.code, label: promo.label, kind: promo.kind, value: promo.value } : null
   const pricing = computePricing({
     currency: run.currency, lines, promo: rule, tax: run.tax,
     fee: { per_ticket: run.fee_per_ticket, display: run.fee_display }, chargeFee: o.channel === 'online' || o.channel === 'kiosk',
   })
+  if (Math.max(pricing.subtotal, pricing.total) > MOST_MONEY) throw bad('too_much', 'that is more money than one order can hold: make it smaller, or split it into several orders')
   return { pricing, promo, promo_problem: problem, meta }
+}
+
+/** why a visit is not one the run offers at all; null when it is. Whether it has passed or is full are other questions */
+function notOffered(run: RunRow, access: Access, date: string | undefined | null, time: string | undefined | null): [code: string, message: string] | null {
+  if (access === 'open') return null
+  if (!date) return ['date_needed', 'choose a date']
+  if (!hoursOn(run, date).length) return ['closed', 'the exhibition is closed that day']
+  if (access === 'day') return null
+  if (!time) return ['time_needed', 'choose an entry time']
+  return slotTimesOn(run, date).includes(time) ? null : ['no_such_time', 'there is no entry at that time']
+}
+
+/** refuses a visit that is no longer on sale, by the venue's own clock. running: sold at the venue itself, where an entry time is on sale until it ends. */
+function refusePast(run: RunRow, access: Access, date: string | undefined | null, time: string | undefined | null, o: { now: Date; staff: boolean; running?: boolean }): void {
+  const here = utcToZoned(o.now, run.timezone)
+  if (access === 'open') {
+    if (openTicketsOver(run, here, o.staff)) throw conflict('past', 'this exhibition has ended')
+    return
+  }
+  const d = date!
+  if (d < here.date) throw conflict('past', 'that date has passed')
+  if (d > here.date) return
+  // online an entry time is sold until it starts; at the venue (box office, kiosk) until it ends
+  if (access === 'timed' && minutesOf(time!) + ((o.running ?? o.staff) ? run.slot_minutes : 0) <= minutesOf(here.time)) throw conflict('past', 'that entry time has passed')
+  if (access === 'day') {
+    const last = dayTicketsUntil(run, d, o.staff)
+    if (last !== null && here.time > last) throw conflict('past', o.staff ? 'the doors are closed for today' : 'last entry for today has passed')
+  }
 }
 
 /**
@@ -137,18 +170,7 @@ async function takePlaces(db: Db, run: RunRow, access: Access, date: string | un
   const kind = access === 'timed' ? 'slot' : access
   const d = kind === 'open' ? '' : date!
   const t = kind === 'slot' ? time! : ''
-  const here = utcToZoned(o.now, run.timezone)
-  if (kind === 'open') {
-    if (here.date > run.ends_on) throw conflict('past', 'this exhibition has ended')
-  } else {
-    if (d < here.date) throw conflict('past', 'that date has passed')
-    // online an entry time is sold until it starts; at the venue (box office, kiosk) until it ends
-    if (kind === 'slot' && d === here.date && minutesOf(t) + ((o.running ?? o.staff) ? run.slot_minutes : 0) <= minutesOf(here.time)) throw conflict('past', 'that entry time has passed')
-    if (kind === 'day' && d === here.date) {
-      const last = lastEntryOn(run, d)
-      if (!last || (!o.staff && here.time > last)) throw conflict('past', 'last entry for today has passed')
-    }
-  }
+  refusePast(run, access, date, time, o)
   const capacity = capacityOf(run, kind)
   await db.run(sql`insert into slots (id, run_id, kind, date, time) values (${newId('slt')}, ${run.id}, ${kind}, ${d}, ${t}) on conflict (run_id, kind, date, time) do nothing`)
   const col = sql.raw(column)
@@ -161,16 +183,58 @@ async function takePlaces(db: Db, run: RunRow, access: Access, date: string | un
   return row.id
 }
 
-export interface NewOrder extends QuoteInput { buyer: Partial<Buyer>; locale: Locale; marketing?: boolean; notes?: string }
+/** nobody paid for what was ordered in practice mode: once that is off (practice: whether it is on) the order is worth nothing */
+export const worthNothing = (order: Pick<OrderRow, 'practice'>, practice: boolean): boolean => order.practice && !practice
+/** for queries with orders as "o", or tickets as "t": with practice mode off, what was only ordered in it does not count */
+export const countedOrders = (practice: boolean): Sql => (practice ? sql`` : sql`and not o.practice`)
+export const countedTickets = (practice: boolean): Sql => (practice ? sql`` : sql`and not exists (select 1 from orders po where po.id = t.order_id and po.practice)`)
+/** for lists of orders "o": was this one only practice? */
+export const practiceOver = (practice: boolean): Sql => (practice ? sql`false` : sql`(o.practice and o.status in ('paid', 'refunded'))`)
+
+/**
+ * Practice mode is off: what was ordered in it keeps nobody from a place any more, nor from the last use of a promo code. Each order lets go of them
+ * once, so this may run on every start. Its tickets are not cancelled: they are worth nothing as they are, and the door can say why.
+ */
+export async function freePracticePlaces(db: Db): Promise<void> {
+  await db.run(sql`
+    with old as (select id, promo_code_id from orders where practice and status in ('paid', 'refunded') and slot_id is not null for update),
+      codes as (update promo_codes c set used = greatest(0, c.used - n.uses) from (select promo_code_id, count(*)::int as uses from old group by promo_code_id) n where c.id = n.promo_code_id),
+      had as (select slot_id, sum(admits)::int as places from tickets where order_id in (select id from old) and slot_id is not null and status <> 'void' group by slot_id),
+      done as (update orders set slot_id = null where id in (select id from old)),
+      gone as (update tickets set slot_id = null where order_id in (select id from old))
+    update slots s set sold = greatest(0, s.sold - had.places) from had where s.id = had.slot_id`)
+}
+
+/** puts the places of these tickets back on sale, each where its own ticket has them: tickets of one booking can be for different times */
+async function freePlaces(tx: Db, tickets: Pick<TicketRow, 'slot_id' | 'admits'>[]): Promise<void> {
+  const per = new Map<string, number>()
+  for (const t of tickets) if (t.slot_id) per.set(t.slot_id, (per.get(t.slot_id) ?? 0) + t.admits)
+  for (const [slot, places] of per) await tx.run(sql`update slots set sold = greatest(0, sold - ${places}) where id = ${slot}`)
+}
+
+/**
+ * With practice mode off and no payment company set up nobody can pay online or at a kiosk, so an order that costs something is not even started:
+ * it would only keep places from the box office. One that costs nothing goes through.
+ */
+function mustBePayable(o: Acting & { channel: Channel }, total: number): void {
+  if (!isStaffSale(o.channel) && !o.practice && total > 0) throw noPayments()
+}
+export const noPayments = () => new HttpError(501, 'no_payments', 'card payments are not set up yet')
+
+export interface NewOrder extends QuoteInput { buyer: Partial<Buyer>; locale: Locale; marketing?: boolean; notes?: string; expect_total?: number }
+
+const notOnSale = () => conflict('not_on_sale', 'tickets for this exhibition are not on sale right now')
 
 /** starts an order and keeps its places for a few minutes while the guest pays */
 export async function createOrder(db: Db, run: RunRow, input: NewOrder, o: Acting & { channel: Channel; perHead?: number; groupBookingId?: string }): Promise<OrderRow> {
   const staff = isStaffSale(o.channel)
-  if (!staff && run.status !== 'on_sale') throw conflict('not_on_sale', 'tickets for this exhibition are not on sale right now')
+  if (!staff && run.status !== 'on_sale') throw notOnSale()
   return db.tx(async tx => {
     await releaseExpiredHolds(tx, run.id, o.now)
     const q = await buildQuote(tx, run, input, o)
     const p = q.pricing
+    mustBePayable(o, p.total)
+    if (input.expect_total !== undefined && p.total !== input.expect_total) throw conflict('price_changed', 'the price has changed since it was shown: look at the new total, then go on')
     const slotId = p.places > 0 ? await takePlaces(tx, run, input.access, input.date, input.time, p.places, 'held', { now: o.now, staff, running: isAtVenue(o.channel) }) : null
     const id = newId('ord')
     const hasTickets = p.lines.some(l => l.kind === 'ticket')
@@ -187,6 +251,9 @@ export async function createOrder(db: Db, run: RunRow, input: NewOrder, o: Actin
   })
 }
 
+/** how long a gift voucher order waits to be paid: it keeps nobody from a place, so there is no hurry */
+const VOUCHER_MINUTES = 60
+
 /** starts an order for a gift voucher: nothing to hold, the voucher is made when it is paid for */
 export async function createVoucherOrder(db: Db, run: RunRow, input: { amount: number; buyer: Buyer; locale: Locale; recipient_name: string; recipient_email: string; message?: string }, o: Acting & { channel: Channel }): Promise<OrderRow> {
   const design = run.voucher
@@ -197,11 +264,12 @@ export async function createVoucherOrder(db: Db, run: RunRow, input: { amount: n
   const name: L = design.title
   const line: PriceLine = { kind: 'voucher', id: run.exhibition_id, code: 'voucher', name, qty: 1, unit: input.amount, total: input.amount, admits: 0 }
   const pricing = computePricing({ currency: run.currency, lines: [line], promo: null, fee: { per_ticket: 0, display: 'included' }, chargeFee: false, tax: { ...run.tax, mode: 'none' } })
+  mustBePayable(o, pricing.total)
   const id = newId('ord')
   await db.tx(async tx => {
     await tx.run(sql`insert into orders (id, org_id, run_id, number, token, kind, status, channel, locale, currency, buyer_name, buyer_email, buyer_phone, subtotal, total, pricing, hold_expires_at, staff_id, device_id)
       values (${id}, ${run.org_id}, ${run.id}, ${newOrderNumber()}, ${newOrderToken()}, 'voucher', 'pending', ${o.channel}, ${input.locale}, ${run.currency}, ${input.buyer.name.trim()}, ${input.buyer.email.trim().toLowerCase()},
-        ${input.buyer.phone?.trim() || null}, ${pricing.subtotal}, ${pricing.total}, ${sql.json(pricing)}, ${new Date(o.now.getTime() + 60 * 60_000)}, ${o.staffId ?? null}, ${o.deviceId ?? null})`)
+        ${input.buyer.phone?.trim() || null}, ${pricing.subtotal}, ${pricing.total}, ${sql.json(pricing)}, ${new Date(o.now.getTime() + VOUCHER_MINUTES * 60_000)}, ${o.staffId ?? null}, ${o.deviceId ?? null})`)
     await tx.run(sql`insert into order_items (id, order_id, kind, ref_id, code, name, qty, unit_price, total, admits, meta)
       values (${newId('itm')}, ${id}, 'voucher', ${run.exhibition_id}, 'voucher', ${sql.json(name)}, 1, ${input.amount}, ${input.amount}, 0,
         ${sql.json({ recipient_name: input.recipient_name.trim(), recipient_email: input.recipient_email.trim().toLowerCase(), message: input.message?.trim() || null, design: run.ex_slug })})`)
@@ -218,12 +286,13 @@ export function photoPackages(items: Pick<ItemRow, 'id' | 'kind' | 'ref_id' | 'n
     : [])
 }
 
-interface VoucherRow { id: string; code: string; currency: string; balance: number; status: 'active' | 'void'; expires_on: string | null }
+interface VoucherRow { id: string; code: string; currency: string; balance: number; status: 'active' | 'void'; expires_on: string | null; practice: boolean }
 
-/** what a gift voucher can pay right now; throws with a reason when it cannot be used */
-export async function usableVoucher(db: Db, orgId: string, code: string, currency: string | null, now: Date, lock = false): Promise<VoucherRow> {
-  const v = await db.one<VoucherRow>(sql`select id, code, currency, balance, status, expires_on from vouchers where org_id = ${orgId} and code = ${voucherCodeFrom(code)} ${lock ? sql`for update` : sql``}`)
+/** what a gift voucher can pay right now; throws with a reason when it cannot be used. practice: whether practice mode is on. */
+export async function usableVoucher(db: Db, orgId: string, code: string, currency: string | null, now: Date, lock = false, practice = true): Promise<VoucherRow> {
+  const v = await db.one<VoucherRow>(sql`select id, code, currency, balance, status, expires_on, practice from vouchers where org_id = ${orgId} and code = ${voucherCodeFrom(code)} ${lock ? sql`for update` : sql``}`)
   if (!v || v.status !== 'active') throw bad('voucher_unknown', 'that voucher code is not one of ours')
+  if (v.practice && !practice) throw bad('voucher_unknown', 'that voucher was made in practice mode, so it cannot be spent')
   if (v.expires_on && v.expires_on < now.toISOString().slice(0, 10)) throw bad('voucher_expired', 'that voucher has run out')
   if (currency && v.currency !== currency) throw bad('voucher_currency', `that voucher is in ${v.currency} and can only be spent on exhibitions priced in ${v.currency}`)
   if (v.balance <= 0) throw bad('voucher_empty', 'that voucher has been spent')
@@ -235,12 +304,28 @@ export async function usableVoucher(db: Db, orgId: string, code: string, currenc
  * All of it happens together or not at all. Calling it twice for the same order pays once.
  */
 export async function settleOrder(db: Db, orderId: string, tenders: Tender[], o: Acting): Promise<OrderRow> {
+  // a late payer: everything that ran out of time goes back on sale first, this order's places and other people's, so what is free is counted right
+  const late = await db.one<{ run_id: string }>(sql`select run_id from orders where id = ${orderId} and org_id = coalesce(${o.orgId ?? null}, org_id)
+    and (status = 'expired' or (status = 'pending' and hold_expires_at < ${o.now}))`)
+  if (late) await releaseExpiredHolds(db, late.run_id, o.now)
   const done = await db.tx(async tx => {
     const order = await lockOrder(tx, orderId, o)
     if (order.status === 'paid') return null
     if (order.status !== 'pending' && order.status !== 'expired') throw conflict('order_closed', 'this order is closed')
     const run = await runById(tx, order.org_id, order.run_id)
 
+    const started = new Date(order.hold_expires_at!.getTime() - (order.kind === 'voucher' ? VOUCHER_MINUTES : o.holdMinutes) * 60_000)
+    if (order.status === 'expired') {
+      // late is fine as long as the same could be ordered now, and for a day at most: a price is not kept for ever
+      const staff = isStaffSale(order.channel)
+      if (order.access) {
+        if (!staff && run.status !== 'on_sale') throw notOnSale()
+        refusePast(run, order.access, order.visit_date, order.visit_time, { now: o.now, staff, running: isAtVenue(order.channel) })
+        const no = notOffered(run, order.access, order.visit_date, order.visit_time)
+        if (no) throw conflict(...no)
+      }
+      if (o.now.getTime() - started.getTime() >= 24 * 3_600_000) throw conflict('too_old', 'this order was started more than a day ago: please start again')
+    }
     if (order.slot_id && order.places > 0) {
       if (order.status === 'pending') {
         await tx.run(sql`update slots set held = greatest(0, held - ${order.places}), sold = sold + ${order.places} where id = ${order.slot_id}`)
@@ -252,11 +337,21 @@ export async function settleOrder(db: Db, orderId: string, tenders: Tender[], o:
         if (!ok) throw conflict('hold_expired', 'you ran out of time and those places have gone: please choose again')
       }
     }
+    // a promo code counts as used when the order is paid, and only while it still may be. The one statement that decides who gets the last use, as with places.
+    // Its last day is another matter: whoever ordered in time has the minutes they were promised to pay in
+    const ordered = order.status === 'pending' ? started : o.now
+    if (order.promo_code_id && !await tx.one(sql`update promo_codes set used = used + 1 where id = ${order.promo_code_id} and org_id = ${order.org_id} and active
+        and (ends_at is null or ends_at >= ${ordered}) and (max_uses is null or used < max_uses) returning id`)) {
+      throw conflict('promo_over', 'the promo code on this order can no longer be used. nothing was charged: start again without it')
+    }
 
     let due = order.total
-    for (const t of tenders.filter(t => t.provider === 'voucher')) {
+    // a gift voucher named twice is spent once. Several are held still in one fixed order before the first is spent, so two orders with the same ones never wait for each other
+    const codes = [...new Set(tenders.filter(t => t.provider === 'voucher').map(t => voucherCodeFrom(t.voucher_code || '')))]
+    if (codes.length > 1) await tx.run(sql`select id from vouchers where org_id = ${order.org_id} and code in ${sql.in(codes)} order by id for update`)
+    for (const code of codes) {
       if (due <= 0) break
-      const v = await usableVoucher(tx, order.org_id, t.voucher_code || '', order.currency, o.now, true)
+      const v = await usableVoucher(tx, order.org_id, code, order.currency, o.now, true, o.practice)
       const take = Math.min(v.balance, due)
       await tx.run(sql`update vouchers set balance = balance - ${take} where id = ${v.id}`)
       await tx.run(sql`insert into voucher_tx (id, voucher_id, order_id, kind, amount, staff_id) values (${newId('vtx')}, ${v.id}, ${order.id}, 'spend', ${take}, ${o.staffId ?? null})`)
@@ -288,22 +383,22 @@ export async function settleOrder(db: Db, orderId: string, tenders: Tender[], o:
     const gifts: Parameters<typeof voucherGift>[0][] = []
     for (const it of items.filter(i => i.kind === 'voucher')) {
       const vid = newId('vch'), code = newVoucherCode()
-      await tx.run(sql`insert into vouchers (id, org_id, code, currency, initial, balance, design, order_id, purchaser_name, purchaser_email, recipient_name, recipient_email, message)
-        values (${vid}, ${order.org_id}, ${code}, ${order.currency}, ${it.unit_price}, ${it.unit_price}, ${it.meta?.design ?? null}, ${order.id}, ${order.buyer_name}, ${order.buyer_email}, ${it.meta?.recipient_name ?? null}, ${it.meta?.recipient_email ?? null}, ${it.meta?.message ?? null})`)
+      await tx.run(sql`insert into vouchers (id, org_id, code, currency, initial, balance, design, order_id, purchaser_name, purchaser_email, recipient_name, recipient_email, message, practice)
+        values (${vid}, ${order.org_id}, ${code}, ${order.currency}, ${it.unit_price}, ${it.unit_price}, ${it.meta?.design ?? null}, ${order.id}, ${order.buyer_name}, ${order.buyer_email}, ${it.meta?.recipient_name ?? null}, ${it.meta?.recipient_email ?? null}, ${it.meta?.message ?? null}, ${o.practice})`)
       await tx.run(sql`insert into voucher_tx (id, voucher_id, order_id, kind, amount, staff_id) values (${newId('vtx')}, ${vid}, ${order.id}, 'issue', ${it.unit_price}, ${o.staffId ?? null})`)
       if (it.meta?.recipient_email) gifts.push({ code, amount: it.unit_price, currency: order.currency, country: run.country, locale: order.locale, from: order.buyer_name || 'Someone', to_name: it.meta.recipient_name || '', to_email: it.meta.recipient_email, message: it.meta.message ?? null, title: (run.voucher?.title ?? it.name)[order.locale] })
     }
-    if (order.promo_code_id) await tx.run(sql`update promo_codes set used = used + 1 where id = ${order.promo_code_id}`)
-    await tx.run(sql`update orders set status = 'paid', paid_at = ${o.now}, paid = ${order.total}, hold_expires_at = null where id = ${order.id}`)
+    await tx.run(sql`update orders set status = 'paid', paid_at = ${o.now}, paid = ${order.total}, hold_expires_at = null, held_from = null, closed_at = null, practice = ${o.practice} where id = ${order.id}`)
     await audit(tx, { orgId: order.org_id, staffId: o.staffId, actor: o.actor }, 'order.paid', 'order', order.id, { number: order.number, total: order.total, by: tenders.map(t => t.provider) })
 
     const paid = (await tx.one<OrderRow>(sql`select * from orders where id = ${order.id}`))!
     if (paid.buyer_email) {
       const mail = await mailOrder(tx, paid, run)
       const recipient = gifts[0]?.to_email
-      await queueEmail(tx, paid.org_id, { ...(paid.kind === 'voucher' ? voucherReceipt(mail, recipient ?? '', o.baseUrl, o.practice) : orderConfirmation(mail, o.baseUrl, o.practice)), order_id: paid.id })
+      await writeEmail(tx, paid.org_id, { ...(paid.kind === 'voucher' ? voucherReceipt(mail, recipient ?? '', o.baseUrl, o.practice) : orderConfirmation(mail, o.baseUrl, o.practice)), order_id: paid.id }, !!o.keepMail)
     }
-    for (const g of gifts) await queueEmail(tx, paid.org_id, { ...voucherGift(g, o.baseUrl, o.practice), order_id: paid.id })
+    // this one goes to somebody else, in the buyer's own words. In practice mode nobody paid for that, so it is never really sent
+    for (const g of gifts) await writeEmail(tx, paid.org_id, { ...voucherGift(g, o.baseUrl, o.practice), order_id: paid.id }, !!o.keepMail || (o.practice && g.to_email !== paid.buyer_email))
     return paid
   })
   return done ?? (await db.one<OrderRow>(sql`select * from orders where id = ${orderId}`))!
@@ -312,7 +407,7 @@ export async function settleOrder(db: Db, orderId: string, tenders: Tender[], o:
 /** a guest gave up before paying: the places go straight back on sale */
 export async function cancelPending(db: Db, orderId: string): Promise<void> {
   await db.tx(async tx => {
-    const gone = await tx.one<{ slot_id: string | null; places: number }>(sql`update orders set status = 'cancelled', closed_at = now() where id = ${orderId} and status = 'pending' returning slot_id, places`)
+    const gone = await tx.one<{ slot_id: string | null; places: number }>(sql`update orders set status = 'cancelled', closed_at = now(), held_from = null where id = ${orderId} and status = 'pending' returning slot_id, places`)
     if (gone?.slot_id) await tx.run(sql`update slots set held = greatest(0, held - ${gone.places}) where id = ${gone.slot_id}`)
   })
 }
@@ -338,6 +433,7 @@ export async function moveOrder(db: Db, orderId: string, to: { date: string; tim
     const order = await lockOrder(tx, orderId, o)
     const run = await runById(tx, order.org_id, order.run_id)
     if (order.status !== 'paid' || order.kind !== 'tickets' || !order.access || order.access === 'open') throw conflict('cannot_move', 'this booking has no date to move')
+    if (worthNothing(order, o.practice)) throw conflict('cannot_move', 'this booking was made in practice mode: nobody paid for it, so it cannot be moved')
     const tickets = await tx.query<TicketRow>(sql`select * from tickets where order_id = ${order.id}`)
     const live = tickets.filter(t => t.status === 'valid')
     if (!live.length) throw conflict('cannot_move', 'every ticket on this booking has been used or cancelled')
@@ -346,10 +442,12 @@ export async function moveOrder(db: Db, orderId: string, to: { date: string; tim
       if (!until || o.now > until) throw conflict('too_late', 'it is too late to move this booking online: please ask the box office')
       if (tickets.some(t => t.status === 'used')) throw conflict('cannot_move', 'someone has already gone in on this booking')
     }
-    if (order.access === 'timed' && !to.time) throw bad('time_needed', 'choose an entry time')
-    if (!hoursOn(run, to.date).length) throw bad('closed', 'the exhibition is closed that day')
-    if (order.access === 'timed' && !slotTimesOn(run, to.date).includes(to.time!)) throw bad('no_such_time', 'there is no entry at that time')
-    if (to.date === order.visit_date && (to.time ?? null) === order.visit_time) return order
+    const no = notOffered(run, order.access, to.date, to.time)
+    if (no) throw bad(...no)
+    const time = order.access === 'timed' ? to.time! : null
+    // tickets of one booking can be for different times: one was scanned while staff moved the rest, and the scan was then undone. Those already there stay as they are
+    const moving = live.filter(t => t.visit_date !== to.date || t.visit_time !== time)
+    if (!moving.length && to.date === order.visit_date && time === order.visit_time) return order
     if (!o.byStaff) {
       const types = await ticketTypesOf(tx, run.id, true)
       const items = await tx.query<ItemRow>(sql`select * from order_items where order_id = ${order.id} and kind = 'ticket'`)
@@ -357,24 +455,26 @@ export async function moveOrder(db: Db, orderId: string, to: { date: string; tim
       if (dearer) throw conflict('costs_more', 'tickets cost more on that day: choose a day at the same price, or ask the box office')
     }
     await releaseExpiredHolds(tx, run.id, o.now)
-    const places = live.reduce((n, t) => n + t.admits, 0)
+    const places = moving.reduce((n, t) => n + t.admits, 0)
     const slotId = await takePlaces(tx, run, order.access, to.date, to.time, places, 'sold', { now: o.now, staff: o.byStaff })
-    if (order.slot_id) await tx.run(sql`update slots set sold = greatest(0, sold - ${places}) where id = ${order.slot_id}`)
-    const time = order.access === 'timed' ? to.time! : null
+    await freePlaces(tx, moving)
     await tx.run(sql`update orders set slot_id = ${slotId}, visit_date = ${to.date}, visit_time = ${time}, moved = moved + 1 where id = ${order.id}`)
     await tx.run(sql`update tickets set slot_id = ${slotId}, visit_date = ${to.date}, visit_time = ${time} where order_id = ${order.id} and status = 'valid'`)
     await audit(tx, { orgId: order.org_id, staffId: o.staffId, actor: o.actor }, 'order.moved', 'order', order.id, { number: order.number, from: [order.visit_date, order.visit_time], to: [to.date, time] })
     const moved = (await tx.one<OrderRow>(sql`select * from orders where id = ${order.id}`))!
-    if (moved.buyer_email) await queueEmail(tx, moved.org_id, { ...orderMoved(await mailOrder(tx, moved, run), o.baseUrl, o.practice), order_id: moved.id })
+    if (moved.buyer_email) await writeEmail(tx, moved.org_id, { ...orderMoved(await mailOrder(tx, moved, run), o.baseUrl, o.practice || moved.practice), order_id: moved.id }, !!o.keepMail)
     return moved
   })
 }
 
 /**
  * Gives money back. With no tickets named it is a full refund: every unused ticket is cancelled and its place goes back on sale.
- * With tickets named, only those are cancelled, together with the photo package each one came with (unless that photo has been taken).
+ * With tickets named, only those are cancelled, together with the photo package each one came with (unless that photo has been taken):
+ * each gives back what was paid for it (ticketShares), and what was paid for extras stays.
  * The amount can be set by hand (a goodwill refund cancels nothing: pass an empty list).
+ * What goes back on a gift voucher's own order comes off that voucher: it is never more than is still on it.
  * Money goes back to gift vouchers first, then to the way the rest was paid.
+ * An order from practice mode gives nothing back once that is off: its tickets are only cancelled.
  */
 export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?: string[]; amount?: number; reason: string }, o: Acting): Promise<OrderRow> {
   return db.tx(async tx => {
@@ -385,22 +485,22 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
     const tickets = await tx.query<TicketRow>(sql`select * from tickets where order_id = ${order.id}`)
     const cancel = full ? tickets.filter(t => t.status === 'valid') : tickets.filter(t => input.ticket_ids!.includes(t.id))
     if (!full && cancel.some(t => t.status !== 'valid')) throw conflict('ticket_used', 'one of those tickets has been used or cancelled already')
-    const left = order.paid - order.refunded
+    const left = worthNothing(order, o.practice) ? 0 : order.paid - order.refunded
     let amount = input.amount
     if (amount === undefined) {
       if (full) amount = left
       else {
         const items = await tx.query<ItemRow>(sql`select * from order_items where order_id = ${order.id}`)
-        const worth = cancel.reduce((n, t) => n + (items.find(i => i.id === t.order_item_id)?.unit_price ?? 0), 0)
-        amount = order.subtotal > 0 ? Math.min(left, Math.round((order.total * worth) / order.subtotal)) : 0
+        const all = asBought(order, tickets)   // every ticket, used and cancelled ones too, so that a ticket's share is the same whenever it is refunded
+        const shares = ticketShares(order.pricing, all.map(t => items.find(i => i.id === t.order_item_id)?.unit_price ?? 0))
+        amount = Math.min(left, all.reduce((n, t, i) => n + (cancel.includes(t) ? shares[i] : 0), 0))
       }
     }
     if (!Number.isInteger(amount) || amount < 0 || amount > left) throw bad('amount', 'that is more than was paid')
 
     if (cancel.length) {
       await tx.run(sql`update tickets set status = 'void' where id in ${sql.in(cancel.map(t => t.id))}`)
-      const places = cancel.reduce((n, t) => n + t.admits, 0)
-      if (order.slot_id) await tx.run(sql`update slots set sold = greatest(0, sold - ${places}) where id = ${order.slot_id}`)
+      await freePlaces(tx, cancel)
       const perItem = new Map<string, number>()
       for (const t of cancel) if (t.order_item_id) perItem.set(t.order_item_id, (perItem.get(t.order_item_id) ?? 0) + 1)
       if (!full) for (const [item, n] of perItem) {
@@ -411,12 +511,17 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
     let closing = full
     if (full) {
       await tx.run(sql`update entitlements set status = 'void' where order_id = ${order.id}`)
-      if (order.kind === 'voucher') {
-        const v = await tx.one<{ id: string; balance: number; initial: number }>(sql`select id, balance, initial from vouchers where order_id = ${order.id} for update`)
-        if (v && v.balance < v.initial && amount > v.balance) throw conflict('voucher_spent', 'part of this voucher has been spent: refund at most what is left on it')
-        if (v) await tx.run(sql`update vouchers set status = 'void', balance = 0 where id = ${v.id}`)
-      }
     } else if (!tickets.some(t => t.status === 'valid' && !cancel.includes(t)) && amount === left && tickets.length) closing = true
+    if (order.kind === 'voucher') {
+      // money that goes back cannot be spent as well. With the whole price given back the voucher is switched off, and the order is over
+      if (amount === left) closing = true
+      const v = await tx.one<{ id: string; balance: number }>(sql`select id, balance from vouchers where org_id = ${order.org_id} and order_id = ${order.id} for update`)
+      if (v && amount > v.balance) throw conflict('voucher_spent', 'part of this voucher has been spent: refund at most what is left on it')
+      const off = v ? (closing ? v.balance : amount) : 0
+      if (v) await tx.run(sql`update vouchers set balance = balance - ${off} ${closing ? sql`, status = 'void'` : sql``} where id = ${v.id}`)
+      // in the voucher's history as a change with its order beside it, so that what is on a voucher is always what its history adds up to
+      if (v && off) await tx.run(sql`insert into voucher_tx (id, voucher_id, order_id, kind, amount, staff_id) values (${newId('vtx')}, ${v.id}, ${order.id}, 'adjust', ${-off}, ${o.staffId ?? null})`)
+    }
 
     // money back: vouchers first, then the other ways it was paid, newest first
     let back = amount
@@ -429,7 +534,9 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
       const part = Math.min(back, c.amount)
       if (part <= 0) continue
       if (c.provider === 'voucher' && c.reference) {
-        const v = await tx.one<{ id: string }>(sql`update vouchers set balance = balance + ${part} where org_id = ${order.org_id} and code = ${c.reference} returning id`)
+        const v = await tx.one<{ id: string; status: string }>(sql`update vouchers set balance = balance + ${part} where org_id = ${order.org_id} and code = ${c.reference} returning id, status`)
+        // nobody could spend it there, and nobody would notice
+        if (v && v.status !== 'active') throw conflict('voucher_off', `this was paid with the gift voucher ${c.reference}, which is switched off: a manager has to switch it on before money can go back on it`)
         if (v) await tx.run(sql`insert into voucher_tx (id, voucher_id, order_id, kind, amount, staff_id) values (${newId('vtx')}, ${v.id}, ${order.id}, 'refund', ${part}, ${o.staffId ?? null})`)
       }
       await tx.run(sql`insert into payments (id, org_id, order_id, kind, provider, amount, currency, reference, detail, staff_id)
@@ -439,9 +546,35 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
     await tx.run(sql`update orders set refunded = refunded + ${amount - back}, status = ${closing ? 'refunded' : 'paid'}, closed_at = ${closing ? o.now : null} where id = ${order.id}`)
     await audit(tx, { orgId: order.org_id, staffId: o.staffId, actor: o.actor }, 'order.refunded', 'order', order.id, { number: order.number, amount: amount - back, tickets: cancel.length, reason: input.reason, full })
     const after = (await tx.one<OrderRow>(sql`select * from orders where id = ${order.id}`))!
-    if (after.buyer_email && (amount > 0 || cancel.length)) await queueEmail(tx, after.org_id, { ...orderRefunded(await mailOrder(tx, after, run), amount - back, closing, o.baseUrl, o.practice), order_id: after.id })
+    if (after.buyer_email && (amount > 0 || cancel.length)) await queueEmail(tx, after.org_id, { ...orderRefunded(await mailOrder(tx, after, run), amount - back, closing, o.baseUrl, o.practice || after.practice), order_id: after.id })
     return after
   })
+}
+
+/**
+ * Carries a refund out once, however often it is sent: with the same key (a second press, a retry after the answer got lost) the first answer comes back.
+ * The key is kept in the activity log, the way a sale's is (sellNow in boxoffice.ts), with what was asked for: a key is good for one refund only.
+ * tx is the transaction the refund is made in, so a refund that fails leaves its key free.
+ */
+export async function refundOnce<T>(tx: Db, order: Pick<OrderRow, 'id' | 'org_id' | 'number'>, key: string | undefined, input: unknown, o: Acting, carryOut: () => Promise<T>): Promise<T> {
+  if (!key) return carryOut()
+  const asked = JSON.stringify(input)
+  await tx.run(sql`select pg_advisory_xact_lock(hashtext(${`refund:${order.id}:${key}`}))`)
+  const was = await tx.one<{ detail: { asked: string; answer: T } }>(sql`select detail from audit_log where org_id = ${order.org_id} and at > now() - interval '1 day'
+    and action = 'refund.made' and entity = 'refund' and entity_id = ${key} and detail->>'order_id' = ${order.id} limit 1`)
+  if (was && was.detail.asked !== asked) throw conflict('refund_made', 'a refund was made already and this one is different: look at the order again before giving more back')
+  if (was) return was.detail.answer
+  const answer = await carryOut()
+  await audit(tx, { orgId: order.org_id, staffId: o.staffId, actor: o.actor }, 'refund.made', 'refund', key, { order_id: order.id, number: order.number, asked, answer })
+  return answer
+}
+
+/** what can still be given back on an order. The price of a gift voucher only as far as the voucher has not been spent. */
+export async function refundableOf(db: Db, order: Pick<OrderRow, 'id' | 'org_id' | 'kind' | 'paid' | 'refunded' | 'practice'>, practice: boolean): Promise<number> {
+  if (worthNothing(order, practice)) return 0
+  const left = order.paid - order.refunded
+  const v = order.kind === 'voucher' ? await db.one<{ balance: number }>(sql`select balance from vouchers where org_id = ${order.org_id} and order_id = ${order.id}`) : undefined
+  return v ? Math.min(left, v.balance) : left
 }
 
 // ---- reading ----
@@ -449,7 +582,7 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
 export const ticketView = (t: TicketRow): TicketView => ({ code: t.code, label: t.label, admits: t.admits, access: t.access, visit_date: t.visit_date, visit_time: t.visit_time, status: t.status, used_at: t.used_at ? t.used_at.toISOString() : null })
 
 export const runSummary = (run: RunRow): OrderView['run'] => ({
-  slug: run.slug, name: run.name, short: run.short, tint: run.tint, art: run.art, duration_minutes: run.duration_minutes,
+  slug: run.slug, name: run.name, short: run.short, tint: run.tint, art: run.art, duration_minutes: run.duration_minutes, is_example: run.is_example,
   venue: { name: run.venue_name, city: run.city, region: run.region, country: run.country, address: run.address, timezone: run.timezone },
 })
 
@@ -468,23 +601,29 @@ async function mailOrder(db: Db, order: OrderRow, run: RunRow): Promise<MailOrde
 export async function orderView(db: Db, order: OrderRow, o: { now: Date; practice: boolean }): Promise<OrderView> {
   const run = await runById(db, order.org_id, order.run_id)
   const paidFor = order.status === 'paid' || order.status === 'refunded'
-  const [tickets, packages, voucher, payments] = await Promise.all([
+  const [tickets, packages, voucher, payments, mails] = await Promise.all([
     paidFor ? db.query<TicketRow>(sql`select * from tickets where order_id = ${order.id} order by created_at, id`) : [],
     paidFor ? db.query<{ id: string; label: L; prints: number; digital: boolean; qty: number; used: number }>(sql`select id, label, prints, digital, qty, used from entitlements where order_id = ${order.id} and status = 'active' order by created_at`) : [],
     paidFor && order.kind === 'voucher' ? db.one<any>(sql`select code, currency, initial, balance, status, recipient_name, recipient_email, message, design, expires_on from vouchers where order_id = ${order.id}`) : undefined,
     db.query<{ kind: 'charge' | 'refund'; provider: string; amount: number; created_at: Date }>(sql`select kind, provider, amount, created_at from payments where order_id = ${order.id} and status = 'succeeded' order by created_at`),
+    // one that is only kept, or was refused for good, reaches nobody
+    paidFor ? db.query<{ kind: string; to_email: string; goes: boolean }>(sql`select kind, to_email, status = 'sent' or (status = 'outbox' and send_after is not null) as goes
+      from emails where org_id = ${order.org_id} and order_id = ${order.id} and kind in ('confirmation', 'voucher_receipt', 'voucher') order by created_at desc`) : [],
   ])
-  const until = moveUntil(order, run)
+  /** whether the last of these emails to that address goes out */
+  const goes = (to: string | null | undefined, ...kinds: string[]) => mails.find(m => m.to_email === to && kinds.includes(m.kind))?.goes ?? false
+  const over = paidFor && worthNothing(order, o.practice)
+  const until = over ? null : moveUntil(order, run)
   const canMove = !!until && o.now <= until && tickets.some(t => t.status === 'valid') && !tickets.some(t => t.status === 'used')
   return {
     number: order.number, token: order.token, kind: order.kind, status: order.status, channel: order.channel, locale: order.locale, currency: order.currency,
     buyer: { name: order.buyer_name, email: order.buyer_email }, run: runSummary(run),
     access: order.access, visit_date: order.visit_date, visit_time: order.visit_time, pricing: order.pricing, paid: order.paid, refunded: order.refunded,
     hold_expires_at: order.status === 'pending' && order.hold_expires_at ? order.hold_expires_at.toISOString() : null,
-    created_at: order.created_at.toISOString(), paid_at: order.paid_at ? order.paid_at.toISOString() : null,
-    tickets: asBought(order, tickets).map(ticketView), packages, voucher: voucher ?? null,
+    now: o.now.toISOString(), created_at: order.created_at.toISOString(), paid_at: order.paid_at ? order.paid_at.toISOString() : null,
+    tickets: asBought(order, tickets).map(ticketView), packages, voucher: voucher ? { ...voucher, mailed: goes(voucher.recipient_email, 'voucher') } : null,
     payments: payments.map(p => ({ kind: p.kind, provider: p.provider, amount: p.amount, at: p.created_at.toISOString() })),
-    can_move: canMove, move_until: until ? until.toISOString() : null, practice: o.practice,
+    mailed: goes(order.buyer_email, 'confirmation', 'voucher_receipt'), can_move: canMove, move_until: until ? until.toISOString() : null, practice: o.practice || (paidFor && order.practice), practice_over: over,
   }
 }
 
@@ -505,5 +644,5 @@ export async function resendConfirmation(db: Db, order: OrderRow, o: Acting, ema
   if (email) { await db.run(sql`update orders set buyer_email = ${email.toLowerCase()} where id = ${order.id}`); order = { ...order, buyer_email: email.toLowerCase() } }
   if (!order.buyer_email) throw bad('no_email', 'there is no email address on this order')
   const run = await runById(db, order.org_id, order.run_id)
-  await queueEmail(db, order.org_id, { ...orderConfirmation(await mailOrder(db, order, run), o.baseUrl, o.practice), order_id: order.id })
+  await queueEmail(db, order.org_id, { ...orderConfirmation(await mailOrder(db, order, run), o.baseUrl, o.practice || order.practice), order_id: order.id })
 }

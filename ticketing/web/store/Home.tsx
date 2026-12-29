@@ -4,8 +4,8 @@ import { api } from '../lib/api'
 import { useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link } from '../lib/router'
-import { Badge, Failed, Icon, Loading, Segmented, Select } from '../ui/kit'
-import { Fact, FromPrice, Message, Picture, RunDates, tint, useErrorText, useTitle } from './parts'
+import { Badge, Failed, Icon, Segmented, Select } from '../ui/kit'
+import { Example, Fact, FromPrice, Loading, Message, mixed, Picture, RunDates, tint, Title, useErrorText, useTitle } from './parts'
 
 type Show = 'all' | 'open' | 'soon'
 
@@ -30,6 +30,7 @@ export default function Home() {
   const feature = all[0]
   const shown = all.filter(r => (show === 'all' || r.state === show) && (!country || r.venue.country === country))
   const anySoon = all.some(r => r.state === 'soon')
+  const letters = mixed(all)
 
   return (
     <>
@@ -37,11 +38,12 @@ export default function Home() {
         <div className="store-hero-pic"><Picture src={feature.art.hero} tall={feature.art.tall} eager /></div>
         <div className="wrap store-hero-in">
           <span className="eyebrow">{feature.state === 'soon' ? t('home.soonIn', { city: feature.venue.city }) : t('home.nowIn', { city: feature.venue.city })}</span>
-          <h1>{feature.name}</h1>
+          <Title>{feature.name}</Title>
           <p className="store-hero-tag">{tl(feature.tagline)}</p>
+          <Example run={feature} />
           <div className="row wrapping" style={{ gap: 14 }}>
             <Link to={`/e/${feature.slug}`} className="btn primary big">{t('home.getTickets')}</Link>
-            <FromPrice run={feature} className="store-hero-price" />
+            <FromPrice run={feature} letters={letters} className="store-hero-price" />
           </div>
         </div>
       </section>
@@ -63,7 +65,7 @@ export default function Home() {
           </div>
         </div>
         {shown.length ? (
-          <div className="store-grid">{shown.map(r => <RunTile key={r.slug} run={r} />)}</div>
+          <div className="store-grid">{shown.map(r => <RunTile key={r.slug} run={r} letters={letters} />)}</div>
         ) : (
           <p className="muted store-empty">{t('home.nothingHere')}</p>
         )}
@@ -101,7 +103,7 @@ export default function Home() {
   )
 }
 
-export function RunTile({ run }: { run: RunCard }) {
+export function RunTile({ run, letters }: { run: RunCard; letters: boolean }) {
   const { t, tl, date } = useI18n()
   return (
     <Link to={`/e/${run.slug}`} className="store-tile" style={tint(run.tint)}>
@@ -117,7 +119,8 @@ export function RunTile({ run }: { run: RunCard }) {
           <Fact icon="calendar"><RunDates run={run} /></Fact>
         </div>
         <div className="store-tile-foot">
-          <FromPrice run={run} className="strong" />
+          <FromPrice run={run} letters={letters} className="strong" />
+          {run.is_example ? <Badge line>{t('run.example')}</Badge> : null}
           <span className="store-tile-go" aria-hidden="true"><Icon name="arrow-right" size={18} /></span>
         </div>
       </div>

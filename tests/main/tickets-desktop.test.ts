@@ -219,9 +219,10 @@ describe('what the screens can ask for', () => {
       expect(await h[CH.ticketsLookup](' https://tickets.example.com/t/ABCD ')).toEqual({ order, packages: [pack] })
       expect(await h[CH.ticketsRedeem]('ent_1', 'A012')).toEqual({ redemptionId: 'red_1', package: { ...pack, used: 1, remaining: 0 } })
       expect(await h[CH.ticketsUnredeem]('red_1')).toEqual({ package: pack })
-      expect(calls.map(c => [c.url.replace('https://tickets.example.com', ''), c.auth, c.body])).toEqual([
+      const requestId = expect.any(String) // the booth's own id for each press (see tickets-client.test.ts)
+      expect(calls.map(c => [c.url.replace('https://tickets.example.com', ''), c.auth, c.body && JSON.parse(c.body)])).toEqual([
         ['/api/booth/ping', `Bearer ${KEY}`, undefined], ['/api/booth/ping', `Bearer ${KEY}`, undefined], ['/api/booth/ping', `Bearer ${KEY}`, undefined],
-        ['/api/booth/lookup', `Bearer ${KEY}`, '{"code":"ABCD"}'], ['/api/booth/redeem', `Bearer ${KEY}`, '{"entitlementId":"ent_1","reference":"A012"}'], ['/api/booth/unredeem', `Bearer ${KEY}`, '{"redemptionId":"red_1"}']
+        ['/api/booth/lookup', `Bearer ${KEY}`, { code: 'ABCD' }], ['/api/booth/redeem', `Bearer ${KEY}`, { entitlementId: 'ent_1', reference: 'A012', requestId }], ['/api/booth/unredeem', `Bearer ${KEY}`, { redemptionId: 'red_1', requestId }]
       ])
     } finally { sv.stopCleanup() }
   })

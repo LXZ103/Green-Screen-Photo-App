@@ -4,7 +4,7 @@ import type { AdminExhibition, ExhibitionInput } from '../../../shared/api-admin
 import { currencyDigits } from '../../../shared/money'
 import { api, ApiFailure, qs } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
-import { Link, navigate } from '../../lib/router'
+import { Link, matchPath, navigate } from '../../lib/router'
 import { Button, Field, Note, TextArea, TextInput, useToast } from '../../ui/kit'
 import { Both, BothList, emptyL, Empty, MainButton, NumberField, Page, Problem, SaveBar, Section, SpanishNote, Switch, useForm, Waiting, wholeFrom, type Errors } from '../parts/parts'
 import { money, moneyFrom, moneyText, plural } from '../parts/words'
@@ -12,10 +12,10 @@ import type { AdminPageProps } from '../types'
 
 /** /admin/exhibitions is the list · /admin/exhibitions/new a new one · /admin/exhibitions/<id> one exhibition */
 export default function Exhibitions({ rest }: AdminPageProps) {
-  const [first] = rest.split('/').filter(Boolean)
+  const first = matchPath('/:first/*', rest)?.first
   if (!first) return <ExhibitionList />
   if (first === 'new') return <Page crumb={{ to: '/admin/exhibitions', label: 'exhibitions' }} title="new exhibition" sub="what it is called and what the store says about it. where and when it is shown is a run."><ExhibitionForm existing={null} /></Page>
-  return <Existing key={first} id={decodeURIComponent(first)} />
+  return <Existing key={first} id={first} />
 }
 
 function ExhibitionList() {

@@ -5,6 +5,8 @@ import { dayYear, money, provider, time } from './words'
 
 const isChange = (v: unknown): v is { from: unknown; to: unknown } => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 2 && 'from' in v && 'to' in v
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+/** what the server calls a run, an order or a ticket. It says nothing to a person, and the name or number stands beside it */
+const isInnerId = (v: unknown): boolean => typeof v === 'string' && /^[a-z]{3}_[a-z0-9]{20}$/.test(v)
 const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{2}:\d{2}$/.test(v)
 
 /** amounts the log keeps in the smallest unit of a currency */
@@ -22,6 +24,11 @@ function plain(v: unknown): string {
   return typeof v === 'object' ? JSON.stringify(v) : String(v)
 }
 
+/** what an entry keeps for the server alone: a refund that is sent twice is known by what was asked the first time, and gets the same answer */
+const NOT_FOR_READING: Record<string, string[]> = {
+  'refund.made': ['order_id', 'asked', 'answer'], 'sale.made': ['order_id', 'change', 'asked'], 'voucher.issued': ['tx'], 'voucher.adjusted': ['tx'],
+}
+
 /** "order.refunded" → "order refunded" */
 export const actionWords = (action: string): string => action.replace(/[._]/g, ' ')
 
@@ -29,7 +36,7 @@ export const actionWords = (action: string): string => action.replace(/[._]/g, '
  * The facts kept with an entry, in words: money as money (when the currency is known), dates and times as people say them, yes and no.
  * "skip" leaves out what the page around it already says.
  */
-export function Detail({ detail, currency, skip }: { detail: unknown; currency?: string | null; skip?: string[] }) {
+export function Detail({ action, detail, currency, skip = [] }: { action: string; detail: unknown; currency?: string | null; skip?: string[] }) {
   if (detail === null || detail === undefined) return null
   if (typeof detail !== 'object' || Array.isArray(detail)) return <span className="bo-detail">{plain(detail)}</span>
   const all = detail as Record<string, unknown>
@@ -45,7 +52,8 @@ export function Detail({ detail, currency, skip }: { detail: unknown; currency?:
   }
   // the currency is left out only where the amounts beside it already say it ("$12"); on its own it is a fact like any other
   const priced = Object.entries(all).some(([key, v]) => (MONEY.has(key) || key === 'value') && (typeof v === 'number' || isChange(v)))
-  const entries = Object.entries(all).filter(([key]) => !skip?.includes(key) && !(key === 'currency' && cur && priced))
+  const out = [...skip, ...(NOT_FOR_READING[action] ?? [])]
+  const entries = Object.entries(all).filter(([key, v]) => !out.includes(key) && !isInnerId(v) && !(key === 'currency' && cur && priced))
   // the database hands the facts back in its own order: "from" reads better before "to"
   const from = entries.findIndex(([key]) => key === 'from'), to = entries.findIndex(([key]) => key === 'to')
   if (from > to && to >= 0) entries.splice(to, 0, ...entries.splice(from, 1))

@@ -2,7 +2,7 @@ import { sql, type Db } from '../db/index'
 import { hashPassword, newSessionToken, sha256, verifyPassword } from '../lib/crypto'
 import { newDeviceToken, newId } from '../lib/ids'
 import { bad, cookie, parseCookies, unauthorized, type Ctx, type Device, type Role, type StaffUser } from '../lib/http'
-import { EXAMPLE_OWNER_PASSWORD, type Config } from '../config'
+import { EXAMPLE_OWNER_PASSWORD, PASSWORD_LENGTH, type Config } from '../config'
 
 export const SESSION_COOKIE = 'is_session'
 
@@ -25,6 +25,8 @@ export async function deviceFromRequest(db: Db, req: Request): Promise<Device | 
 
 /** checks an email and password. The answer is the same whether the email or the password was wrong. */
 export async function signIn(c: Ctx, email: string, password: string): Promise<StaffUser> {
+  // the example password is printed in the repository: whatever account still has it, it opens nothing from anywhere but the server's own computer
+  if (password === EXAMPLE_OWNER_PASSWORD && !c.local) throw unauthorized('that is the example password: it only works on the computer the server runs on')
   const row = await c.db.one<StaffUser & { password_hash: string; active: boolean }>(sql`select id, org_id, email, name, role, password_hash, active from staff where email = ${email}`)
   // check a password even when there is no such account, so the time taken says nothing
   const ok = await verifyPassword(password, row?.password_hash ?? 'scrypt$16384$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
@@ -46,7 +48,8 @@ export async function signOut(c: Ctx): Promise<void> {
 }
 
 export function checkPassword(password: string): void {
-  if (password.length < 10) throw bad('weak_password', 'use at least 10 characters', { password: 'use at least 10 characters' })
+  const why = password.length < PASSWORD_LENGTH ? `use at least ${PASSWORD_LENGTH} characters` : password === EXAMPLE_OWNER_PASSWORD ? 'that is the example password, which anyone can look up: choose one of your own' : ''
+  if (why) throw bad('weak_password', why, { password: why })
 }
 
 export async function createStaff(db: Db, orgId: string, input: { email: string; name: string; role: Role; password: string }): Promise<string> {
@@ -64,11 +67,20 @@ export async function createDevice(db: Db, orgId: string, input: { kind: 'booth'
   return { id, token }
 }
 
-/** staff who can still sign in with the password from .env.example, which anyone can look up */
+/**
+ * Staff who still have the password from .env.example, which anyone can look up. Every account is looked at. Checking one password takes
+ * a moment on purpose, so the ones found to be fine are remembered (by a print of what is stored): a function on Vercel asks at every start.
+ */
 export async function staffWithExamplePassword(db: Db): Promise<string[]> {
-  const rows = await db.query<{ email: string; password_hash: string }>(sql`select email, password_hash from staff where active order by created_at, id limit 25`)
-  const found: string[] = []
-  for (const r of rows) if (await verifyPassword(EXAMPLE_OWNER_PASSWORD, r.password_hash)) found.push(r.email)
+  const rows = await db.query<{ email: string; password_hash: string }>(sql`select email, password_hash from staff where active order by created_at, id`)
+  const known = (await db.one<{ value: string[] }>(sql`select value from meta where key = 'own_passwords'`))?.value ?? []
+  const found: string[] = [], fine: string[] = []
+  for (const r of rows) {
+    const print = sha256(r.password_hash).slice(0, 24)
+    if (!known.includes(print) && await verifyPassword(EXAMPLE_OWNER_PASSWORD, r.password_hash)) found.push(r.email)
+    else fine.push(print)
+  }
+  if (fine.some(p => !known.includes(p))) await db.run(sql`insert into meta (key, value) values ('own_passwords', ${sql.json(fine)}) on conflict (key) do update set value = excluded.value`)
   return found
 }
 

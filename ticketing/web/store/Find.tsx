@@ -3,7 +3,7 @@ import { api } from '../lib/api'
 import { useAction } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Button, Field, Note, TextInput } from '../ui/kit'
-import { focusFirstProblem, isEmail, Message, useErrorText, useTitle } from './parts'
+import { focusFirstProblem, isEmail, Message, Title, useErrorText, useTitle } from './parts'
 
 /** lost the email? we send the links again. The page never says whether an address has bookings. */
 export default function Find() {
@@ -31,7 +31,7 @@ export default function Find() {
   return (
     <div className="narrow store-form-page">
       <div className="stack" style={{ gap: 8 }}>
-        <h1>{t('find.title')}</h1>
+        <Title>{t('find.title')}</Title>
         <p className="muted">{t('find.text')}</p>
       </div>
       <form className="stack" style={{ gap: 16 }} noValidate onSubmit={e => { e.preventDefault(); void send.run() }}>

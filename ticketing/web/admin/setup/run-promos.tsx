@@ -9,8 +9,10 @@ import { useItems } from './items'
 
 interface Fields { code: string; label: L; kind: PromoInput['kind']; percent: string; amount: string; max_uses: string; starts_on: string; ends_on: string; scope: PromoInput['scope']; active: boolean }
 const blank = (): Fields => ({ code: '', label: { en: '', es: '' }, kind: 'percent', percent: '10', amount: '', max_uses: '', starts_on: '', ends_on: '', scope: 'run', active: true })
-const from = (p: AdminPromo, currency: string): Fields => ({
-  code: p.code, label: p.label, kind: p.kind, percent: p.kind === 'percent' ? String(p.value) : '10', amount: p.kind === 'amount' ? moneyText(p.value, currency) : '',
+/** an amount off in another currency than this run's takes nothing off here: it shows as off, and an amount saved here would be a different one */
+const foreign = (p: AdminPromo, run: AdminRun): boolean => !!p.currency && p.currency !== run.currency
+const from = (p: AdminPromo, run: AdminRun): Fields => ({
+  code: p.code, label: p.label, kind: p.kind, percent: p.kind === 'percent' ? String(p.value) : '10', amount: p.kind === 'amount' && !foreign(p, run) ? moneyText(p.value, run.currency) : '',
   max_uses: p.max_uses == null ? '' : String(p.max_uses), starts_on: p.starts_on ?? '', ends_on: p.ends_on ?? '', scope: p.scope, active: p.active,
 })
 const whenWords = (p: AdminPromo): string => (p.starts_on && p.ends_on ? `${day(p.starts_on)} to ${day(p.ends_on)}` : p.starts_on ? `from ${day(p.starts_on)}` : p.ends_on ? `until ${day(p.ends_on)}` : 'any time')
@@ -33,10 +35,10 @@ export default function RunPromos({ run }: { run: AdminRun }) {
               {rows.map(p => (
                 <tr key={p.id} className={p.active ? '' : 'bo-off'}>
                   <td><div className="bo-two-line"><span className="mono strong">{p.code}</span><small>{p.label.en}</small></div></td>
-                  <td><div className="bo-two-line"><span className="strong num">{p.kind === 'percent' ? `${p.value}%` : money(p.value, run.currency, run.country)}</span><small>{p.scope === 'all' ? 'every run' : 'this run'}</small></div></td>
+                  <td><div className="bo-two-line"><span className="strong num">{p.kind === 'percent' ? `${p.value}%` : foreign(p, run) ? money(p.value, p.currency!) : money(p.value, run.currency, run.country)}</span><small>{p.scope === 'all' ? 'every run' : 'this run'}{foreign(p, run) ? <> · off here, where prices are in <span className="keep">{run.currency}</span></> : null}</small></div></td>
                   <td className="bo-wide-only">{whenWords(p)}</td>
                   <td className="right num bo-nowrap">{p.used}{p.max_uses != null ? ` of ${p.max_uses}` : ''}</td>
-                  <td><Switch on={p.active} disabled={items.busy === p.id} label={<span className="sr">{p.code} on</span>} onChange={active => items.change(p, { active })} /></td>
+                  <td><Switch on={p.active} disabled={items.busy === p.id || foreign(p, run)} label={<span className="sr">{p.code} on</span>} onChange={active => items.change(p, { active })} /></td>
                   <td className="right"><Button size="small" icon="edit" onClick={() => setEditing(p)}>edit</Button></td>
                 </tr>
               ))}
@@ -55,7 +57,7 @@ function PromoDialog({ run, editing, onClose, onSaved }: { run: AdminRun; editin
   const form = useForm()
   const toast = useToast()
   const existing = editing && editing !== 'new' ? editing : null
-  useEffect(() => { if (editing) { setF(existing ? from(existing, run.currency) : blank()); form.clear() } }, [editing])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (editing) { setF(existing ? from(existing, run) : blank()); form.clear() } }, [editing])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = () => form.run(async (problems, check) => {
     if (!f.code.trim()) problems.code = 'needed'
@@ -93,7 +95,7 @@ function PromoDialog({ run, editing, onClose, onSaved }: { run: AdminRun; editin
         </div>
         {f.kind === 'percent'
           ? <NumberField label="how much" unit="%" value={f.percent} onChange={percent => set({ percent })} error={form.say('value')} hint="of the tickets in the order" />
-          : <MoneyField label="how much" currency={run.currency} value={f.amount} onChange={amount => set({ amount })} error={form.say('value')} hint="off the order, at most the price of its tickets" />}
+          : <MoneyField label="how much" currency={run.currency} value={f.amount} onChange={amount => set({ amount })} error={form.say('value')} hint={existing && foreign(existing, run) ? `now ${money(existing.value, existing.currency!)}. type the amount in ${run.currency} that it takes off here.` : 'off the order, at most the price of its tickets'} />}
         <Field label="first day it works" error={form.say('starts_on')} hint="empty: straight away"><TextInput type="date" value={f.starts_on} max={f.ends_on || undefined} onChange={e => set({ starts_on: e.target.value })} /></Field>
         <Field label="last day it works" error={form.say('ends_on')} hint="empty: no end"><TextInput type="date" value={f.ends_on} min={f.starts_on || undefined} onChange={e => set({ ends_on: e.target.value })} /></Field>
         <NumberField label="most uses" unit="orders" placeholder="no limit" value={f.max_uses} onChange={max_uses => set({ max_uses })} error={form.say('max_uses')}

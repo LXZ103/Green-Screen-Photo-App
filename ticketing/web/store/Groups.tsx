@@ -4,12 +4,12 @@ import { api, ApiFailure } from '../lib/api'
 import { useAction, useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, useQuery } from '../lib/router'
-import { Button, Failed, Field, Icon, Loading, Note, TextArea, TextInput } from '../ui/kit'
-import { BackLink, fieldProblem, focusFirstProblem, isEmail, Message, tint, useErrorText, useTitle } from './parts'
+import { Button, Failed, Field, Icon, Note, TextArea, TextInput } from '../ui/kit'
+import { BackLink, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, Num, tint, Title, useErrorText, useProblem, useTitle } from './parts'
 
 /** a school or a group asks about a visit: staff answer with a price and a time, nothing is charged here */
 export default function Groups({ slug }: { slug: string }) {
-  const { t, tl, money, locale, suggest } = useI18n()
+  const { t, tx, tl, money, locale, suggest } = useI18n()
   const errorText = useErrorText()
   const query = useQuery()
   const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
@@ -50,6 +50,7 @@ export default function Groups({ slug }: { slug: string }) {
       throw e
     }
   })
+  useProblem(send.error)
 
   if (load.error && !run) {
     if (load.error.status === 404) return <Message icon="search" title={t('missing.exhibition')}><Link to="/" className="btn">{t('missing.home')}</Link></Message>
@@ -74,8 +75,9 @@ export default function Groups({ slug }: { slug: string }) {
     <div className="narrow store-form-page" style={tint(run.tint)}>
       <BackLink to={`/e/${run.slug}`}>{run.short}</BackLink>
       <div className="stack" style={{ gap: 8 }}>
-        <h1>{t('groups.title')}</h1>
+        <Title>{t('groups.title')}</Title>
         <p className="muted">{t('groups.text')}</p>
+        <Example run={run} />
       </div>
       <form className="stack" style={{ gap: 18 }} noValidate onSubmit={e => { e.preventDefault(); void send.run() }}>
         <div className="store-ways" role="radiogroup" aria-label={t('groups.programme')}>
@@ -85,7 +87,7 @@ export default function Groups({ slug }: { slug: string }) {
               <span className="stack grow" style={{ gap: 2 }}>
                 <span className="strong">{tl(p.name)}</span>
                 <span className="store-way-text small">{tl(p.description)}</span>
-                <span className="store-way-text small">{t('show.groupTerms', { price: m(p.price_per_head), min: p.min_size })}</span>
+                <span className="store-way-text small">{tx('show.groupTerms', { price: <Num>{m(p.price_per_head)}</Num>, min: p.min_size })}</span>
               </span>
             </button>
           ))}

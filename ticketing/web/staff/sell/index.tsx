@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Access, Pricing, PromoProblem } from '../../../shared/api'
 import type { BoxOfficeDay, SaleDone, SaleTender, StaffQuoteInput } from '../../../shared/api-staff'
 import { clock, longDate } from '../../../shared/format'
-import { parseMoney } from '../../../shared/money'
+import { parseMoney, plainMoney } from '../../../shared/money'
 import { api, ApiFailure } from '../../lib/api'
 import { useAction } from '../../lib/hooks'
+import { sendOnce } from '../../lib/once'
 import { atLeast } from '../../lib/session'
 import { Badge, Button, Failed, Field, Loading, Note, Segmented, Stepper, TextArea, TextInput } from '../../ui/kit'
 import type { StaffAreaProps } from '../types'
@@ -20,10 +21,9 @@ type Mode = 'tickets' | 'extras' | 'voucher'
 const KINDS: Record<Access, string> = { timed: 'timed entry', day: 'any time that day', open: 'any open day' }
 const PROMO: Record<PromoProblem, string> = {
   unknown: 'that code is not one of ours.', not_yet: 'that code does not work yet.', ended: 'that code has ended.', used_up: 'that code has been used up.',
-  other_exhibition: 'that code is for another exhibition.', no_tickets: 'codes only take money off tickets.',
+  other_exhibition: 'that code does not work at this exhibition.', no_tickets: 'codes only take money off tickets.',
 }
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const newKey = (): string => { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map(b => b.toString(16).padStart(2, '0')).join('') }
 
 /**
  * The sums behind the total in one line, for the bar that stays at the bottom of the screen in portrait:
@@ -91,7 +91,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
   const [vouchers, setVouchers] = useState<string[]>([])
   const [gone, setGone] = useState<string | null>(null)
   const [done, setDone] = useState<SaleDone | null>(null)
-  const attempt = useRef({ json: '', key: '' })
+  const [once] = useState(sendOnce)
 
   const kinds = (['timed', 'day', 'open'] as Access[]).filter(a => d.tickets.some(t => t.access === a) && (a === 'timed' || (a === 'day' ? !!d.day.day : !!d.day.open)))
   const kind: Access = access && kinds.includes(access) ? access : kinds[0] ?? 'timed'
@@ -132,6 +132,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
   const slot = kind === 'timed' ? d.day.slots.find(s => s.time === time) ?? null : null
   const pool = !tickets.length ? null : kind === 'timed' ? slot : kind === 'day' ? d.day.day : d.day.open
   const places = q.quote?.pricing.places ?? 0
+  const amountBad = !!amountText.trim() && !amount
   const emailBad = !!email.trim() && !EMAIL.test(email.trim())
   const toEmailBad = !!toEmail.trim() && !EMAIL.test(toEmail.trim())
   /** why payment cannot be taken yet; '' while the price is being worked out, null when it can */
@@ -141,7 +142,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
     : stale ? ''
     : tickets.length && kind !== 'open' && !d.day.hours.length ? 'the doors are closed that day: choose another date'
     : tickets.length && kind === 'timed' && !time ? 'choose an entry time'
-    : pool && (pool.state === 'past' || pool.state === 'closed') ? (kind === 'timed' ? 'that entry time cannot be booked: choose another' : kind === 'day' ? 'day tickets cannot be booked for that day: choose another date' : 'open tickets are not on sale right now')
+    : pool && (pool.state === 'past' || pool.state === 'closed') ? (kind === 'timed' ? 'that entry time cannot be booked: choose another' : kind === 'day' ? 'day tickets cannot be booked for that day: choose another date' : pool.state === 'past' ? 'this exhibition has ended' : 'open tickets are not on sale right now')
     : q.error ? q.error.message
     : !q.fresh ? ''
     : pool && pool.left < places ? `${pool.left <= 0 ? 'no places' : 'only ' + plural(pool.left, 'place')} left ${kind === 'timed' ? 'at ' + clock(time!, 'en') : kind === 'day' ? 'that day' : ''}: choose ${kind === 'timed' ? 'another time' : kind === 'day' ? 'another date' : 'fewer tickets'}${pool.left > 0 && kind !== 'open' ? ' or fewer tickets' : ''}`
@@ -159,17 +160,14 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
     const body = mode === 'voucher'
       ? { run_id: run.id, amount: amount!, buyer, recipient_name: toName.trim() || undefined, recipient_email: toEmail.trim() || undefined, message: message.trim() || undefined, tenders }
       : { ...items(true), buyer, tenders, expect_total: q.quote!.pricing.total }
-    // the same sale sent again (a second press, a lost answer) carries the same key, so it is only ever sold once
-    const json = JSON.stringify(body)
-    if (attempt.current.json !== json) attempt.current = { json, key: newKey() }
     try {
-      const sold = await api.post<SaleDone>(mode === 'voucher' ? '/api/staff/voucher-sales' : '/api/staff/sales', { ...body, key: attempt.current.key })
+      const sold = await once(key => api.post<SaleDone>(mode === 'voucher' ? '/api/staff/voucher-sales' : '/api/staff/sales', { ...body, key }))
       setDone(sold); setStage('done'); window.scrollTo(0, 0)
     } catch (e) {
       if (e instanceof ApiFailure && ['sold_out', 'past', 'closed', 'no_such_time', 'time_needed'].includes(e.code)) {
         // the places went while the guest was paying: back to choosing a time, with everything else as it was
         if (kind === 'timed') setTime(null)
-        setGone(`${e.code === 'sold_out' ? 'those places have just gone' : e.message}. ${kind === 'timed' ? 'choose another time' : kind === 'day' ? 'choose another date' : 'choose fewer tickets'}: the rest of the sale is still here.`)
+        setGone(`${e.code === 'sold_out' ? 'those places have just gone' : e.message}. ${kind === 'timed' ? 'choose another time' : kind === 'day' ? 'choose another date' : e.code === 'past' ? 'choose something else' : 'choose fewer tickets'}: the rest of the sale is still here.`)
         setStage('build'); reload(); window.scrollTo(0, 0)
         return
       }
@@ -204,7 +202,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
     return (
       <div className="staff-bo staff-sell">
         <Bar title="sell tickets" short={run.short} onBack={onExit} />
-        <Done done={done} money={money} today={d.run.today} onNext={onNext} />
+        <Done done={done} money={money} mail={me.mail} today={d.run.today} onNext={onNext} />
       </div>
     )
   }
@@ -247,11 +245,11 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
               {kinds.length ? (
                 <div style={stale ? { opacity: .4, pointerEvents: 'none' } : undefined} aria-busy={stale || undefined}>
                   {kind === 'open' ? (
-                    <p className="muted">good for one visit on any day the doors are open, until {longDate(d.run.ends_on, 'en')}. {d.day.open ? <span className="strong">{d.day.open.left <= 0 ? 'none left.' : `${d.day.open.left} left.`}</span> : null}</p>
+                    <p className="muted">good for one visit on any day the doors are open, until {longDate(d.run.ends_on, 'en')}. {d.day.open ? <span className="strong">{d.day.open.state === 'past' ? 'this exhibition has ended.' : d.day.open.left <= 0 ? 'none left.' : `${d.day.open.left} left.`}</span> : null}</p>
                   ) : !d.day.hours.length ? (
                     <p className="muted">the doors are closed on {longDate(d.day.date, 'en')}. choose another date.</p>
                   ) : kind === 'day' ? (
-                    <p className="muted">a day ticket gets in at any time on {longDate(d.day.date, 'en')}. {d.day.day ? <span className="strong">{d.day.day.state === 'past' ? 'last entry has passed.' : d.day.day.left <= 0 ? 'none left.' : `${d.day.day.left} left.`}</span> : null}</p>
+                    <p className="muted">a day ticket gets in at any time on {longDate(d.day.date, 'en')}. {d.day.day ? <span className="strong">{d.day.day.state === 'past' ? (today ? 'the doors have closed for today.' : 'that day has passed.') : d.day.day.left <= 0 ? 'none left.' : `${d.day.day.left} left.`}</span> : null}</p>
                   ) : d.day.slots.every(s => s.state === 'past') ? (
                     <p className="muted">{today ? 'the last entry for today has gone.' : 'that day has passed.'} choose another date.</p>
                   ) : (
@@ -315,18 +313,19 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
                     <span className="strong num">{money(a)}</span>
                   </button>
                 ))}
-                <label className={`staff-bo-otherdate ${amountText ? 'on' : ''}`}>
+                <label className={`staff-bo-otherdate ${amountText && !amountBad ? 'on' : ''}`}>
                   <span className="small">another amount</span>
-                  <input className="input" inputMode="decimal" autoComplete="off" value={amountText} onChange={e => { setAmountText(e.target.value); const n = parseMoney(e.target.value, d.run.currency); setAmount(n && n > 0 ? n : null) }} />
+                  <TextInput inputMode="decimal" autoComplete="off" value={amountText} bad={amountBad} onChange={e => { setAmountText(e.target.value); const n = parseMoney(e.target.value, d.run.currency); setAmount(n && n > 0 ? n : null) }} />
                 </label>
               </div>
+              {amountBad ? <p className="small staff-bo-problem" role="status">that amount cannot be read: type it like {plainMoney(d.voucher.amounts[0] ?? 2500, d.run.currency)}</p> : null}
             </section>
           ) : null}
 
           <section className="card pad stack">
             <h2 className="staff-bo-h">{mode === 'voucher' ? 'who is buying it' : 'guest'} <span className="small faint" style={{ fontWeight: 400 }}>· optional</span></h2>
             <div className="staff-sell-two">
-              <Field label="email" hint={mode === 'voucher' ? 'the receipt goes here, and the voucher too unless it is sent to someone else.' : mode === 'extras' ? 'the receipt is emailed here.' : 'the tickets are emailed here.'} error={emailBad ? 'that does not look like an email address' : undefined}>
+              <Field label="email" hint={!me.mail ? `emails are kept, not sent: print the ${mode === 'voucher' ? 'voucher' : mode === 'extras' ? 'receipt' : 'tickets'} for the guest.` : mode === 'voucher' ? 'the receipt goes here, and the voucher too unless it is sent to someone else.' : mode === 'extras' ? 'the receipt is emailed here.' : 'the tickets are emailed here.'} error={emailBad ? 'that does not look like an email address' : undefined}>
                 <TextInput type="email" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false} value={email} bad={emailBad} onChange={e => setEmail(e.target.value)} />
               </Field>
               <Field label="name"><TextInput autoComplete="off" value={name} maxLength={120} onChange={e => setName(e.target.value)} /></Field>
@@ -337,7 +336,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
             <section className="card pad stack">
               <h2 className="staff-bo-h">who is it for <span className="small faint" style={{ fontWeight: 400 }}>· optional</span></h2>
               <div className="staff-sell-two">
-                <Field label="their email" hint="the voucher is emailed straight to them." error={toEmailBad ? 'that does not look like an email address' : undefined}>
+                <Field label="their email" hint={!me.mail ? 'emails are kept, not sent: print the voucher instead.' : me.practice ? 'in practice mode only the buyer gets emails: print the voucher instead.' : 'the voucher is emailed straight to them.'} error={toEmailBad ? 'that does not look like an email address' : undefined}>
                   <TextInput type="email" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false} value={toEmail} bad={toEmailBad} onChange={e => setToEmail(e.target.value)} />
                 </Field>
                 <Field label="their name"><TextInput autoComplete="off" value={toName} maxLength={120} onChange={e => setToName(e.target.value)} /></Field>

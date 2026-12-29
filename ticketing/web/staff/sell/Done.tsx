@@ -1,17 +1,19 @@
 import type { SaleDone } from '../../../shared/api-staff'
+import { mailWords } from '../../lib/mail'
 import { Button, Icon, Note, Qr } from '../../ui/kit'
 import { en, OrderPrint, orderLink, ticketLink, wayWords, whenWords, type Money } from './parts'
 
 /** the sale went through: the tickets as QR codes, what to hand back, and one button for the next guest */
-export function Done({ done, money, today, onNext }: { done: SaleDone; money: Money; today: string; onNext: () => void }) {
+export function Done({ done, money, mail, today, onNext }: { done: SaleDone; money: Money; mail: boolean; today: string; onNext: () => void }) {
   const o = done.order, v = o.view
   const charges = o.payments.filter(p => p.kind === 'charge')
-  const sentTo = (kind: string) => o.emails.find(m => m.kind === kind)?.to
-  const mails = [
-    sentTo('confirmation') ? [v.kind === 'photos' ? 'receipt emailed to' : 'tickets emailed to', sentTo('confirmation')!] : null,
-    sentTo('voucher') ? ['voucher emailed to', sentTo('voucher')!] : null,
-    sentTo('voucher_receipt') ? ['receipt emailed to', sentTo('voucher_receipt')!] : null,
-  ].filter((m): m is string[] => !!m)
+  /** what was written to whom, and what has become of it */
+  const mails = [{ kind: 'confirmation', what: v.kind === 'photos' ? 'receipt' : 'tickets' }, { kind: 'voucher', what: 'voucher' }, { kind: 'voucher_receipt', what: 'receipt' }].flatMap(({ kind, what }) => {
+    const m = o.emails.find(e => e.kind === kind)
+    return m ? [{ kind, what, to: m.to, now: mailWords(m, mail, o.run.timezone) }] : []
+  })
+  /** the guest has nothing in their inbox to show at the door */
+  const paper = v.kind !== 'photos' && !mails.some(m => m.kind !== 'voucher_receipt' && m.now === 'sent')
   const live = o.tickets.filter(t => t.status !== 'void')
   return (
     <>
@@ -20,12 +22,12 @@ export function Done({ done, money, today, onNext }: { done: SaleDone; money: Mo
           <div className="staff-sell-done-mark"><Icon name="check" size={32} /></div>
           <div className="grow stack" style={{ gap: 4 }}>
             <h2>{done.repeat ? 'already sold' : 'sold'} · order <span className="mono">{v.number}</span></h2>
-            <p className="muted">
-              <span className="num">{money(v.pricing.total)}</span>
+            <p className="muted num">
+              {money(v.pricing.total)}
               {charges.length ? <> · {charges.map(p => `${charges.length > 1 ? money(p.amount) + ' ' : ''}${wayWords(p.provider)}`).join(' + ')}</> : null}
             </p>
-            {mails.map(([words, to]) => <p key={words + to} className="row" style={{ gap: 8 }}><Icon name="mail" size={18} /><span>{words} <span className="keep strong">{to}</span></span></p>)}
-            {!mails.length && v.kind !== 'photos' ? <p className="small muted">no email given: print {v.kind === 'voucher' ? 'the voucher' : 'the tickets'}, or let the guest take a picture of {v.kind === 'voucher' ? 'the code' : 'the codes'}.</p> : null}
+            {mails.map(m => <p key={m.kind} className="row" style={{ gap: 8 }}><Icon name="mail" size={18} /><span>{m.what} {m.now === 'sent' ? 'emailed to' : 'for'} <span className="keep strong">{m.to}</span>{m.now === 'sent' ? '' : `: ${m.now}`}</span></p>)}
+            {paper ? <p className="small muted">{mails.length ? '' : 'no email given: '}print {v.kind === 'voucher' ? 'the voucher' : 'the tickets'}, or let the guest take a picture of {v.kind === 'voucher' ? 'the code' : 'the codes'}.</p> : null}
           </div>
           <div className="staff-sell-done-actions">
             <Button icon="print" onClick={() => window.print()}>print</Button>

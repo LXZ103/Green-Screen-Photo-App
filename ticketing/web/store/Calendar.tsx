@@ -67,7 +67,7 @@ export function MonthCalendar({ slug, access, country, from, until, value, onPic
               {d.state === 'low' ? <i className="store-dot warn" /> : null}
             </button>
           )
-        }) : cal.error ? null : <div className="store-cal-wait"><Spinner /></div>}
+        }) : cal.error ? null : <div className="store-cal-wait"><Spinner label={t('common.loading')} /></div>}
       </div>
       {cal.error ? <Note tone="bad">{errorText(cal.error)} <button type="button" className="link" onClick={cal.reload}>{t('common.tryAgain')}</button></Note> : null}
       <div className="store-cal-key faint tiny">
@@ -77,6 +77,9 @@ export function MonthCalendar({ slug, access, country, from, until, value, onPic
     </div>
   )
 }
+
+/** why a day has no day tickets to choose: it is closed, its last entry has gone, or they are sold out */
+export const dayOver = (day: DayView): Key => !day.hours.length || day.day?.state === 'closed' ? 'book.closedDay' : day.day?.state === 'past' ? 'book.noTimesLeft' : 'book.dayGone'
 
 /** the entry times of one day, grouped by the part of the day. need = how many places the guest wants. */
 export function SlotPicker({ day, value, onPick, need = 1 }: { day: DayView; value: string | null; onPick: (time: string) => void; need?: number }) {
@@ -116,5 +119,5 @@ export function DayWait({ error, retry }: { error: Error | null; retry: () => vo
   const { t } = useI18n()
   const errorText = useErrorText()
   if (error) return <Note tone="bad">{errorText(error)} <Button size="small" onClick={retry}>{t('common.tryAgain')}</Button></Note>
-  return <div className="store-cal-wait"><Spinner /></div>
+  return <div className="store-cal-wait"><Spinner label={t('common.loading')} /></div>
 }

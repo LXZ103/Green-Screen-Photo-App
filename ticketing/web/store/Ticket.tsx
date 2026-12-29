@@ -3,9 +3,9 @@ import { api } from '../lib/api'
 import { useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link } from '../lib/router'
-import { Failed, Loading, Wordmark } from '../ui/kit'
+import { Failed, Note, Wordmark } from '../ui/kit'
 import { Pass } from './Order'
-import { Message, useErrorText, useTitle } from './parts'
+import { Example, Loading, Message, useErrorText, useTitle } from './parts'
 
 /** what a ticket's QR code opens: the ticket itself, big enough to scan, and nothing else to press */
 export default function Ticket({ code }: { code: string }) {
@@ -18,12 +18,14 @@ export default function Ticket({ code }: { code: string }) {
     return <Failed error={new Error(errorText(load.error))} retry={load.reload} label={t('common.tryAgain')} />
   }
   if (!load.data) return <Loading />
-  const { ticket, run, order_number } = load.data
+  const { ticket, run, order_number, practice_over } = load.data
   return (
     <div className="store-ticket">
       <Link to="/" aria-label={t('nav.home')} className="no-print"><Wordmark size={20} /></Link>
+      {practice_over ? <Note tone="warn">{t('closed.practiceText')}</Note> : null}
       <Pass ticket={ticket} run={run} />
-      {ticket.status === 'valid' ? <p className="faint small center-text no-print">{t('ticket.bright')}</p> : null}
+      <Example run={run} />
+      {ticket.status === 'valid' && !practice_over ? <p className="faint small center-text no-print">{t('ticket.bright')}</p> : null}
       {order_number ? <p className="faint tiny center-text">{t('paid.order')} <span className="mono">{order_number}</span></p> : null}
     </div>
   )

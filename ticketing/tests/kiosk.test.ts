@@ -5,6 +5,7 @@ import { runBySlug } from '../server/domain/catalog'
 import { buildQuote } from '../server/domain/orders'
 import type { Role } from '../server/lib/http'
 import { seedOne } from '../server/db/seed/index'
+import { offerFor, rightNow } from '../web/kiosk/today'
 import { FIXTURE, makeWorld, type World } from './helpers'
 
 let w: World
@@ -123,6 +124,32 @@ describe('a kiosk asking about itself', () => {
     const me = await screen(kiosk.token)('GET', '/api/kiosk/me')
     expect(me.status).toBe(200)
     expect(me.data.run).toBeNull()
+  })
+})
+
+describe('what the kiosk\'s own panel tells staff about right now', () => {
+  /** worked out from the same offer the welcome screen shows guests, at a moment of the venue's day (the test hall is on UTC) */
+  async function at(token: string, iso: string): Promise<string> {
+    w.setNow(iso)
+    const kiosk = screen(token)
+    const { run: rules } = (await kiosk('GET', '/api/kiosk/me')).data
+    const run = (await kiosk('GET', `/api/runs/${w.slug}`)).data
+    const day = (await kiosk('GET', `/api/runs/${w.slug}/day?date=${run.today}`)).data
+    return rightNow(offerFor(run, day, rules, Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16)), 1).nothing)
+  }
+
+  it('says it sells tickets only while there is something to sell', async () => {
+    const { token } = await makeKiosk()
+    expect(await at(token, '2027-03-10T12:00:00Z')).toBe('selling tickets for today')
+    expect(await at(token, '2027-03-10T17:45:00Z')).toBe('nothing to sell: last entry for today has passed')
+    expect(await at(token, '2027-03-14T12:00:00Z')).toBe('nothing to sell: the exhibition is closed today')   // a Sunday
+  })
+
+  it('gives the reason when the kiosk is closed altogether', () => {
+    expect(rightNow('run')).toBe('closed: its exhibition is not on sale')
+    expect(rightNow('card')).toBe('closed: card payments are not connected yet')
+    expect(rightNow('trouble')).toBe('cannot reach the server')
+    expect(rightNow(null)).toBe('selling tickets for today')
   })
 })
 

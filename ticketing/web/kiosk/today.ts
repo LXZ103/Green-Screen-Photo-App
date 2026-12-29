@@ -9,6 +9,24 @@ import { lastEntryOf, minutesOf, timeOf } from './time'
 export type Choice = { access: 'timed'; time: string } | { access: 'day' } | { access: 'open' }
 
 export type Nothing = 'paused' | 'soon' | 'ended' | 'closed' | 'last' | 'soldout' | 'nothing'
+/** why a kiosk is not in guest mode at all: its key was switched off, its exhibition was taken off sale, or there is no way to take a card */
+export type Closed = 'key' | 'run' | 'card'
+
+const NOW: Record<'trouble' | Closed | Nothing, string> = {
+  trouble: 'cannot reach the server',
+  key: 'closed: its key has been switched off',
+  run: 'closed: its exhibition is not on sale',
+  card: 'closed: card payments are not connected yet',
+  paused: 'nothing to sell: tickets are not on sale right now',
+  soon: 'nothing to sell: the exhibition has not opened yet',
+  ended: 'nothing to sell: the exhibition has ended',
+  closed: 'nothing to sell: the exhibition is closed today',
+  last: 'nothing to sell: last entry for today has passed',
+  soldout: 'nothing to sell: today is sold out',
+  nothing: 'nothing to sell: there are no more tickets for today',
+}
+/** what staff read on the kiosk's own panel about what it is doing right now; it has to agree with what guests read on the welcome screen (words.ts) */
+export const rightNow = (why: keyof typeof NOW | null): string => (why ? NOW[why] : 'selling tickets for today')
 
 export interface Offer {
   /** today's entry times that have not ended, soonest first */
@@ -79,8 +97,8 @@ export function leftFor(choice: Choice, offer: Offer): number {
   return slot && buyable(slot.state) ? slot.left : 0
 }
 
-/** the most tickets one kiosk order can hold (the server's rule for kiosks) */
-export const MOST_TICKETS = 20
+/** the most people one order can be for, as in the store. A family ticket counts as many as it lets in. */
+export const MOST_PEOPLE = 20
 /** the most of one extra in an order */
 export const MOST_EXTRAS = 20
 

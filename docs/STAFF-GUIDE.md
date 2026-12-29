@@ -140,12 +140,12 @@ Choose **tickets** on the home screen. It opens in a window of its own and the p
 Once an admin has saved the tickets address and this booth's key, the staff screen has a **ticket** button at the top.
 
 1. Tap the guest's photo in the list.
-2. Press **K** (or **ticket**). Scan the ticket with the hand scanner, or type the ticket code, the order number or the photo pass code and press **Enter**.
+2. Scan the ticket with the hand scanner: the panel opens by itself. Without a scanner press **K** (or **ticket**), type the ticket code, the order number or the photo pass code, and press **Enter**.
 3. The panel shows who bought it, their email, the exhibition and the visit, how many tickets, and each **prepaid photo package** with how many are left. A package sold at the box office shows up the same way.
 4. **use for A014** takes one from the package and marks the photo as prepaid. The copies are set to what the package includes. Wrong photo? Press **undo** in the same panel and the package gets it back.
 5. **send this photo to…** (when sharing is set up for your venue) puts the email from the order into *give it to the guest*, so nobody types an address. Ask the guest, tick the box and press send, as with any other email.
 
-If tickets says no (none left, no ticket with that code, the order was refunded, no connection), nothing changes on the photo and the message says why. A retake keeps its prepaid mark; a second backdrop made with **make another** is a new photo and is not prepaid. Deleting a prepaid photo does not give the package back: press **undo** first if the guest should keep it.
+If tickets says no (none left, no ticket with that code, the order was refunded, the order was only practice, no connection), nothing changes on the photo and the message says why. After "no connection" just press it again: the package is never used twice for one press. A retake keeps its prepaid mark; a second backdrop made with **make another** is a new photo and is not prepaid. Deleting a prepaid photo does not give the package back: press **undo** first if the guest should keep it.
 
 ### setting it up (admin)
 

@@ -1,7 +1,9 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import type { AdminEmailList } from '../../../shared/api-admin'
 import { clock, longDate, mediumDate, moment, shortDate } from '../../../shared/format'
-import { currencyDigits, formatMoney, parseMoney, plainMoney } from '../../../shared/money'
-import type { ApiFailure } from '../../lib/api'
+import { formatMoney, parseMoney, plainMoney } from '../../../shared/money'
+import { api, qs, type ApiFailure } from '../../lib/api'
+import { mailWords } from '../../lib/mail'
 import { Link } from '../../lib/router'
 import { Failed, Field, Icon, Loading, TextInput, type IconName } from '../../ui/kit'
 import { ADMIN_PAGES } from '../pages'
@@ -24,6 +26,14 @@ const hereZone: string = (() => { try { return Intl.DateTimeFormat().resolvedOpt
 export const atHere = (iso: string): string => moment(iso, hereZone, 'en')
 /** the same for a list, where room is short: "15 Jan, 14:30", with the year only when it is not this one */
 export const atHereShort = (iso: string): string => { const all = atHere(iso), year = ` ${new Date().getFullYear()},`; return all.includes(year) ? all.replace(year, ',') : all }
+/** what became of the email just written to somebody: an answer about a group or a voucher does not say, the list of emails does */
+export async function mailed(to: string): Promise<string> {
+  try {
+    const { rows } = await api.get<AdminEmailList>(`/api/admin/emails${qs({ to })}`)   // the newest comes first
+    const m = rows.find(r => r.to_email.toLowerCase() === to.toLowerCase())!
+    return m.status === 'sent' ? `emailed to ${to}` : `email to ${to}: ${mailWords(m, true, hereZone)}`
+  } catch { return 'look under emails whether it was sent' }
+}
 export const plural = (n: number, one: string, many = one + 's'): string => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 export const people = (n: number): string => plural(n, 'person', 'people')
 export const count = (n: number): string => n.toLocaleString('en')
@@ -106,7 +116,7 @@ export function Kpis({ items }: { items: { label: string; value: string; lead?: 
   const longest = (lead: boolean) => Math.max(1, ...items.filter(k => !!k.lead === lead).map(k => k.value.length))
   return (
     <div className="admin-ops-kpis" style={{ '--cols': items.length > 5 ? 4 : items.length } as CSSProperties}>
-      {items.map(k => <div key={k.label} className={`admin-kpi ${k.lead ? 'lead' : ''}`} style={{ '--len': longest(!!k.lead) } as CSSProperties}><span className="value">{k.value}</span><span className="label">{k.label}</span></div>)}
+      {items.map(k => <div key={k.label} className={`admin-kpi ${k.lead ? 'lead' : ''}`} style={{ '--len': longest(!!k.lead) } as CSSProperties}><span className="value num">{k.value}</span><span className="label">{k.label}</span></div>)}
     </div>
   )
 }
@@ -157,9 +167,6 @@ export function moneyFrom(text: string, currency: string): { amount: number; pro
   if (!text.trim()) return { problem: 'needed' }
   const amount = parseMoney(text, currency)
   if (amount === null) return { problem: `use an amount like ${plainMoney(1250, currency)}` }
-  const digits = currencyDigits(currency)
-  const typed = text.trim().replace(',', '.').split('.')[1]?.length ?? 0
-  if (typed > digits) return { problem: digits ? `${currency} has ${digits} decimal places` : `${currency} has no decimal places` }
   return { amount }
 }
 export function MoneyField({ label, hint, error, value, onChange, currency, autoFocus }: { label: ReactNode; hint?: ReactNode; error?: string; value: string; onChange: (v: string) => void; currency: string; autoFocus?: boolean }) {

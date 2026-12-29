@@ -1,19 +1,22 @@
 import { useCallback, useState } from 'react'
-import type { AuditEntry, StaffOrder, StaffRun } from '../../../shared/api-staff'
+import type { AuditEntry, Me, StaffOrder, StaffRun } from '../../../shared/api-staff'
 import { clock, longDate, mediumDate } from '../../../shared/format'
 import { api } from '../../lib/api'
+import { onlyPractice } from '../../lib/booking'
 import { useLoad } from '../../lib/hooks'
-import { Badge, Button, Failed, Loading, Qr, useToast } from '../../ui/kit'
+import { mailWords } from '../../lib/mail'
+import { sendOnce } from '../../lib/once'
+import { Badge, Button, Failed, Loading, Note, Qr, ToastText, useToast } from '../../ui/kit'
 import { at, Bar, channelWords, en, moneyFor, OrderPrint, orderLink, statusOf, Totals, wayWords, type Money } from '../sell/parts'
 import { AddNote, Move, Refund, Resend } from './actions'
 
 const MAILS: Record<string, string> = { confirmation: 'confirmation', moved: 'booking moved', refund: 'refund', voucher: 'the gift voucher', voucher_receipt: 'voucher receipt' }
-const MAIL_STATUS: Record<string, string> = { sent: 'sent', outbox: 'waiting to go', failed: 'did not go' }
 
 /** everything about one order, and what can be done with it: send again, move, refund, add a note */
-export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack: () => void }) {
-  const order = useLoad(() => api.get<StaffOrder>(`/api/staff/orders/${id}`), [id])
+export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: string; onBack: () => void }) {
+  const order = useLoad(() => api.get<StaffOrder>(`/api/staff/orders/${encodeURIComponent(id)}`), [id])
   const [sheet, setSheet] = useState<'resend' | 'move' | 'refund' | 'note' | null>(null)
+  const [once] = useState(sendOnce)   // kept here and not in the sheet: a refund whose answer got lost stays the same refund when the sheet is opened again
   const say = useToast()
   const close = useCallback(() => setSheet(null), [])
   const o = order.data
@@ -44,11 +47,11 @@ export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack:
             <div className="row wrapping" style={{ gap: 10 }}>
               <h2 className="mono staff-orders-number">{v.number}</h2>
               <Badge tone={st.tone}>{st.words}</Badge>
-              {v.practice ? <Badge line>practice</Badge> : null}
+              {v.practice ? <Badge line>{v.practice_over ? 'only practice' : 'practice'}</Badge> : null}
             </div>
             <div className="staff-orders-money">
               <strong className="num">{money(v.pricing.total)}</strong>
-              {v.refunded > 0 ? <span className="small muted">{money(v.refunded)} refunded{o.refundable > 0 ? ` · ${money(o.refundable)} left` : ''}</span> : null}
+              {v.refunded > 0 ? <span className="small muted num">{money(v.refunded)} refunded{o.refundable > 0 ? ` · ${money(o.refundable)} left` : ''}</span> : null}
             </div>
           </div>
           <dl className="staff-bo-kv">
@@ -64,12 +67,13 @@ export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack:
             <dt>bought</dt>
             <dd>{at(v.created_at, tz)} · {channelWords(v.channel)}{o.sold_by ? ` · ${o.sold_by}` : ''}</dd>
           </dl>
+          {v.practice_over ? <Note tone="warn">{onlyPractice(v.kind)}</Note> : null}
           <div className="staff-orders-actions">
             {o.can.resend ? <Button icon="mail" onClick={() => setSheet('resend')}>send again</Button> : null}
             {o.can.move ? <Button icon="calendar" onClick={() => setSheet('move')}>move</Button> : null}
             {o.can.refund || o.can.refund_needs_manager ? <Button icon="undo" disabled={!o.can.refund} onClick={() => setSheet('refund')}>refund</Button> : null}
             <Button icon="edit" onClick={() => setSheet('note')}>add a note</Button>
-            {v.status === 'paid' ? <Button icon="print" onClick={() => window.print()}>print</Button> : null}
+            {v.status === 'paid' && !v.practice_over ? <Button icon="print" onClick={() => window.print()}>print</Button> : null}
           </div>
           {o.can.refund_needs_manager ? <p className="small muted">refunds need a manager: ask one to sign in on this tablet.</p> : null}
         </section>
@@ -114,7 +118,7 @@ export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack:
                 <h2 className="staff-bo-h">gift voucher</h2>
                 <dl className="staff-bo-kv">
                   <dt>code</dt><dd className="mono strong">{v.voucher.code}</dd>
-                  <dt>left on it</dt><dd><span className="num strong">{money(v.voucher.balance)}</span> <span className="muted">of {money(v.voucher.initial)}</span>{v.voucher.status === 'void' ? <span className="muted"> · switched off</span> : null}</dd>
+                  <dt>left on it</dt><dd><span className="num strong">{money(v.voucher.balance)}</span> <span className="muted num">of {money(v.voucher.initial)}</span>{v.voucher.status === 'void' ? <span className="muted"> · switched off</span> : null}</dd>
                   {v.voucher.recipient_name || v.voucher.recipient_email ? <><dt>for</dt><dd className="keep">{[v.voucher.recipient_name, v.voucher.recipient_email].filter(Boolean).join(' · ')}</dd></> : null}
                   {v.voucher.message ? <><dt>message</dt><dd className="keep">{v.voucher.message}</dd></> : null}
                   {v.voucher.expires_on ? <><dt>good until</dt><dd>{mediumDate(v.voucher.expires_on, 'en')}</dd></> : null}
@@ -138,7 +142,7 @@ export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack:
                       <div className="grow">
                         <div className="strong">{p.kind === 'refund' ? 'refund' : 'paid'} · {wayWords(p.provider)}{p.status === 'failed' ? ' · did not go through' : ''}</div>
                         <div className="small muted">{at(p.at, tz)}{p.by ? ` · ${p.by}` : ''}</div>
-                        {p.tendered !== null && p.change !== null ? <div className="small muted">handed over {money(p.tendered)} · change {money(p.change)}</div> : null}
+                        {p.tendered !== null && p.change !== null ? <div className="small muted num">handed over {money(p.tendered)} · change {money(p.change)}</div> : null}
                         {p.reference ? <div className="small muted">{p.provider === 'comp' ? <span className="keep">“{p.reference}”</span> : <>{p.provider === 'voucher' ? 'voucher ' : 'reference '}<span className="mono">{p.reference}</span></>}</div> : null}
                         {p.reason ? <div className="small muted keep">“{p.reason}”</div> : null}
                       </div>
@@ -166,7 +170,7 @@ export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack:
                     <li key={m.id}>
                       <div className="grow">
                         <div><span className="strong">{MAILS[m.kind] ?? m.kind.replace(/_/g, ' ')}</span> to <span className="keep">{m.to}</span></div>
-                        <div className="small muted">{at(m.at, tz)} · {MAIL_STATUS[m.status] ?? m.status}{m.error ? ` · ${m.error}` : ''}</div>
+                        <div className="small muted">{at(m.at, tz)} · {mailWords(m, me.mail, tz)}{m.error ? ` · ${m.error}` : ''}</div>
                       </div>
                     </li>
                   ))}
@@ -178,7 +182,7 @@ export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack:
               <section className="card pad stack">
                 <h2 className="staff-bo-h">what happened</h2>
                 <ul className="staff-orders-rows">
-                  {o.audit.map(a => <li key={a.id}><div className="grow"><div>{happened(a, money)}</div><div className="small muted">{at(a.at, tz)} · {a.actor}</div></div></li>)}
+                  {o.audit.map(a => <li key={a.id}><div className="grow"><div><ToastText text={happened(a, money)} /></div><div className="small muted">{at(a.at, tz)} · {a.actor}</div></div></li>)}
                 </ul>
               </section>
             ) : null}
@@ -186,9 +190,10 @@ export function Detail({ run, id, onBack }: { run: StaffRun; id: string; onBack:
         </div>
       </main>
 
-      {sheet === 'resend' ? <Resend order={o} onDone={done} onClose={close} /> : null}
-      {sheet === 'move' ? <Move order={o} onDone={done} onClose={close} /> : null}
-      {sheet === 'refund' ? <Refund order={o} money={money} onDone={done} onClose={close} /> : null}
+      {sheet === 'resend' ? <Resend order={o} mail={me.mail} onDone={done} onClose={close} /> : null}
+      {sheet === 'move' ? <Move order={o} mail={me.mail} onDone={done} onClose={close} /> : null}
+      {/* closed without an answer, the money may have gone back all the same: look at the order again */}
+      {sheet === 'refund' ? <Refund order={o} money={money} mail={me.mail} once={once} onDone={done} onClose={() => { close(); order.reload() }} /> : null}
       {sheet === 'note' ? <AddNote order={o} onDone={done} onClose={close} /> : null}
       <OrderPrint order={o} money={money} />
     </div>

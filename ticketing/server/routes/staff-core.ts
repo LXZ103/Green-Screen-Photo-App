@@ -9,7 +9,7 @@ export const staffCoreRoutes: Route[] = [
     const runs = await allRuns(c.db, c.orgId)
     return runs.filter(r => r.status !== 'ended').map(r => ({
       id: r.id, slug: r.slug, name: r.name, short: r.short, tint: r.tint, venue: r.venue_name, city: r.city, country: r.country, currency: r.currency, timezone: r.timezone,
-      today: todayIn(r.timezone, c.now), state: runState(r, c.now), status: r.status, starts_on: r.starts_on, ends_on: r.ends_on,
+      today: todayIn(r.timezone, c.now), state: runState(r, c.now), status: r.status, starts_on: r.starts_on, ends_on: r.ends_on, is_example: r.is_example,
     })).filter(r => r.state !== 'ended')
   }),
 ]

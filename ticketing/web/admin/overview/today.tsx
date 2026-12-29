@@ -1,15 +1,18 @@
 import { useEffect, type CSSProperties } from 'react'
-import type { TodayRun, TodayView } from '../../../shared/api-admin'
+import type { AdminEmailList, TodayRun, TodayView } from '../../../shared/api-admin'
+import type { Me } from '../../../shared/api-staff'
 import { api, qs } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
+import { mailWords } from '../../lib/mail'
 import { Link, navigate } from '../../lib/router'
 import { Icon } from '../../ui/kit'
 import { OPS_PAGES } from '../ops/pages'
 import { Bar, MainButton, Page, Section, Waiting } from '../parts/parts'
-import { day, dayYear, hoursText, money, people, plural } from '../parts/words'
+import { day, dayYear, hereZone, hoursText, money, people, plural } from '../parts/words'
+import type { AdminPageProps } from '../types'
 
 /** what is happening today, run by run, and what is waiting for someone */
-export default function Today() {
+export default function Today({ me }: AdminPageProps) {
   const today = useLoad(() => api.get<TodayView>('/api/admin/today'), [])
   // the numbers move all day: ask again every minute, and whenever the page is looked at again
   useEffect(() => {
@@ -20,17 +23,17 @@ export default function Today() {
   }, [today.reload])
   return (
     <Page title="today" sub="every run on sale: who is booked, who has come in, and what has been taken">
-      <Waiting of={today}>{t => <Loaded view={t} />}</Waiting>
+      <Waiting of={today}>{t => <Loaded view={t} me={me} />}</Waiting>
     </Page>
   )
 }
 
-function Loaded({ view }: { view: TodayView }) {
+function Loaded({ view, me }: { view: TodayView; me: Me }) {
   const { runs, attention } = view
   if (!runs.length) {
     return (
       <>
-        <Attention view={view} />
+        <Attention view={view} me={me} />
         <div className="admin-empty stack" style={{ alignItems: 'center', gap: 14 }}>
           <p>{view.runs_total ? 'no run is on sale right now.' : 'nothing is set up yet. a run puts an exhibition on sale at a venue.'}</p>
           {view.runs_total ? <Link className="btn" to="/admin/runs">see the runs</Link> : <MainButton onClick={() => navigate('/admin/runs/new')}>set up a run</MainButton>}
@@ -54,17 +57,17 @@ function Loaded({ view }: { view: TodayView }) {
         <div className="admin-kpi"><span className="value">{booked}</span><span className="label">people booked for today</span></div>
         <div className="admin-kpi"><span className="value">{admitted}</span><span className="label">let in so far</span></div>
         <div className="admin-kpi"><span className="value">{runs.length}</span><span className="label">{runs.length === 1 ? 'run' : 'runs'} on sale</span></div>
-        {one ? <div className="admin-kpi"><span className="value bo-nowrap">{money(one[1].amount, one[0], one[1].country)}</span><span className="label">taken today</span></div> : null}
+        {one ? <div className="admin-kpi"><span className="value bo-nowrap keep">{money(one[1].amount, one[0], one[1].country)}</span><span className="label">taken today</span></div> : null}
       </div>
       {one ? null : (
         <div className="bo-card" style={{ gap: 12 }}>
           <span className="small muted">taken today, in each currency</span>
           {moved.length
-            ? <ul className="bo-taken">{moved.map(([currency, v]) => <li key={currency}><b className="num">{money(v.amount, currency, v.country)}</b><small>{currency}</small></li>)}</ul>
+            ? <ul className="bo-taken">{moved.map(([currency, v]) => <li key={currency}><b className="num keep">{money(v.amount, currency, v.country)}</b><small>{currency}</small></li>)}</ul>
             : <span className="faint small">nothing has been taken or refunded yet today</span>}
         </div>
       )}
-      {waiting ? <Attention view={view} /> : null}
+      {waiting ? <Attention view={view} me={me} /> : null}
       <Section title="runs on sale" hint="today is each venue's own today. money taken is what was paid today less what was refunded today; gift vouchers spent and free tickets are not money.">
         <div className="bo-runs">{runs.map(r => <RunCard key={r.id} run={r} />)}</div>
       </Section>
@@ -72,7 +75,24 @@ function Loaded({ view }: { view: TodayView }) {
   )
 }
 
-function Attention({ view }: { view: TodayView }) {
+/** the emails that were refused, with the reason and the next try of the newest one: when the service itself refuses, it is the same for all of them */
+function Refused({ view, me }: { view: TodayView; me: Me }) {
+  const n = view.attention.failed_emails
+  const path = `/emails${qs({ status: 'failed' })}`
+  const [newest] = useLoad(() => api.get<AdminEmailList>(`/api/admin${path}`), [view]).data?.rows ?? []
+  return (
+    <Link to={`/admin${path}`}>
+      <Icon name="mail" />
+      <span className="bo-two-line">
+        <span><b className="strong">{plural(n, 'email')}</b> {n === 1 ? 'was refused and has not gone out' : 'were refused and have not gone out'}</span>
+        {newest ? <small>{n > 1 ? 'the newest: ' : ''}{mailWords(newest, me.mail, hereZone)}{newest.error ? <> · <span className="keep">{newest.error}</span></> : null}</small> : null}
+      </span>
+      <Icon name="chevron-right" size={18} />
+    </Link>
+  )
+}
+
+function Attention({ view, me }: { view: TodayView; me: Me }) {
   const a = view.attention
   if (!a.group_requests && !a.failed_emails && !a.ending.length) return null
   // groups are looked after on someone else's page: link to it only when it exists
@@ -84,9 +104,7 @@ function Attention({ view }: { view: TodayView }) {
         {a.group_requests ? (groups
           ? <Link to={`/admin/${groups.path}`}><Icon name="users" />{groupWords}<Icon name="chevron-right" size={18} /></Link>
           : <a aria-disabled="true" style={{ cursor: 'default' }}><Icon name="users" />{groupWords}</a>) : null}
-        {a.failed_emails ? (
-          <Link to={`/admin/emails${qs({ status: 'failed' })}`}><Icon name="mail" /><span><b className="strong">{plural(a.failed_emails, 'email')}</b> could not be sent</span><Icon name="chevron-right" size={18} /></Link>
-        ) : null}
+        {a.failed_emails ? <Refused view={view} me={me} /> : null}
         {a.ending.map(e => (
           <Link key={e.id} to={`/admin/runs/${e.id}`}>
             <Icon name="calendar" />
@@ -108,7 +126,7 @@ function RunCard({ run: r }: { run: TodayRun }) {
     <article className="bo-run">
       <div className="bo-two-line">
         <h3><Link to={`/admin/runs/${r.id}`} style={{ textDecoration: 'none' }}>{r.short}</Link></h3>
-        <small>{r.venue}, {r.city}</small>
+        <small>{r.venue}, {r.city}{r.is_example ? ' · example' : ''}</small>
         <small>{day(r.today)} · {r.state === 'soon' ? `opens ${day(r.starts_on)}` : r.state === 'ended' ? `ended ${day(r.ends_on)}` : r.hours.length ? `open ${hoursText(r.hours)}` : 'closed today'}</small>
       </div>
       <div className="stack" style={{ gap: 8 }}>
@@ -121,7 +139,7 @@ function RunCard({ run: r }: { run: TodayRun }) {
       <div className="bo-run-nums">
         <div><span className="n">{r.admitted}</span><span className="l">let in so far</span></div>
         <div><span className="n">{open ? Math.max(0, r.capacity - r.booked) : '—'}</span><span className="l">places left today</span></div>
-        <div><span className="n" title={fmt(r.taken)}>{fmt(r.taken)}</span><span className="l">taken today</span></div>
+        <div><span className="n keep" title={fmt(r.taken)}>{fmt(r.taken)}</span><span className="l">taken today</span></div>
       </div>
       <div className="stack" style={{ gap: 8 }}>
         <span className="tiny faint">people booked, the next seven days</span>

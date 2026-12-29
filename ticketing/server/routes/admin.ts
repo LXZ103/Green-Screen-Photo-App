@@ -12,8 +12,8 @@ import {
 import { actorOf, audit } from '../domain/audit'
 import { checkPassword, createDevice, createStaff, SESSION_COOKIE } from '../domain/auth'
 import { dayView, runById } from '../domain/catalog'
-import { flushEmails, queueEmail } from '../domain/emails'
-import { moveOrder, orderById, resendConfirmation } from '../domain/orders'
+import { flushEmails, queueEmail, REFUSED } from '../domain/emails'
+import { countedOrders, countedTickets, moveOrder, orderById, resendConfirmation } from '../domain/orders'
 import { hashPassword, sha256 } from '../lib/crypto'
 import { bad, conflict, notFound, parseCookies, ROLE_LEVEL, route, z, zId, zTime, type Ctx, type Role, type Route } from '../lib/http'
 import { newId, tidyCode } from '../lib/ids'
@@ -186,28 +186,34 @@ const zPromo = z.object({
   if (v.starts_on && v.ends_on && v.ends_on < v.starts_on) ctx.addIssue({ code: 'custom', path: ['ends_on'], message: 'the last day cannot be before the first day' })
 })
 
+// "sold" leaves out what was only ordered in practice mode, once that is over
 const ticketTypes = (c: Ctx, runId: string, id?: string) => c.db.query<AdminTicketType>(sql`
-  select t.id, t.run_id, t.code, t.name, t.description, t.access, t.price, t.weekend_price, t.peak_price, t.admits, t.online, t.active, t.sort, t.includes,
-    (select count(*)::int from tickets k where k.ticket_type_id = t.id and k.status <> 'void') as sold
-  from ticket_types t where t.org_id = ${c.orgId} and t.run_id = ${runId} ${id ? sql`and t.id = ${id}` : sql``} order by t.sort, t.price desc, t.id`)
+  select y.id, y.run_id, y.code, y.name, y.description, y.access, y.price, y.weekend_price, y.peak_price, y.admits, y.online, y.active, y.sort, y.includes,
+    (select count(*)::int from tickets t where t.ticket_type_id = y.id and t.status <> 'void' ${countedTickets(c.config.practice)}) as sold
+  from ticket_types y where y.org_id = ${c.orgId} and y.run_id = ${runId} ${id ? sql`and y.id = ${id}` : sql``} order by y.sort, y.price desc, y.id`)
 const addons = (c: Ctx, runId: string, id?: string) => c.db.query<AdminAddon>(sql`
   select a.id, a.run_id, a.code, a.kind, a.name, a.description, a.price, a.photo, a.active, a.sort,
-    (select coalesce(sum(i.qty), 0)::int from order_items i join orders o on o.id = i.order_id where i.kind = 'addon' and i.ref_id = a.id and o.status in ('paid', 'refunded')) as sold
+    (select coalesce(sum(i.qty), 0)::int from order_items i join orders o on o.id = i.order_id
+      where i.kind = 'addon' and i.ref_id = a.id and o.status in ('paid', 'refunded') ${countedOrders(c.config.practice)}) as sold
   from addons a where a.org_id = ${c.orgId} and a.run_id = ${runId} ${id ? sql`and a.id = ${id}` : sql``} order by a.sort, a.price, a.id`)
 const programmes = (c: Ctx, runId: string, id?: string) => c.db.query<AdminProgramme>(sql`
   select p.id, p.run_id, p.code, p.kind, p.name, p.description, p.price_per_head, p.min_size, p.active,
     (select count(*)::int from group_bookings g where g.programme_id = p.id) as requests
   from programmes p where p.org_id = ${c.orgId} and p.run_id = ${runId} ${id ? sql`and p.id = ${id}` : sql``} order by p.kind desc, p.code`)
 
-interface PromoRow { id: string; run_id: string | null; code: string; label: L; kind: 'percent' | 'amount'; value: number; max_uses: number | null; used: number; starts_at: Date | null; ends_at: Date | null; active: boolean; created_at: Date }
-/** a code's first and last day, by the venue's own calendar */
-const promoView = (p: PromoRow, timezone: string): AdminPromo => ({
+interface PromoRow { id: string; run_id: string | null; code: string; label: L; kind: 'percent' | 'amount'; value: number; max_uses: number | null; used: number; starts_at: Date | null; ends_at: Date | null; active: boolean; created_at: Date; currency: string | null }
+/**
+ * A code's first and last day, by the venue's own calendar. An amount off is an amount in the currency it was typed in:
+ * a run priced in another one never takes it, so there it shows as off, until somebody saves it again for that run.
+ */
+const promoView = (p: PromoRow, run: { timezone: string; currency: string }): AdminPromo => ({
   id: p.id, run_id: p.run_id, code: p.code, label: p.label, kind: p.kind, value: p.value, max_uses: p.max_uses, used: p.used,
-  starts_on: p.starts_at ? utcToZoned(new Date(p.starts_at), timezone).date : null, ends_on: p.ends_at ? utcToZoned(new Date(new Date(p.ends_at).getTime() - 1), timezone).date : null,
-  scope: p.run_id ? 'run' : 'all', active: p.active, created_at: iso(p.created_at)!,
+  starts_on: p.starts_at ? utcToZoned(new Date(p.starts_at), run.timezone).date : null, ends_on: p.ends_at ? utcToZoned(new Date(new Date(p.ends_at).getTime() - 1), run.timezone).date : null,
+  scope: p.run_id ? 'run' : 'all', active: p.active && (p.currency ?? run.currency) === run.currency, created_at: iso(p.created_at)!,
+  currency: p.kind === 'amount' ? p.currency ?? run.currency : null,
 })
 const promos = (c: Ctx, runId: string, id?: string) => c.db.query<PromoRow>(sql`
-  select id, run_id, code, label, kind, value, max_uses, used, starts_at, ends_at, active, created_at
+  select id, run_id, code, label, kind, value, max_uses, used, starts_at, ends_at, active, created_at, currency
   from promo_codes where org_id = ${c.orgId} and (run_id = ${runId} or run_id is null) ${id ? sql`and id = ${id}` : sql``} order by active desc, created_at desc, code`)
 
 /** a code or address slug that something else in the same run already uses */
@@ -228,10 +234,12 @@ function refuseNoPool(run: { day_capacity: number | null; open_capacity: number 
   if (t.access === 'day' && run.day_capacity == null) throw wrong({ access: 'this run has no day tickets yet: set "day tickets a day" in the run\'s details first' })
   if (t.access === 'open' && run.open_capacity == null) throw wrong({ access: 'this run has no open tickets yet: set "open tickets for the whole run" in the run\'s details first' })
 }
-async function refusePromoClash(c: Ctx, run: { id: string; currency: string }, b: z.infer<typeof zPromo>, selfId: string | null): Promise<void> {
-  const taken = await c.db.one(sql`select 1 as x from promo_codes where org_id = ${c.orgId} and code = ${b.code} and id <> ${selfId ?? ''}`)
+async function refusePromoClash(c: Ctx, run: { id: string; currency: string }, b: z.infer<typeof zPromo>, self: PromoRow | null): Promise<void> {
+  const taken = await c.db.one(sql`select 1 as x from promo_codes where org_id = ${c.orgId} and code = ${b.code} and id <> ${self?.id ?? ''}`)
   if (taken) throw wrong({ code: 'that code is already in use, here or on another run: choose a different one' })
-  if (b.kind === 'amount' && b.scope === 'all') {
+  // one from before there was a second currency stays what it is, an amount off for every run in its own: it can still be changed and switched off
+  const already = self?.kind === 'amount' && !self.run_id && self.currency === run.currency
+  if (b.kind === 'amount' && b.scope === 'all' && !already) {
     const other = await c.db.one(sql`select 1 as x from runs r join venues v on v.id = r.venue_id where r.org_id = ${c.orgId} and v.currency <> ${run.currency} limit 1`)
     if (other) throw wrong({ scope: 'your runs use more than one currency, so an amount off has to belong to one run: choose "this run", or use a percentage' })
   }
@@ -254,9 +262,9 @@ const DEVICE = sql`select d.id, d.kind, d.name, d.token_hint as key_hint, d.run_
 type DeviceRow = Omit<AdminDevice, 'created_at' | 'last_seen_at'> & { created_at: Date; last_seen_at: Date | null }
 const deviceView = (d: DeviceRow): AdminDevice => ({ ...d, created_at: iso(d.created_at)!, last_seen_at: iso(d.last_seen_at) })
 
-const EMAIL = sql`m.id, m.to_email, m.subject, m.kind, m.status, m.error, m.order_id, o.number as order_number, m.created_at, m.sent_at`
-type EmailRow = Omit<AdminEmailRow, 'created_at' | 'sent_at'> & { created_at: Date; sent_at: Date | null }
-const emailView = <T extends EmailRow>(m: T) => ({ ...m, created_at: iso(m.created_at)!, sent_at: iso(m.sent_at) })
+const EMAIL = sql`m.id, m.to_email, m.subject, m.kind, m.status, m.error, m.order_id, o.number as order_number, m.created_at, m.sent_at, m.send_after`
+type EmailRow = Omit<AdminEmailRow, 'created_at' | 'sent_at' | 'send_after'> & { created_at: Date; sent_at: Date | null; send_after: Date | null }
+const emailView = <T extends EmailRow>(m: T) => ({ ...m, created_at: iso(m.created_at)!, sent_at: iso(m.sent_at), send_after: iso(m.send_after) })
 
 async function settings(c: Ctx): Promise<OrgSettings> {
   const org = await c.db.one<{ name: string; settings: { box_office_refunds?: boolean; support_email?: string | null } | null }>(sql`select name, settings from orgs where id = ${c.orgId}`)
@@ -266,16 +274,20 @@ async function settings(c: Ctx): Promise<OrgSettings> {
 
 const zReason = z.string('say why, for the record').trim().min(1, 'say why, for the record').max(300, 'at most 300 characters')
 const zTicketIds = z.array(zId, 'choose at least one ticket').min(1, 'choose at least one ticket').max(600, 'that is too many at once')
+/** money of a whole order, which can be far more than one price: as much as an order can hold. What was really paid is checked when it is given back. */
+const zOrderMoney = z.number('use an amount').int('use an amount').min(0, 'not below zero').max(2_147_483_647, 'that is too much')
 /** the three ways to refund. With "expect", the refund only goes through when it gives back exactly that much. */
 const refundShape = (reason: z.ZodType<string>) => z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('full'), reason, expect: zMoney.optional() }),
-  z.object({ mode: z.literal('tickets'), ticket_ids: zTicketIds, reason, expect: zMoney.optional() }),
-  z.object({ mode: z.literal('amount'), amount: zMoney.min(1, 'more than zero'), reason, expect: zMoney.optional() }),
+  z.object({ mode: z.literal('full'), reason, expect: zOrderMoney.optional() }),
+  z.object({ mode: z.literal('tickets'), ticket_ids: zTicketIds, reason, expect: zOrderMoney.optional() }),
+  z.object({ mode: z.literal('amount'), amount: zOrderMoney.min(1, 'more than zero'), reason, expect: zOrderMoney.optional() }),
 ], 'choose what to refund')
+/** made by the screen, so that a refund sent twice is one refund: the same as at the box office (routes/staff.ts) */
+const zKey = z.string().regex(/^[A-Za-z0-9_-]{8,80}$/, 'use 8 to 80 letters and numbers')
 
 export const adminRoutes: Route[] = [
   // ---- overview ----
-  route('GET', '/api/admin/today', 'manager', (c): Promise<TodayView> => todayView(c.db, c.orgId, c.now)),
+  route('GET', '/api/admin/today', 'manager', (c): Promise<TodayView> => todayView(c.db, c.orgId, c.now, c.config.practice)),
 
   // ---- orders ----
   route('GET', '/api/admin/orders', 'manager', (c): Promise<AdminOrderList> => {
@@ -285,9 +297,9 @@ export const adminRoutes: Route[] = [
       channel: z.enum(ORDER_CHANNELS as [typeof ORDER_CHANNELS[number], ...typeof ORDER_CHANNELS], 'choose one').optional(),
       visit_from: zDay.optional(), visit_to: zDay.optional(), bought_from: zDay.optional(), bought_to: zDay.optional(), page: zPage,
     }))
-    return listOrders(c.db, c.orgId, f, c.now)
+    return listOrders(c.db, c.orgId, f, c.now, c.config.practice)
   }),
-  route('GET', '/api/admin/orders/:id', 'manager', (c): Promise<AdminOrder> => orderDetail(c.db, c.orgId, c.params.id, c.now)),
+  route('GET', '/api/admin/orders/:id', 'manager', (c): Promise<AdminOrder> => orderDetail(c.db, c.orgId, c.params.id, c.now, c.config.practice)),
 
   route('POST', '/api/admin/orders/:id/resend', 'manager', async (c): Promise<AdminOrder> => {
     const { email } = await c.body(z.object({ email: zMail.optional() }))
@@ -297,7 +309,7 @@ export const adminRoutes: Route[] = [
       await audit(tx, actorOf(c), 'order.resent', 'order', order.id, { number: order.number, address_corrected: !!email && email !== (order.buyer_email ?? '').toLowerCase() })
     })
     await flushEmails(c.db, c.config)
-    return orderDetail(c.db, c.orgId, order.id, c.now)
+    return orderDetail(c.db, c.orgId, order.id, c.now, c.config.practice)
   }),
 
   route('GET', '/api/admin/orders/:id/move-options', 'manager', async (c): Promise<MoveOptions> => {
@@ -313,7 +325,7 @@ export const adminRoutes: Route[] = [
     const order = await orderById(c.db, c.orgId, c.params.id)
     await moveOrder(c.db, order.id, to, { ...acting(c), byStaff: true })
     await flushEmails(c.db, c.config)
-    return orderDetail(c.db, c.orgId, order.id, c.now)
+    return orderDetail(c.db, c.orgId, order.id, c.now, c.config.practice)
   }),
 
   route('POST', '/api/admin/orders/:id/refund-preview', 'manager', async (c): Promise<RefundPreview> => {
@@ -321,10 +333,10 @@ export const adminRoutes: Route[] = [
     return previewRefund(c.db, c.orgId, c.params.id, input as RefundInput, acting(c))
   }),
   route('POST', '/api/admin/orders/:id/refund', 'manager', async (c): Promise<{ refund: RefundPreview; order: AdminOrder }> => {
-    const { expect, ...input } = await c.body(refundShape(zReason))
-    const done = await refund(c.db, c.orgId, c.params.id, input as RefundInput, acting(c), expect)
+    const { expect, key, ...input } = await c.body(refundShape(zReason).and(z.object({ key: zKey.optional() })))
+    const done = await refund(c.db, c.orgId, c.params.id, input as RefundInput, { ...acting(c), key }, expect)
     await flushEmails(c.db, c.config)
-    return { refund: done, order: await orderDetail(c.db, c.orgId, c.params.id, c.now) }
+    return { refund: done, order: await orderDetail(c.db, c.orgId, c.params.id, c.now, c.config.practice) }
   }),
 
   route('POST', '/api/admin/orders/:id/notes', 'manager', async (c): Promise<AdminOrder> => {
@@ -334,7 +346,7 @@ export const adminRoutes: Route[] = [
       await addOrderNote(tx, c.orgId, order.id, note, c.staff!.name, c.now)
       await audit(tx, actorOf(c), 'order.note_added', 'order', order.id, { number: order.number, note })
     })
-    return orderDetail(c.db, c.orgId, order.id, c.now)
+    return orderDetail(c.db, c.orgId, order.id, c.now, c.config.practice)
   }),
 
   // ---- exhibitions ----
@@ -403,8 +415,8 @@ export const adminRoutes: Route[] = [
   }),
 
   // ---- runs ----
-  route('GET', '/api/admin/runs', 'manager', (c): Promise<AdminRunRow[]> => listRuns(c.db, c.orgId, c.now)),
-  route('GET', '/api/admin/runs/:id', 'manager', (c): Promise<AdminRun> => getRun(c.db, c.orgId, c.params.id, c.now)),
+  route('GET', '/api/admin/runs', 'manager', (c): Promise<AdminRunRow[]> => listRuns(c.db, c.orgId, c.now, c.config.practice)),
+  route('GET', '/api/admin/runs/:id', 'manager', (c): Promise<AdminRun> => getRun(c.db, c.orgId, c.params.id, c.now, c.config.practice)),
   route('POST', '/api/admin/runs', 'manager', async (c): Promise<AdminRun> => {
     const b = checkSchedule(await c.body(zRun))
     const { id } = await c.db.tx(async tx => {
@@ -412,7 +424,7 @@ export const adminRoutes: Route[] = [
       await audit(tx, actorOf(c), 'run.created', 'run', made.id, { slug: b.slug, status: b.status, starts_on: b.starts_on, ends_on: b.ends_on })
       return made
     })
-    return getRun(c.db, c.orgId, id, c.now)
+    return getRun(c.db, c.orgId, id, c.now, c.config.practice)
   }),
   route('PUT', '/api/admin/runs/:id', 'manager', async (c): Promise<AdminRun> => {
     const b = checkSchedule(await c.body(zRun))
@@ -420,12 +432,12 @@ export const adminRoutes: Route[] = [
       const { id, before } = await saveRun(tx, c.orgId, c.params.id, b)
       await audit(tx, actorOf(c), 'run.updated', 'run', id, { slug: b.slug, ...changes(before as unknown as Record<string, unknown>, b) })
     })
-    return getRun(c.db, c.orgId, c.params.id, c.now)
+    return getRun(c.db, c.orgId, c.params.id, c.now, c.config.practice)
   }),
   route('POST', '/api/admin/runs/:id/impact', 'manager', async (c): Promise<RunImpact> => {
     const b = checkSchedule(await c.body(zSchedule))
     const run = await runById(c.db, c.orgId, c.params.id)
-    return runImpact(c.db, c.orgId, run.id, run.timezone, b, c.now)
+    return runImpact(c.db, c.orgId, run.id, run.timezone, b, c.now, c.config.practice)
   }),
 
   // ticket types
@@ -525,7 +537,7 @@ export const adminRoutes: Route[] = [
   // promo codes: for this run, or for every run
   route('GET', '/api/admin/runs/:id/promos', 'manager', async (c): Promise<AdminPromo[]> => {
     const run = await runById(c.db, c.orgId, c.params.id)
-    return (await promos(c, run.id)).map(p => promoView(p, run.timezone))
+    return (await promos(c, run.id)).map(p => promoView(p, run))
   }),
   route('POST', '/api/admin/runs/:id/promos', 'manager', async (c): Promise<AdminPromo> => {
     const b = await c.body(zPromo)
@@ -534,26 +546,27 @@ export const adminRoutes: Route[] = [
     const id = newId('prm')
     const { starts_at, ends_at } = promoTimes(b, run.timezone)
     await c.db.tx(async tx => {
-      await tx.run(sql`insert into promo_codes (id, org_id, run_id, code, label, kind, value, max_uses, starts_at, ends_at, active)
-        values (${id}, ${c.orgId}, ${b.scope === 'run' ? run.id : null}, ${b.code}, ${sql.json(b.label)}, ${b.kind}, ${b.value}, ${b.max_uses}, ${starts_at}, ${ends_at}, ${b.active})`)
+      await tx.run(sql`insert into promo_codes (id, org_id, run_id, code, label, kind, value, currency, max_uses, starts_at, ends_at, active)
+        values (${id}, ${c.orgId}, ${b.scope === 'run' ? run.id : null}, ${b.code}, ${sql.json(b.label)}, ${b.kind}, ${b.value}, ${b.kind === 'amount' ? run.currency : null}, ${b.max_uses}, ${starts_at}, ${ends_at}, ${b.active})`)
       await audit(tx, actorOf(c), 'promo.created', 'promo_code', id, { code: b.code, kind: b.kind, value: b.value, scope: b.scope, run: b.scope === 'run' ? run.slug : null })
     })
-    return promoView((await promos(c, run.id, id))[0], run.timezone)
+    return promoView((await promos(c, run.id, id))[0], run)
   }),
   route('PUT', '/api/admin/runs/:id/promos/:item', 'manager', async (c): Promise<AdminPromo> => {
     const b = await c.body(zPromo)
     const run = await runById(c.db, c.orgId, c.params.id)
     const row = (await promos(c, run.id, c.params.item))[0]
     if (!row) throw notFound('that promo code does not exist')
-    const before = promoView(row, run.timezone)
-    await refusePromoClash(c, run, b, before.id)
+    const before = promoView(row, run)
+    await refusePromoClash(c, run, b, row)
     const { starts_at, ends_at } = promoTimes(b, run.timezone)
     await c.db.tx(async tx => {
-      await tx.run(sql`update promo_codes set run_id = ${b.scope === 'run' ? run.id : null}, code = ${b.code}, label = ${sql.json(b.label)}, kind = ${b.kind}, value = ${b.value}, max_uses = ${b.max_uses},
-        starts_at = ${starts_at}, ends_at = ${ends_at}, active = ${b.active} where org_id = ${c.orgId} and id = ${before.id}`)
+      await tx.run(sql`update promo_codes set run_id = ${b.scope === 'run' ? run.id : null}, code = ${b.code}, label = ${sql.json(b.label)}, kind = ${b.kind}, value = ${b.value},
+        currency = ${b.kind === 'amount' ? run.currency : null}, max_uses = ${b.max_uses}, starts_at = ${starts_at}, ends_at = ${ends_at}, active = ${b.active}
+        where org_id = ${c.orgId} and id = ${before.id}`)
       await audit(tx, actorOf(c), 'promo.updated', 'promo_code', before.id, { code: b.code, ...changes(before as unknown as Record<string, unknown>, b) })
     })
-    return promoView((await promos(c, run.id, before.id))[0], run.timezone)
+    return promoView((await promos(c, run.id, before.id))[0], run)
   }),
 
   // the order ticket types and add-ons are shown in
@@ -688,7 +701,7 @@ export const adminRoutes: Route[] = [
     const f = query(c, z.object({ kind: z.string().max(40).optional(), status: z.enum(['outbox', 'sent', 'failed'], 'choose one').optional(), to: z.string().trim().max(200).optional(), page: zPage }))
     const where: Sql[] = [sql`m.org_id = ${c.orgId}`]
     if (f.kind) where.push(sql`m.kind = ${f.kind}`)
-    if (f.status) where.push(sql`m.status = ${f.status}`)
+    if (f.status) where.push(f.status === 'failed' ? REFUSED : sql`m.status = ${f.status}`)
     if (f.to) where.push(sql`lower(m.to_email) like ${'%' + escLike(f.to.toLowerCase()) + '%'}`)
     const cond = sql.join(where, sql` and `)
     const total = (await c.db.one<{ n: number }>(sql`select count(*)::int as n from emails m where ${cond}`))?.n ?? 0
@@ -704,14 +717,17 @@ export const adminRoutes: Route[] = [
     return emailView(m)
   }),
   route('POST', '/api/admin/emails/:id/requeue', 'manager', async (c): Promise<AdminEmailRow> => {
-    const m = await c.db.one<{ id: string; to_email: string; subject: string; html: string; body_text: string; kind: string; order_id: string | null }>(
-      sql`select id, to_email, subject, html, body_text, kind, order_id from emails where org_id = ${c.orgId} and id = ${c.params.id}`)
+    const m = await c.db.one<{ id: string; to_email: string; subject: string; html: string; body_text: string; kind: string; order_id: string | null; gift: boolean }>(
+      sql`select m.id, m.to_email, m.subject, m.html, m.body_text, m.kind, m.order_id, m.kind = 'voucher' and m.to_email is distinct from o.buyer_email as gift
+        from emails m left join orders o on o.id = m.order_id and o.org_id = m.org_id where m.org_id = ${c.orgId} and m.id = ${c.params.id}`)
     if (!m) throw notFound('that email does not exist')
-    // a fresh copy goes to the front of the queue; the first one stays as it was, as a record
     const id = await c.db.tx(async tx => {
-      const copy = await queueEmail(tx, c.orgId, { to: m.to_email, subject: m.subject, html: m.html, text: m.body_text, kind: m.kind, order_id: m.order_id })
-      await audit(tx, actorOf(c), 'email.queued_again', 'email', copy, { copy_of: m.id, kind: m.kind, subject: m.subject })
-      return copy
+      // one that is still being tried goes out now instead of later: a copy beside it would reach the guest as a second email
+      const waiting = await tx.one(sql`update emails set send_after = to_timestamp(0), attempts = 0 where org_id = ${c.orgId} and id = ${m.id} and status = 'outbox' and send_after is not null returning id`)
+      // of any other a fresh copy goes to the front of the queue; the first one stays as it was, as a record
+      const goes = waiting ? m.id : await queueEmail(tx, c.orgId, { to: m.to_email, subject: m.subject, html: m.html, text: m.body_text, kind: m.kind, order_id: m.order_id, keep: m.gift && c.config.practice })
+      await audit(tx, actorOf(c), 'email.queued_again', 'email', goes, { ...(waiting ? {} : { copy_of: m.id }), kind: m.kind, subject: m.subject })
+      return goes
     })
     await flushEmails(c.db, c.config)
     return emailView((await c.db.one<EmailRow>(sql`select ${EMAIL} from emails m left join orders o on o.id = m.order_id and o.org_id = m.org_id where m.org_id = ${c.orgId} and m.id = ${id}`))!)

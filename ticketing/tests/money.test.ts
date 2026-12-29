@@ -1,6 +1,7 @@
 // Money reads the same on every device: the number of decimals comes from our own list, never from the browser.
 import { describe, expect, it } from 'vitest'
 import { currencyDigits, formatMoney, parseMoney, plainMoney } from '../shared/money'
+import { computePricing, ticketShares } from '../shared/pricing'
 import { EXHIBITIONS } from '../server/db/seed/content/index'
 
 /** the digits of a formatted price, whatever spaces and separators the country uses */
@@ -47,6 +48,53 @@ describe('writing money', () => {
     expect(plainMoney(3290, 'USD')).toBe('32.90')
     expect(plainMoney(2800, 'JPY')).toBe('2800')
     expect(plainMoney(4200000, 'COP')).toBe('42000.00')
+  })
+})
+
+describe('what each ticket of an order cost', () => {
+  const name = { en: 'x', es: 'x' }
+  const price = (tickets: [number, number][], addons: number, o: { off?: number; percent?: number; fee?: number; tax?: 'added' | 'included' | 'none'; bps?: number } = {}) => computePricing({
+    currency: 'USD', chargeFee: !!o.fee, fee: { per_ticket: o.fee ?? 0, display: 'added' }, tax: { mode: o.tax ?? 'added', rate_bps: o.bps ?? 1000, label: name },
+    promo: o.off ? { code: 'X', label: name, kind: 'amount', value: o.off } : o.percent ? { code: 'X', label: name, kind: 'percent', value: o.percent } : null,
+    lines: [
+      ...tickets.map(([unit, qty], i) => ({ kind: 'ticket' as const, id: `t${i}`, code: `t${i}`, name, qty, unit, total: unit * qty, admits: 1 })),
+      ...(addons ? [{ kind: 'addon' as const, id: 'a', code: 'a', name, qty: 1, unit: addons, total: addons, admits: 0 }] : []),
+    ],
+  })
+  const units = (tickets: [number, number][]) => tickets.flatMap(([unit, qty]) => new Array<number>(qty).fill(unit))
+  const shares = (tickets: [number, number][], addons: number, o?: Parameters<typeof price>[2]) => ticketShares(price(tickets, addons, o), units(tickets))
+
+  it('is its own price, less its part of a promo code, with its fee and its tax', () => {
+    expect(shares([[2000, 2]], 0)).toEqual([2200, 2200])
+    expect(shares([[2000, 1], [1000, 1]], 1200, { fee: 200 })).toEqual([2420, 1320])
+    expect(shares([[2000, 2]], 1200, { percent: 10 })).toEqual([1980, 1980])
+    expect(shares([[2000, 2]], 1200, { tax: 'included', bps: 2100 })).toEqual([2000, 2000])
+  })
+
+  it('is nothing for a free ticket, whatever else was bought, and only the fee when there was one', () => {
+    expect(shares([[2000, 2]], 1200, { percent: 100 })).toEqual([0, 0])
+    expect(shares([[0, 2]], 1200)).toEqual([0, 0])
+    expect(shares([[0, 2]], 1200, { fee: 200 })).toEqual([220, 220])
+    expect(shares([[2000, 2]], 0, { percent: 100, fee: 200 })).toEqual([220, 220])
+    expect(ticketShares(price([], 1200), [])).toEqual([])
+  })
+
+  it('always adds up to all that was paid, less what the extras cost', () => {
+    expect(shares([[2000, 3]], 0, { off: 100 })).toEqual([2163, 2163, 2164])
+    let tried = 0
+    for (const tickets of [[[1999, 3]], [[1999, 2], [1001, 5]], [[333, 7], [1, 1]], [[4_200_000, 80]], [[3_500_000, 599], [7, 1]]] as [number, number][][]) {
+      for (const addons of [0, 1, 1201]) for (const tax of ['added', 'included', 'none'] as const) for (const bps of [825, 1900]) for (const o of [{}, { off: 101 }, { percent: 33 }, { percent: 100 }, { fee: 199 }, { off: 7, fee: 55 }]) {
+        const pricing = price(tickets, addons, { ...o, tax, bps })
+        const parts = ticketShares(pricing, units(tickets))
+        const extras = addons + (tax === 'added' ? Math.round((addons * bps) / 10000) : 0)
+        expect(parts.reduce((a, b) => a + b, 0)).toBe(pricing.total - extras)
+        expect(parts.every(n => Number.isInteger(n) && n >= 0)).toBe(true)
+        // two tickets of one price never differ by more than the one unit that rounding leaves over
+        expect(Math.max(...parts.slice(0, tickets[0][1])) - Math.min(...parts.slice(0, tickets[0][1]))).toBeLessThanOrEqual(1)
+        tried++
+      }
+    }
+    expect(tried).toBe(540)
   })
 })
 

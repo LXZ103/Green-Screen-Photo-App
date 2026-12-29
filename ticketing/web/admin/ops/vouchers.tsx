@@ -1,24 +1,27 @@
 import { useState, type FormEvent } from 'react'
 import type { Locale } from '../../../shared/api'
 import type { AdjustVoucherInput, IssueVoucherInput, OpsCurrency, OpsVoucher, OpsVoucherList, OpsVoucherRow, OpsVoucherTx } from '../../../shared/api-ops'
+import type { Me } from '../../../shared/api-staff'
 import { api, qs } from '../../lib/api'
 import { useAction, useLoad } from '../../lib/hooks'
-import { Link, navigate, useQuery } from '../../lib/router'
+import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Note, Select, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
 import type { AdminPageProps } from '../types'
-import { atHere, Chips, count, Empty, Facts, Kpis, LinkButton, money, MoneyField, moneyFrom, OpsPage, orderHref, SearchBox, Share, TableCard, useProblems, Waiting } from './ui'
+import { atHere, Chips, count, Empty, Facts, Kpis, LinkButton, mailed, money, MoneyField, moneyFrom, OpsPage, orderHref, SearchBox, Share, TableCard, useProblems, Waiting } from './ui'
 
 // Gift vouchers: /admin/vouchers is the list, /admin/vouchers/new gives one without a sale, /admin/vouchers/<id> is one voucher.
 
-export default function Vouchers({ rest }: AdminPageProps) {
-  const part = rest.split('/').filter(Boolean)[0]
-  return part === 'new' ? <Issue /> : part ? <One key={part} id={decodeURIComponent(part)} /> : <List />
+export default function Vouchers({ me, rest }: AdminPageProps) {
+  const id = matchPath('/:id/*', rest)?.id
+  return id === 'new' ? <Issue me={me} /> : id ? <One key={id} id={id} /> : <List />
 }
 
 const KIND: Record<OpsVoucherTx['kind'], string> = { issue: 'put on the voucher', spend: 'spent on an order', refund: 'put back by a refund', adjust: 'changed by hand' }
+/** refunding the order that bought the voucher takes money off it too: that is no change by hand, the buyer has it back */
+const givenBack = (h: Pick<OpsVoucherTx, 'kind' | 'order_id'>) => h.kind === 'adjust' && !!h.order_id
 
-function State({ v }: { v: Pick<OpsVoucherRow, 'status' | 'balance'> }) {
-  return v.status === 'void' ? <Badge tone="off" line>switched off</Badge> : v.balance > 0 ? <Badge tone="ok">can be spent</Badge> : <Badge tone="off">all spent</Badge>
+function State({ v }: { v: Pick<OpsVoucherRow, 'status' | 'balance' | 'practice_over'> }) {
+  return v.practice_over ? <Badge tone="off" line>only practice</Badge> : v.status === 'void' ? <Badge tone="off" line>switched off</Badge> : v.balance > 0 ? <Badge tone="ok">can be spent</Badge> : <Badge tone="off">all spent</Badge>
 }
 
 // ---- the list ----
@@ -42,7 +45,7 @@ function List() {
         ) : (
           <>
             <TableCard dim={list.loading}>
-              <table className="table">
+              <table className="table admin-ops-list">
                 <thead><tr><th>code</th><th>for</th><th className="admin-ops-wide">from</th><th className="right">left</th><th /><th>state</th><th className="admin-ops-wide">made</th></tr></thead>
                 <tbody>
                   {data.rows.map(v => (
@@ -77,15 +80,16 @@ function List() {
 
 // ---- give one without a sale ----
 
-function Issue() {
+function Issue({ me }: { me: Me }) {
   const toast = useToast()
+  const emailed = me.mail && !me.practice   // practice mode sends no voucher to somebody who did not buy it
   const currencies = useLoad(() => api.get<OpsCurrency[]>('/api/admin/ops/currencies'), [])
   const [f, setF] = useState({ amount: '', currency: '', recipient_name: '', recipient_email: '', reason: '', message: '', locale: 'en' as Locale })
   const currency = f.currency || currencies.data?.[0]?.currency || ''
   const send = useAction(async (input: IssueVoucherInput) => {
     const v = await api.post<OpsVoucher>('/api/admin/ops/vouchers', input)
-    toast(`voucher made and emailed to ${v.recipient_email}`)
     navigate(`/admin/vouchers/${v.id}`)
+    toast(emailed ? `voucher made · ${await mailed(input.recipient_email)}` : 'voucher made: its email is kept, not sent, so give them the code yourself')
   })
   const problems = useProblems(send.error, ['amount', 'currency', 'recipient_name', 'recipient_email', 'reason', 'message'])
   const set = (change: Partial<typeof f>) => { setF(v => ({ ...v, ...change })); problems.touch(...Object.keys(change), ...(change.currency ? ['amount'] : [])) }
@@ -104,7 +108,7 @@ function Issue() {
   const err = problems.of
   const says = problems.says
   return (
-    <OpsPage title="give a voucher" sub="for goodwill or a prize: no sale, no payment. the person gets it by email straight away." crumb={{ to: '/admin/vouchers', label: 'gift vouchers' }}>
+    <OpsPage title="give a voucher" sub={`for goodwill or a prize: no sale, no payment. ${emailed ? 'the person gets it by email straight away.' : ''}`} crumb={{ to: '/admin/vouchers', label: 'gift vouchers' }}>
       <Waiting of={currencies}>
         {list => !list.length ? <Empty>add a venue first: a voucher is in one of the currencies your venues use.</Empty> : (
           <form className="admin-ops-card admin-ops-form" onSubmit={submit} noValidate>
@@ -130,10 +134,11 @@ function Issue() {
                 <Chips label="language of the email" value={f.locale} onChange={locale => set({ locale })} options={[{ value: 'en', label: 'english' }, { value: 'es', label: 'spanish' }]} />
               </div>
             </div>
+            {emailed ? null : <Note tone="warn">{me.mail ? 'practice mode sends no voucher to somebody who did not buy it' : 'no sending service is set up'}: the email is kept under emails, and the person gets nothing. give them the code yourself.</Note>}
             {says ? <Note tone="bad">{says}</Note> : null}
             <div className="admin-ops-foot">
               <LinkButton to="/admin/vouchers" variant="ghost">cancel</LinkButton>
-              <Button type="submit" variant="primary" busy={send.busy} icon="mail">make it and email it</Button>
+              <Button type="submit" variant="primary" busy={send.busy} icon={emailed ? 'mail' : undefined}>{emailed ? 'make it and email it' : 'make it'}</Button>
             </div>
           </form>
         )}
@@ -153,9 +158,11 @@ function One({ id }: { id: string }) {
     <Waiting of={voucher}>
       {v => {
         const m = (n: number) => money(n, v.currency, v.country)
-        const sum = (...kinds: OpsVoucherTx['kind'][]) => v.history.filter(h => kinds.includes(h.kind)).reduce((n, h) => n + h.change, 0)
-        const spent = -sum('spend', 'refund')   // what orders took, less what refunds put back
-        const byHand = sum('adjust')
+        const sum = (of: (h: OpsVoucherTx) => boolean) => v.history.filter(of).reduce((n, h) => n + h.change, 0)
+        // "0 -" and not "-": nothing at all would be written "-$0"
+        const spent = 0 - sum(h => h.kind === 'spend' || h.kind === 'refund')   // what orders took, less what refunds put back
+        const back = 0 - sum(givenBack)
+        const byHand = sum(h => h.kind === 'adjust' && !givenBack(h))
         return (
           <OpsPage
             title={<span className="mono">{v.code}</span>}
@@ -169,12 +176,13 @@ function One({ id }: { id: string }) {
             {on.error ? <Note tone="bad">{on.error.message}</Note> : null}
             {v.status === 'void' ? (
               <Note tone="warn">
-                this voucher is switched off: it cannot be spent. the {m(v.balance)} on it stays where it is.
+                this voucher is switched off: it cannot be spent. the <span className="num">{m(v.balance)}</span> on it stays where it is.
                 {v.switched_off ? <> switched off by <span className="keep">{v.switched_off.by ?? 'staff'}</span> on {atHere(v.switched_off.at)}{v.switched_off.reason ? <>: <span className="keep">{v.switched_off.reason}</span></> : null}.</> : null}
               </Note>
             ) : null}
             <Kpis items={[
               { label: 'left to spend', value: m(v.balance), lead: true }, { label: 'started with', value: m(v.initial), lead: true }, { label: 'spent on orders', value: m(spent), lead: true },
+              ...(back ? [{ label: 'given back to the buyer', value: m(back), lead: true }] : []),
               ...(byHand ? [{ label: byHand > 0 ? 'put on by hand' : 'taken off by hand', value: m(Math.abs(byHand)), lead: true }] : []),
             ]} />
             <div className="admin-ops-split">
@@ -195,7 +203,7 @@ function One({ id }: { id: string }) {
                     ['order', <Link to={orderHref(v.order)} className="mono strong">{v.order.number}</Link>],
                     ['bought by', <span className="keep">{v.order.buyer_name || v.purchaser_name || '–'}</span>],
                     ['their email', <span className="keep">{v.order.buyer_email || v.purchaser_email || '–'}</span>],
-                    ['paid', <>{money(v.order.total, v.currency, v.country)}{v.order.paid_at ? <> on {atHere(v.order.paid_at)}</> : null}</>],
+                    ['paid', <><span className="num">{money(v.order.total, v.currency, v.country)}</span>{v.order.paid_at ? <> on {atHere(v.order.paid_at)}</> : null}</>],
                     ['with', v.order.exhibition],
                   ]} />
                 ) : (
@@ -216,7 +224,7 @@ function One({ id }: { id: string }) {
                     {v.history.map(h => (
                       <tr key={h.id}>
                         <td>{atHere(h.at)}</td>
-                        <td>{KIND[h.kind]}</td>
+                        <td>{givenBack(h) ? 'given back to the buyer' : KIND[h.kind]}</td>
                         <td className="right num strong">{h.change > 0 ? '+' : '−'}{m(Math.abs(h.change))}</td>
                         <td>{h.order_id && h.order_token ? <Link to={orderHref({ id: h.order_id, token: h.order_token })} className="mono">{h.order_number}</Link> : <span className="admin-ops-zero">–</span>}</td>
                         <td className="keep">{h.by ?? <span className="admin-ops-zero">–</span>}</td>
@@ -279,7 +287,7 @@ function SwitchOff({ v, open, onClose, done }: { v: OpsVoucher; open: boolean; o
   return (
     <Sheet open={open} onClose={onClose} title="switch this voucher off?">
       <form className="stack" style={{ gap: 16 }} onSubmit={e => { e.preventDefault(); void send.run() }}>
-        <p className="muted">while it is off, <span className="mono">{v.code}</span> cannot be spent. the {money(v.balance, v.currency, v.country)} on it stays, and you can switch it back on at any time.</p>
+        <p className="muted">while it is off, <span className="mono">{v.code}</span> cannot be spent. the <span className="num">{money(v.balance, v.currency, v.country)}</span> on it stays, and you can switch it back on at any time.</p>
         <Field label="why (optional)" hint="kept in the activity log with your name"><TextInput value={reason} maxLength={300} placeholder="sent to the wrong person" onChange={e => setReason(e.target.value)} autoFocus /></Field>
         {send.error ? <Note tone="bad">{send.error.message}</Note> : null}
         <div className="admin-ops-foot"><Button variant="ghost" onClick={onClose}>keep it on</Button><Button type="submit" variant="primary" busy={send.busy}>switch it off</Button></div>

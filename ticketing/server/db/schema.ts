@@ -11,8 +11,12 @@ import { sql, type Db } from './index'
  * "alter table … add column if not exists" line at the end of TABLES.
  * 2: indexes for partner sellers' imported tickets.
  * 3: extras that come with a ticket (ticket_types.includes).
+ * 4: which orders were paid for, and which gift vouchers made, in practice mode (practice). Older ones do not say, so they take the mode the server is in at the update. What the pretend card paid for is practice in any case.
+ * 4: the currency an amount off belongs to (promo_codes.currency), and which address an unpaid online order came from (orders.held_from).
+ * 4: when an email is due and how often it was tried; the booth's own id for each press of "use" and "undo".
+ * 4: open tickets on partner sellers' lists count against the open ticket limit. Those from before are counted once, during the update.
  */
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 const TABLES = /* sql */ `
 create table if not exists meta (
@@ -194,6 +198,9 @@ create table if not exists promo_codes (
   label jsonb not null,
   kind text not null check (kind in ('percent','amount')),
   value int not null check (value > 0),
+  -- an amount off is an amount in one currency, the one it was typed in, and works only on runs priced in it. Empty for a percentage;
+  -- empty for an amount off on one run means that run's own
+  currency text,
   max_uses int,
   used int not null default 0,
   starts_at timestamptz,
@@ -241,7 +248,10 @@ create table if not exists orders (
   device_id text,
   group_booking_id text,
   moved int not null default 0,
-  notes text
+  notes text,
+  practice boolean not null default true,
+  -- a guest's own order from the website: the address it was started from (only its hash), to count the places that address keeps without paying
+  held_from text
 );
 create index if not exists orders_run_date on orders (run_id, visit_date);
 create index if not exists orders_email on orders (lower(buyer_email));
@@ -349,7 +359,10 @@ create table if not exists redemptions (
   staff_id text,
   reference text,
   undone_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- the booth's own ids for the press that used the package and the press that gave it back: a press that is sent twice counts once
+  request_id text,
+  undo_request_id text
 );
 
 create table if not exists vouchers (
@@ -368,7 +381,8 @@ create table if not exists vouchers (
   recipient_email text,
   message text,
   expires_on text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  practice boolean not null default true
 );
 
 create table if not exists voucher_tx (
@@ -430,7 +444,7 @@ create table if not exists partner_imports (
   created_at timestamptz not null default now()
 );
 
--- every email the platform writes. In practice mode nothing leaves: emails stay here to be read in the back office.
+-- every email the platform writes. Without a sending service (EMAIL_PROVIDER) nothing leaves: emails stay here to be read in the back office.
 create table if not exists emails (
   id text primary key,
   org_id text not null references orgs(id),
@@ -443,9 +457,13 @@ create table if not exists emails (
   status text not null default 'outbox' check (status in ('outbox','sent','failed')),
   error text,
   created_at timestamptz not null default now(),
-  sent_at timestamptz
+  sent_at timestamptz,
+  -- how often it was handed to the sending service, and when it may be handed over next. Empty: it is kept here and never sent.
+  attempts int not null default 0,
+  send_after timestamptz
 );
 create index if not exists emails_created on emails (org_id, created_at);
+create index if not exists emails_order on emails (order_id) where order_id is not null;
 
 create table if not exists audit_log (
   id text primary key,
@@ -468,14 +486,45 @@ create table if not exists rate_limits (
 
 -- columns that came after the first version
 alter table ticket_types add column if not exists includes jsonb not null default '[]'::jsonb;
+alter table orders add column if not exists practice boolean not null default true;
+alter table vouchers add column if not exists practice boolean not null default true;
+create index if not exists orders_practice on orders (id) where practice and slot_id is not null;
+-- the pretend card never paid for anything real, whatever mode the server is in now: not for that order, not for the gift voucher in it, not for what that voucher bought
+update orders o set practice = true where not o.practice and exists (select 1 from payments p where p.order_id = o.id and p.provider = 'practice');
+update vouchers v set practice = true from orders o where o.id = v.order_id and o.practice and not v.practice;
+update orders o set practice = true from payments p join vouchers v on v.org_id = p.org_id and v.code = p.reference where p.order_id = o.id and p.provider = 'voucher' and v.practice and not o.practice;
+alter table promo_codes add column if not exists currency text;
+alter table orders add column if not exists held_from text;
+-- amounts off from before: that of one run is in its run's currency. One for every run could only be saved while all runs had the same currency, so the first run says which
+update promo_codes p set currency = (select v.currency from runs r join venues v on v.id = r.venue_id where r.org_id = p.org_id and (p.run_id is null or r.id = p.run_id) order by r.created_at, r.id limit 1)
+  where p.kind = 'amount' and p.currency is null;
+alter table emails add column if not exists attempts int not null default 0;
+alter table emails add column if not exists send_after timestamptz;
+create index if not exists emails_waiting on emails (send_after) where status = 'outbox' and send_after is not null;
+alter table redemptions add column if not exists request_id text;
+alter table redemptions add column if not exists undo_request_id text;
+create unique index if not exists redemptions_request on redemptions (entitlement_id, request_id) where request_id is not null;
+-- partner tickets without a date from before version 4 have no place yet: here they get one, even where that goes over the limit, because they are sold. The second time there are none left
+insert into slots (id, run_id, kind) select 'slt_' || substr(md5(r.id || 'open'), 1, 20), r.id, 'open' from runs r
+  where exists (select 1 from tickets t where t.run_id = r.id and t.source = 'partner' and t.access = 'open' and t.slot_id is null and t.status <> 'void')
+  on conflict (run_id, kind, date, time) do nothing;
+with old as (
+  update tickets t set slot_id = s.id from slots s
+  where s.run_id = t.run_id and s.kind = 'open' and t.source = 'partner' and t.access = 'open' and t.slot_id is null and t.status <> 'void'
+  returning t.slot_id, t.admits
+)
+update slots s set sold = s.sold + n.places from (select slot_id, sum(admits)::int as places from old group by slot_id) n where s.id = n.slot_id;
 `
 
-/** makes sure every table exists. Safe to run on every start. */
-export async function migrate(db: Db): Promise<void> {
+/** makes sure every table exists. Safe to run on every start. practice: whether practice mode is on, for orders and gift vouchers from before version 4 */
+export async function migrate(db: Db, practice = true): Promise<void> {
   const known = await db.one<{ ok: boolean }>(sql`select to_regclass('meta') is not null as ok`)
   if (known?.ok) {
     const v = await db.one<{ value: number }>(sql`select value from meta where key = 'schema'`)
     if (v && Number(v.value) === SCHEMA_VERSION) return
+  }
+  for (const table of ['orders', 'vouchers']) {
+    await db.exec(`alter table if exists ${table} add column if not exists practice boolean not null default ${practice}; alter table if exists ${table} alter column practice set default true`)
   }
   await db.exec(TABLES)
   await db.run(sql`insert into meta (key, value) values ('schema', ${JSON.stringify(SCHEMA_VERSION)}::jsonb)

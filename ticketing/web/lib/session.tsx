@@ -60,6 +60,7 @@ export function StaffOnly({ min, title, children }: { min: Role; title: string; 
   return <>{children(me, signOut)}</>
 }
 
-export const PracticeStrip = ({ staff }: { staff?: boolean }) => (
-  <div className="practice no-print"><b>practice mode</b> · {staff ? 'payments are pretend and emails stay in the back office' : 'example data · no real tickets or payments'}</div>
+/** what practice mode means for staff. With a sending service emails really leave in practice mode too, so nothing is said about them then. */
+export const PracticeStrip = ({ mail }: Pick<Me, 'mail'>) => (
+  <div className="practice no-print"><b>practice mode</b> · payments are pretend{mail ? '' : ' and emails stay in the back office'}</div>
 )

@@ -3,12 +3,13 @@ import type { AuditEntry, BoxOfficeDay, DayTotals, OrderHit, OrderSearchInput, R
 import { codeFromScan, orderNumberFrom } from '../../shared/codes'
 import { moment } from '../../shared/format'
 import { sql, type Db, type Sql } from '../db/index'
+import { sha256 } from '../lib/crypto'
 import { bad, conflict, HttpError } from '../lib/http'
-import { tidyCode } from '../lib/ids'
+import { voucherCodeFrom } from '../lib/ids'
 import { addDays, utcToZoned, zonedToUtc } from '../lib/tz'
 import { audit } from './audit'
 import { addonsOf, dayView, hoursOn, runById, ticketTypesOf, type RunRow } from './catalog'
-import { orderView, refundOrder, settleOrder, usableVoucher, type Acting, type OrderRow, type Tender } from './orders'
+import { countedOrders, orderView, practiceOver, refundableOf, refundOnce, refundOrder, settleOrder, usableVoucher, worthNothing, type Acting, type OrderRow, type Tender } from './orders'
 
 // The box office: selling in person, finding orders, the day's totals.
 // Everything that moves places, money or tickets goes through the order rules in orders.ts; this file only reads, and puts those rules together.
@@ -38,12 +39,12 @@ export async function boxOfficeDay(db: Db, run: RunRow, date: string | undefined
 }
 
 /** how much of a total each gift voucher would pay, spent in the order given; a code that cannot be used says why instead of stopping the quote */
-export async function voucherCover(db: Db, orgId: string, codes: string[], currency: string, total: number, now: Date): Promise<{ vouchers: VoucherCover[]; due: number }> {
+export async function voucherCover(db: Db, orgId: string, codes: string[], currency: string, total: number, now: Date, practice: boolean): Promise<{ vouchers: VoucherCover[]; due: number }> {
   let due = total
   const vouchers: VoucherCover[] = []
-  for (const code of [...new Set(codes.map(tidyCode))]) {
+  for (const code of [...new Set(codes.map(voucherCodeFrom))]) {
     try {
-      const v = await usableVoucher(db, orgId, code, currency, now)
+      const v = await usableVoucher(db, orgId, code, currency, now, false, practice)
       const covers = Math.min(v.balance, due)
       due -= covers
       vouchers.push({ code: v.code, balance: v.balance, covers, problem: null })
@@ -57,20 +58,11 @@ export async function voucherCover(db: Db, orgId: string, codes: string[], curre
 
 // ---- selling ----
 
-/** the box office's ways of paying, in the words the order rules use. A gift voucher named twice is spent once. */
-function tendersFor(list: SaleTender[]): Tender[] {
-  const out: Tender[] = []
-  const seen = new Set<string>()
-  for (const t of list) {
-    if (t.type === 'voucher') {
-      const code = tidyCode(t.code)
-      if (!seen.has(code)) { seen.add(code); out.push({ provider: 'voucher', voucher_code: code }) }
-    } else if (t.type === 'cash') out.push({ provider: 'cash', amount: t.amount, tendered: t.tendered })
-    else if (t.type === 'card_terminal') out.push({ provider: 'card_terminal', amount: t.amount, reference: t.reference })
-    else out.push({ provider: 'comp', reference: t.reason })
-  }
-  return out
-}
+/** the box office's ways of paying, in the words the order rules use */
+const tendersFor = (list: SaleTender[]): Tender[] => list.map(t => t.type === 'voucher' ? { provider: 'voucher', voucher_code: t.code }
+  : t.type === 'cash' ? { provider: 'cash', amount: t.amount, tendered: t.tendered }
+  : t.type === 'card_terminal' ? { provider: 'card_terminal', amount: t.amount, reference: t.reference }
+  : { provider: 'comp', reference: t.reason })
 
 export interface Sold { order: OrderRow; change: number; repeat: boolean }
 
@@ -78,16 +70,20 @@ export interface Sold { order: OrderRow; change: number; repeat: boolean }
  * A sale at the box office, start to finish in one go. The order is started (start), paid and its tickets made together or not at all:
  * a sale that cannot be finished (no places left, a voucher that is spent, too little cash) leaves nothing behind and holds no places.
  * With a key, the same sale sent twice (a second press, a retry after the answer got lost) sells once and shows the first sale again.
+ * A key is good for one sale only: with another basket it is refused, or staff would take the first guest's tickets for the second one's. Paid another way
+ * it is refused too, or they would give the change of the first. asked is all that was sent; only its hash is kept, because the guest's name and address are in it.
  */
-export async function sellNow(db: Db, start: (tx: Db) => Promise<OrderRow>, tenders: SaleTender[], o: Acting & { orgId: string; expectTotal?: number; key?: string }): Promise<Sold> {
+export async function sellNow(db: Db, start: (tx: Db) => Promise<OrderRow>, tenders: SaleTender[], o: Acting & { orgId: string; asked: unknown; expectTotal?: number; key?: string }): Promise<Sold> {
   const who = { orgId: o.orgId, staffId: o.staffId, actor: o.actor }
+  const asked = sha256(JSON.stringify(o.asked))
   return db.tx(async tx => {
     if (o.key) {
       await tx.run(sql`select pg_advisory_xact_lock(hashtext(${`sale:${o.orgId}:${o.key}`}))`)
       // a day back is plenty for a second press or a retry, and keeps this to the audit log's index on time
-      const was = await tx.one<{ detail: { order_id?: string; change?: number } | null }>(sql`
+      const was = await tx.one<{ detail: { order_id?: string; change?: number; asked?: string } | null }>(sql`
         select detail from audit_log where org_id = ${o.orgId} and at > now() - interval '1 day' and action = 'sale.made' and entity = 'sale' and entity_id = ${o.key} limit 1`)
       const first = was?.detail?.order_id ? await tx.one<OrderRow>(sql`select * from orders where org_id = ${o.orgId} and id = ${was.detail.order_id}`) : undefined
+      if (first && was?.detail?.asked !== asked) throw conflict('sale_made', `a sale was made already and this one is different: look at order ${first.number} first, then start this one again`)
       if (first) return { order: first, change: was?.detail?.change ?? 0, repeat: true }
     }
     const order = await start(tx)
@@ -110,7 +106,7 @@ export async function sellNow(db: Db, start: (tx: Db) => Promise<OrderRow>, tend
     const change = cash ? cashIn - by('cash') : 0
     const comp = rest.find(t => t.type === 'comp')
     if (comp && comp.type === 'comp' && by('comp') > 0) await audit(tx, who, 'order.comped', 'order', paid.id, { number: paid.number, amount: by('comp'), reason: comp.reason })
-    if (o.key) await audit(tx, who, 'sale.made', 'sale', o.key, { order_id: paid.id, number: paid.number, change })
+    if (o.key) await audit(tx, who, 'sale.made', 'sale', o.key, { order_id: paid.id, number: paid.number, change, asked })
     return { order: paid, change, repeat: false }
   })
 }
@@ -123,7 +119,7 @@ const like = (word: string) => `%${word.replace(/[\\%_]/g, m => '\\' + m)}%`
  * One search box: an order number (with or without the dash, or just how it starts), an email, a name,
  * a ticket code, a gift voucher code, or a scanned ticket or order link. Newest first, the order the search names exactly on top.
  */
-export async function searchOrders(db: Db, orgId: string, f: OrderSearchInput, limit = 50): Promise<OrderHit[]> {
+export async function searchOrders(db: Db, orgId: string, f: OrderSearchInput, practice: boolean, limit = 50): Promise<OrderHit[]> {
   const where: Sql[] = [sql`o.org_id = ${orgId}`]
   if (f.run_id) where.push(sql`o.run_id = ${f.run_id}`)
   if (f.date) where.push(sql`o.visit_date = ${f.date}`)
@@ -153,7 +149,7 @@ export async function searchOrders(db: Db, orgId: string, f: OrderSearchInput, l
            o.access, o.visit_date, o.visit_time, o.total, o.refunded, o.created_at,
            (select count(*)::int from tickets t where t.order_id = o.id and t.status <> 'void') as tickets,
            (select count(*)::int from tickets t where t.order_id = o.id and t.status = 'used') as used,
-           ${exact} as exact
+           ${practiceOver(practice)} as practice_over, ${exact} as exact
     from orders o join runs r on r.id = o.run_id join exhibitions e on e.id = r.exhibition_id join venues v on v.id = r.venue_id
     where ${sql.join(where, sql` and `)}
     order by (case when ${exact} then 0 else 1 end), o.created_at desc, o.id
@@ -185,8 +181,8 @@ export async function staffOrder(db: Db, order: OrderRow, o: { now: Date; practi
       select t.id, t.code, t.label, t.admits, t.access, t.visit_date, t.visit_time, t.status, t.used_at, t.order_item_id, t.ticket_type_id, s.name as used_by_name
       from tickets t left join staff s on s.id = t.used_by where t.org_id = ${order.org_id} and t.order_id = ${order.id} order by t.created_at, t.id`),
     db.query<{ id: string; unit_price: number }>(sql`select id, unit_price from order_items where order_id = ${order.id}`),
-    db.query<{ id: string; to_email: string; subject: string; kind: string; status: StaffEmail['status']; error: string | null; created_at: Date }>(sql`
-      select id, to_email, subject, kind, status, error, created_at from emails where org_id = ${order.org_id} and order_id = ${order.id} order by created_at desc, id`),
+    db.query<{ id: string; to_email: string; subject: string; kind: string; status: StaffEmail['status']; error: string | null; created_at: Date; send_after: Date | null }>(sql`
+      select id, to_email, subject, kind, status, error, created_at, send_after from emails where org_id = ${order.org_id} and order_id = ${order.id} order by created_at desc, id`),
     db.query<{ id: string; at: Date; actor: string; action: string; detail: AuditEntry['detail'] }>(sql`
       select id, at, actor, action, detail from audit_log where org_id = ${order.org_id} and entity = 'order' and entity_id = ${order.id} order by at, id`),
     order.staff_id ? db.one<{ name: string }>(sql`select name from staff where org_id = ${order.org_id} and id = ${order.staff_id}`)
@@ -194,7 +190,7 @@ export async function staffOrder(db: Db, order: OrderRow, o: { now: Date; practi
   ])
   listed(order, tickets)
   const live = tickets.some(t => t.status === 'valid')
-  const refundable = order.paid - order.refunded
+  const refundable = await refundableOf(db, order, o.practice)
   const couldRefund = order.status === 'paid' && (refundable > 0 || live)
   return {
     id: order.id,
@@ -209,11 +205,11 @@ export async function staffOrder(db: Db, order: OrderRow, o: { now: Date; practi
       id: t.id, code: t.code, label: t.label, admits: t.admits, access: t.access, visit_date: t.visit_date, visit_time: t.visit_time, status: t.status,
       used_at: iso(t.used_at), used_by: t.used_by_name, price: items.find(i => i.id === t.order_item_id)?.unit_price ?? 0,
     })),
-    emails: emails.map(m => ({ id: m.id, to: m.to_email, subject: m.subject, kind: m.kind, status: m.status, at: m.created_at.toISOString(), error: m.error })),
+    emails: emails.map(m => ({ id: m.id, to: m.to_email, subject: m.subject, kind: m.kind, status: m.status, at: m.created_at.toISOString(), error: m.error, send_after: m.send_after?.toISOString() ?? null })),
     audit: trail.map(a => ({ id: a.id, at: a.at.toISOString(), actor: a.actor, action: a.action, detail: a.detail })),
     can: {
       resend: order.status === 'paid',
-      move: order.status === 'paid' && order.kind === 'tickets' && (order.access === 'timed' || order.access === 'day') && live,
+      move: order.status === 'paid' && order.kind === 'tickets' && (order.access === 'timed' || order.access === 'day') && live && !worthNothing(order, o.practice),
       refund: couldRefund && o.mayRefund,
       refund_needs_manager: couldRefund && !o.mayRefund,
     },
@@ -238,8 +234,9 @@ class Undo extends Error {
  * Gives money back with the order rules and says exactly what that did: how much went back, where to, which tickets stopped working.
  * With commit false nothing is kept: the same refund is carried out and then undone, so what staff are shown before they confirm
  * is worked out by the very rules that will do it, not by a copy of them. For that, db must be the database itself, not a transaction.
+ * With a key, the same refund sent twice gives the money back once and answers the first plan again.
  */
-export async function refund(db: Db, order: OrderRow, input: RefundInput, o: Acting, commit: boolean): Promise<RefundPlan> {
+export async function refund(db: Db, order: OrderRow, input: RefundInput, o: Acting & { key?: string }, commit: boolean): Promise<RefundPlan> {
   const carryOut = async (tx: Db): Promise<{ plan: RefundPlan; made: string[] }> => {
     const before = await tx.query<{ id: string; status: string }>(sql`select id, status from tickets where org_id = ${order.org_id} and order_id = ${order.id}`)
     if (input.kind === 'tickets' && input.ticket_ids.some(id => !before.some(t => t.id === id))) throw bad('unknown_ticket', 'one of those tickets is not on this order')
@@ -262,11 +259,11 @@ export async function refund(db: Db, order: OrderRow, input: RefundInput, o: Act
         places: order.slot_id ? cancelled.reduce((n, t) => n + t.admits, 0) : 0,
         photos: photosBefore - await photos(),
         closes: after.status === 'refunded',
-        refundable_after: after.paid - after.refunded,
+        refundable_after: await refundableOf(tx, after, o.practice),
       },
     }
   }
-  if (commit) return (await db.tx(carryOut)).plan
+  if (commit) return db.tx(tx => refundOnce(tx, order, o.key, input, o, async () => (await carryOut(tx)).plan))
   try {
     await db.tx(async tx => { const tried = await carryOut(tx); throw new Undo(tried.plan, tried.made) })
   } catch (e) {
@@ -290,17 +287,18 @@ const MONEY = new Set(['cash', 'card_terminal', 'practice', 'invoice'])
  * One day at one exhibition, the venue's own day from midnight to midnight in its time zone.
  * Money counts on the day it changed hands (when the payment or refund was written down);
  * orders, tickets and extras count on the day the order was paid for.
+ * practice: whether practice mode is on. Once it is off, its pretend money is not in the till, not even on the day of the change.
  */
-export async function dayTotals(db: Db, run: RunRow, date: string): Promise<DayTotals> {
+export async function dayTotals(db: Db, run: RunRow, date: string, practice: boolean): Promise<DayTotals> {
   const from = zonedToUtc(date, '00:00', run.timezone)
   const to = zonedToUtc(addDays(date, 1), '00:00', run.timezone)
-  const sold = sql`o.org_id = ${run.org_id} and o.run_id = ${run.id} and o.paid_at >= ${from} and o.paid_at < ${to}`
+  const sold = sql`o.org_id = ${run.org_id} and o.run_id = ${run.id} and o.paid_at >= ${from} and o.paid_at < ${to} ${countedOrders(practice)}`
   // sums are cast to float8, not int: a busy day in a currency with large numbers does not fit in an int
   const [money, orders, types, addons] = await Promise.all([
     db.query<{ provider: string; kind: 'charge' | 'refund'; amount: number; n: number }>(sql`
       select p.provider, p.kind, (sum(p.amount))::float8 as amount, count(*)::int as n
       from payments p join orders o on o.id = p.order_id
-      where p.org_id = ${run.org_id} and o.run_id = ${run.id} and p.status = 'succeeded' and p.created_at >= ${from} and p.created_at < ${to}
+      where p.org_id = ${run.org_id} and o.run_id = ${run.id} and p.status = 'succeeded' and p.created_at >= ${from} and p.created_at < ${to} ${countedOrders(practice)}
       group by p.provider, p.kind`),
     db.query<{ channel: OrderView['channel']; kind: OrderView['kind']; orders: number; value: number }>(sql`
       select o.channel, o.kind, count(*)::int as orders, (sum(o.total))::float8 as value from orders o where ${sold} group by o.channel, o.kind`),

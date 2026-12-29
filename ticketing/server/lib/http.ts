@@ -32,12 +32,15 @@ export interface Ctx {
   db: Db
   config: Config
   now: Date
+  /** the visitor's address, to count tries by */
   ip: string
+  /** the request comes from the computer the server runs on, and no proxy or tunnel passed it on */
+  local: boolean
   /** the company this request is about: the signed-in person's, the device's, or the store's own */
   orgId: string
   staff: StaffUser | null
   device: Device | null
-  /** the site's own address, for links */
+  /** the site's own address, for links: PUBLIC_URL, never what a request says, except on a server that answers its own computer only */
   baseUrl: string
   /** the request's JSON, checked against a shape; a wrong shape answers 400 with the fields that are wrong */
   body<T>(schema: z.ZodType<T>): Promise<T>
@@ -75,6 +78,9 @@ export function json(data: unknown, status = 200, headers?: Headers): Response {
 
 export const errorResponse = (e: HttpError, headers?: Headers) => json({ error: { code: e.code, message: e.message, ...(e.fields ? { fields: e.fields } : {}) } }, e.status, headers)
 
+/** in no text anybody typed: a NUL, which the database takes nowhere, and half of an emoji, which is left when a longer text is cut off in the middle of one */
+const NO_TEXT = /[\0\p{Cs}]/u
+
 export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T> {
   const type = req.headers.get('content-type') || ''
   // only JSON is taken: a form on another site cannot send JSON without the browser asking this server first
@@ -83,7 +89,10 @@ export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T
   try {
     const text = await req.text()
     if (text.length > 2_000_000) throw new HttpError(413, 'too_big', 'that is too much to send at once')
-    raw = text ? JSON.parse(text) : {}
+    raw = text ? JSON.parse(text, (key, value) => {
+      if (NO_TEXT.test(key) || (typeof value === 'string' && NO_TEXT.test(value))) throw bad('bad_text', 'there is a character in that which cannot be saved: type it again')
+      return value
+    }) : {}
   } catch (e) {
     if (e instanceof HttpError) throw e
     throw bad('bad_json', 'that is not valid JSON')
@@ -97,11 +106,17 @@ export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T
   return out.data
 }
 
+/** the text behind %-codes, or undefined when they are broken */
+export const decoded = (raw: string): string | undefined => { try { return decodeURIComponent(raw) } catch { return undefined } }
+
 export function parseCookies(header: string | null): Record<string, string> {
   const out: Record<string, string> = {}
   for (const part of (header || '').split(';')) {
     const i = part.indexOf('=')
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim())
+    if (i <= 0) continue
+    // other sites on the same domain set cookies too, and the browser sends those as well: "50%" is a fine value for one of them
+    const value = part.slice(i + 1).trim()
+    out[part.slice(0, i).trim()] = decoded(value) ?? value
   }
   return out
 }

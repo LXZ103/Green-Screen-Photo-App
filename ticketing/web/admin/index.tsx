@@ -23,7 +23,7 @@ function Frame({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
   const [menu, setMenu] = useState(false)
   const pages = [...ADMIN_PAGES, ...OPS_PAGES].filter(p => atLeast(me, p.min ?? 'manager'))
   // the longest matching address wins, so /admin/runs/123 goes to "runs", not to a page at /admin
-  const current = pages.filter(p => matchPath(`/admin/${p.path}/*`, path)).sort((a, b) => b.path.length - a.path.length)[0] ?? (path === '/admin' ? pages[0] : undefined)
+  const current = pages.filter(p => matchPath(`/admin/${p.path}/*`, path)).sort((a, b) => b.path.length - a.path.length)[0] ?? (matchPath('/admin', path) ? pages[0] : undefined)
   const Page = current?.component
   const rest = current ? path.slice(`/admin/${current.path}`.length) : ''
   return (
@@ -56,7 +56,7 @@ function Frame({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
         </nav>
       </aside>
       <div className="admin-main">
-        {me.practice ? <PracticeStrip staff /> : null}
+        {me.practice ? <PracticeStrip mail={me.mail} /> : null}
         <Suspense fallback={<Loading />}>
           {Page ? <Page me={me} rest={rest} /> : <div className="center"><p className="muted">there is no page at this address.</p><Link className="btn" to="/admin">back office home</Link></div>}
         </Suspense>

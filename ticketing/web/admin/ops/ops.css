@@ -36,12 +36,14 @@
 .admin-ops-table { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .admin-ops-table .table th:first-child, .admin-ops-table .table td:first-child { padding-left: 20px; }
 .admin-ops-table .table th:last-child, .admin-ops-table .table td:last-child { padding-right: 20px; }
-.admin-ops-table .table th { padding-top: 14px; }
-@media (max-width: 900px) {
+.admin-ops-table .table th { padding-top: 14px; white-space: normal; vertical-align: bottom; }
+@media (max-width: 1100px) {
   .admin-ops-table .table th, .admin-ops-table .table td { padding-left: 7px; padding-right: 7px; }
   .admin-ops-table .table th:first-child, .admin-ops-table .table td:first-child { padding-left: 14px; }
   .admin-ops-table .table th:last-child, .admin-ops-table .table td:last-child { padding-right: 14px; }
-  .admin-ops-table .table th { letter-spacing: .06em; white-space: normal; vertical-align: bottom; }
+}
+@media (max-width: 900px) {
+  .admin-ops-table .table th { letter-spacing: .06em; }
   /* a currency written as letters ("COP 8,400,000") drops them inside a table when room is short: the page says above which currency it is */
   .admin-ops-table .admin-ops-cur { display: none; }
 }
@@ -54,10 +56,13 @@
 .admin-ops-table .table a { text-decoration: none; }
 @media (hover: hover) { .admin-ops-table .table a:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .admin-ops-table .table .admin-bar { min-width: 90px; }
+@media (max-width: 1100px) { .admin-ops-table .table .admin-bar { min-width: 60px; } }
 .admin-ops-two { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .admin-ops-two small { color: var(--im-t3); font-size: 13px; }
 .admin-ops-zero { color: var(--im-t3); }
 @media (max-width: 1000px) { .admin-ops-wide { display: none; } }
+/* these lists need more room than any iPad has beside the menu */
+@media (max-width: 1400px) { .admin-ops-list .admin-ops-wide { display: none; } }
 
 /* a bar chart made of plain boxes: one white bar a day */
 .admin-ops-chart { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 18px 20px 14px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }

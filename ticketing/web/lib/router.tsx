@@ -25,9 +25,12 @@ export function matchPath(pattern: string, path: string): Record<string, string>
   const want = (open ? pattern.slice(0, -2) : pattern).split('/').filter(Boolean)
   const have = path.split('?')[0].split('/').filter(Boolean)
   if (have.length < want.length || (!open && have.length !== want.length)) return null
+  let plain: string[]
+  // a mangled address (a stray %, anywhere in it) belongs to no page: it gets "that page is not here", not an empty screen
+  try { plain = have.map(decodeURIComponent) } catch { return null }
   const out: Record<string, string> = {}
   for (const [i, part] of want.entries()) {
-    if (part.startsWith(':')) out[part.slice(1)] = decodeURIComponent(have[i])
+    if (part.startsWith(':')) out[part.slice(1)] = plain[i]
     else if (part !== have[i]) return null
   }
   return out

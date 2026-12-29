@@ -16,6 +16,7 @@ export interface OpsRun {
 export interface OpsCurrency { currency: string; country: string | null }
 
 // ---- reports ----
+// What is given free of charge counts among the orders, the tickets and the people everywhere, and never as money.
 
 export const REPORTS = ['sales', 'tickets', 'addons', 'channels', 'payments', 'attendance', 'promos', 'vouchers', 'partners'] as const
 export type ReportName = (typeof REPORTS)[number]
@@ -94,12 +95,14 @@ export interface VoucherCurrencyRow {
   currency: string; country: string | null
   /** vouchers bought on these days, and what was paid for them */
   sold_count: number; sold: number
-  /** vouchers given without a sale on these days */
+  /** vouchers given without a sale on these days: from the back office, or free of charge at the box office */
   given_count: number; given: number
   /** spent on orders on these days */
   spent: number
-  /** put back on vouchers by refunds on these days */
+  /** put back on vouchers on these days, by refunds of orders they had paid for */
   refunded: number
+  /** taken off vouchers on these days, because their own price was given back to the buyer */
+  given_back: number
   /** balances changed by hand on these days, up or down */
   adjusted: number
   /** still to be spent right now, on vouchers that are switched on */
@@ -121,13 +124,15 @@ export interface OpsVoucherRow {
   source: 'sold' | 'issued'
   order_number: string | null
   created_at: string
+  /** made in practice mode, which is over: it cannot be spent */
+  practice_over: boolean
 }
 export interface OpsVoucherList { rows: OpsVoucherRow[]; total: number }
 export interface OpsVoucherTx {
   id: string; kind: 'issue' | 'spend' | 'refund' | 'adjust'
   /** how the balance moved: plus for money put on the voucher, minus for money taken off */
   change: number
-  /** the order that spent it or gave it back, when there is one */
+  /** the order that spent it or gave it back, when there is one. An 'adjust' with an order is a refund of the voucher's own price; one made by hand has none */
   order_id: string | null; order_number: string | null; order_token: string | null
   by: string | null; reason: string | null; at: string
 }

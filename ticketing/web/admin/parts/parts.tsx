@@ -3,7 +3,7 @@ import type { L } from '../../../shared/api'
 import type { Paged } from '../../../shared/api-admin'
 import { ApiFailure } from '../../lib/api'
 import { Link } from '../../lib/router'
-import { Button, Field, Icon, Loading, Failed, Sheet, TextArea, TextInput, type IconName } from '../../ui/kit'
+import { Button, Field, Icon, Loading, Failed, Sheet, TextArea, TextInput, ToastText, type IconName } from '../../ui/kit'
 import './parts.css'
 
 // The pieces every back-office page here is built from: a page with its heading, forms that put the server's
@@ -59,11 +59,12 @@ let openDialogs = 0
 const watchers = new Set<() => void>()
 const tell = () => watchers.forEach(w => w())
 const watch = (w: () => void) => { watchers.add(w); return () => { watchers.delete(w) } }
+const covers = () => openDialogs > 0
 const InDialog = createContext(false)
 
 export function MainButton(props: ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean; icon?: IconName; size?: 'small' | 'normal' | 'big' }) {
   const inside = useContext(InDialog)
-  const covered = useSyncExternalStore(watch, () => openDialogs > 0)
+  const covered = useSyncExternalStore(watch, covers, covers)
   return <Button variant={!inside && covered ? 'quiet' : 'primary'} {...props} />
 }
 
@@ -153,7 +154,7 @@ export function useForm(): Form {
     // "see the marked fields" is over once every marked field has been changed
     message: Object.keys(errors).length && !left.length ? null : message,
     err(name) { const key = find(name); return key === undefined ? undefined : errors[key] },
-    say(name) { const key = find(name); return key === undefined ? undefined : <span data-bo-key={`${id} ${key}`}>{errors[key]}</span> },
+    say(name) { const key = find(name); return key === undefined ? undefined : <span data-bo-key={`${id} ${key}`}><ToastText text={errors[key]} /></span> },
     rest: () => left.filter(key => !shown.current.has(key)).map(key => `${key.replace(/[._]/g, ' ')}: ${errors[key]}`),
     async run(work) {
       if (going.current) return
@@ -179,7 +180,7 @@ export const Problem = ({ children, full }: { children: ReactNode; full?: boolea
 export function Says({ form, idle }: { form: Form; idle?: ReactNode }) {
   const rest = form.rest()
   if (!form.message && !rest.length) return idle ? <span className="bo-says">{idle}</span> : <span className="bo-says" />
-  return <span className="bo-says bad bo-error" role="alert">{form.message}{rest.length ? <>{form.message ? ' · ' : ''}{rest.join(' · ')}</> : null}</span>
+  return <span className="bo-says bad bo-error" role="alert"><ToastText text={[form.message, ...rest].filter(Boolean).join(' · ')} /></span>
 }
 
 /** the foot of a full-page form: what went wrong, a way back, and the one red button */

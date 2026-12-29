@@ -111,6 +111,24 @@ describe('scanning a ticket', () => {
     expect((await scan(w.api, w, order.tickets[0].code, { confirm: true })).data.result).toBe('reject')
   })
 
+  it('refuses a ticket made in practice mode once that is off, and says why', async () => {
+    const order = await timed(w, TODAY, '11:00', adult(w, 3))
+    const [a, b, c] = order.tickets.map(t => t.code)
+    w.setNow('2027-03-10T11:00:00Z')
+    expect((await scan(w.api, w, a)).data.result).toBe('ok')   // that is what practice is for
+    w.app.config.practice = false
+    for (const code of [a, b]) {
+      expect((await scan(w.api, w, code, { confirm: true })).data, code).toMatchObject({ result: 'reject', reason: 'void', message: 'this ticket was made in practice mode: nobody paid for it' })
+    }
+    expect(await statusOf(w, b)).toBe('valid')
+    // one that was really paid for gets in, and so does a partner's, which has no order here
+    await w.db.run(sql`update orders set practice = false where number = ${order.number}`)
+    expect((await scan(w.api, w, b)).data.result).toBe('ok')
+    await w.db.run(sql`update orders set practice = true where number = ${order.number}`)
+    await w.db.run(sql`update tickets set order_id = null where code = ${c}`)
+    expect((await scan(w.api, w, c)).data.result).toBe('ok')
+  })
+
   it('refuses a ticket for another exhibition, and leaves it good for its own', async () => {
     const other = await otherShow(w)
     const here = await timed(w, TODAY, '11:00', adult(w))
@@ -132,6 +150,29 @@ describe('scanning a ticket', () => {
   it('refuses a code that is not one of ours', async () => {
     const r = await scan(w.api, w, 'https://example.com/menu')
     expect(r.data).toMatchObject({ result: 'reject', reason: 'not_found', ticket: null })
+  })
+
+  it('says so when the code is the order\'s own, the one beside the photo packages', async () => {
+    const order = await timed(w, TODAY, '11:00', adult(w, 2), { addons: [{ id: w.ids.photo, qty: 1 }] })
+    w.setNow('2027-03-10T11:00:00Z')
+    for (const code of [`http://test/o/${order.token}`, order.token, order.number, order.number.replace('-', '').toLowerCase()]) {
+      const r = (await scan(w.api, w, code)).data
+      expect(r, code).toEqual({ result: 'reject', reason: 'order_code', message: `this is the code of order ${order.number}, not a ticket. look the order up under “find guest”`, ticket: null })
+      // and there it is, by the same code
+      expect((await find(w, code)).orders.map(o => o.number), code).toEqual([order.number])
+    }
+    // nobody was let in by it, and the door's log tells it apart from a code that is not ours
+    expect(await statusOf(w, order.tickets[0].code)).toBe('valid')
+    expect((await w.db.query<{ result: string }>(sql`select distinct result from checkins`)).map(c => c.result)).toEqual(['order_code'])
+    // an order for another exhibition is no more use here than its tickets are
+    const other = await otherShow(w)
+    const theirs = await buy(w, { run: other.slug, access: 'timed', date: TODAY, time: '12:00', tickets: [{ id: other.adult, qty: 1 }] })
+    expect((await scan(w.api, w, `http://test/o/${theirs.token}`)).data).toMatchObject({ result: 'reject', reason: 'wrong_exhibition', message: 'this order is for other show in testville' })
+    expect((await find(w, `http://test/o/${theirs.token}`)).orders).toEqual([])
+    // and another company's order is not ours at all
+    await w.db.run(sql`insert into orgs (id, slug, name) values ('org_other', 'other-company', 'Other Company')`)
+    await w.db.run(sql`update orders set org_id = 'org_other' where token = ${theirs.token}`)
+    expect((await scan(w.api, w, theirs.token)).data).toMatchObject({ reason: 'not_found', message: 'this is not one of our tickets' })
   })
 
   it('reads a whole link, a lowercase code and a code with spaces', async () => {
@@ -273,6 +314,70 @@ describe('undoing a scan', () => {
     expect(log.map(l => l.result)).toEqual(['admitted', 'admitted', 'undone', 'admitted', 'undone'])
     const audit = await w.db.query<{ actor: string; entity_id: string }>(sql`select actor, entity_id from audit_log where action = 'ticket.scan_undone' order by at`)
     expect(audit).toEqual([{ actor: 'Dana', entity_id: idA }, { actor: 'Morgan', entity_id: idB }])
+  })
+
+  it('cancels the ticket when its order has been refunded in the meantime, and puts its place back on sale', async () => {
+    await w.signIn()
+    const order = await timed(w, TODAY, '11:00', [{ id: w.ids.family, qty: 1 }, { id: w.ids.adult, qty: 1 }])
+    const [family, one] = [order.tickets.find(t => t.admits === 4)!.code, order.tickets.find(t => t.admits === 1)!.code]
+    const sold = async () => (await w.db.one<{ sold: number }>(sql`select sold from slots where kind = 'slot' and date = ${TODAY} and time = '11:00'`))!.sold
+    w.setNow('2027-03-10T11:00:00Z')
+    expect((await scan(w.api, w, family)).data.result).toBe('ok')
+    const id = (await w.db.one<{ id: string }>(sql`select id from orders where number = ${order.number}`))!.id
+    await refundOrder(w.db, id, { reason: 'they never went in' }, { now: new Date('2027-03-10T11:02:00Z'), actor: 'test', staffId: null, deviceId: null, baseUrl: 'http://test', practice: true, holdMinutes: 10 })
+    // the refund cancelled the ticket nobody had used; the family is still counted as inside
+    expect([await statusOf(w, family), await statusOf(w, one), await sold()]).toEqual(['used', 'void', 4])
+
+    w.setNow('2027-03-10T11:05:00Z')
+    const undone = await w.api('POST', '/api/door/undo', { ticket_id: await ticketId(w, family) })
+    expect(undone.status).toBe(200)
+    expect(undone.data.ticket).toMatchObject({ code: family, status: 'void', used_at: null, used_by: null })
+    expect(await sold()).toBe(0)
+    expect((await scan(w.api, w, family)).data).toMatchObject({ result: 'reject', reason: 'void', message: 'this ticket was cancelled' })
+    expect((await board(w)).total).toEqual({ booked: 0, inside: 0 })
+    expect((await w.api('POST', '/api/door/undo', { ticket_id: await ticketId(w, family) })).data.error.code).toBe('not_used')
+    expect(await sold()).toBe(0)
+  })
+
+  describe('after the rest of the booking was moved', () => {
+    const idOf = async (number: string) => (await w.db.one<{ id: string }>(sql`select id from orders where number = ${number}`))!.id
+    const taken = async () => Object.fromEntries((await w.db.query<{ time: string; sold: number }>(sql`select time, sold from slots where kind = 'slot' and date = ${TODAY} and sold > 0 order by time`)).map(s => [s.time, s.sold]))
+    const move = async (number: string, time: string) => w.api('POST', `/api/staff/orders/${await idOf(number)}/move`, { date: TODAY, time })
+    /** two tickets for 11:00: one is scanned, then the booking is moved to 15:00, which only takes the other one along */
+    async function scannedAndMoved() {
+      await w.signIn()
+      const order = await timed(w, TODAY, '11:00', adult(w, 2))
+      const [a, b] = order.tickets.map(t => t.code)
+      w.setNow('2027-03-10T11:00:00Z')
+      expect((await scan(w.api, w, a)).data.result).toBe('ok')
+      expect((await move(order.number, '15:00')).status).toBe(200)
+      expect(await taken()).toEqual({ '11:00': 1, '15:00': 1 })
+      return { order, a, b }
+    }
+
+    it('brings the ticket to the order\'s time', async () => {
+      const { a } = await scannedAndMoved()
+      const undone = await w.api('POST', '/api/door/undo', { ticket_id: await ticketId(w, a) })
+      expect(undone.data.ticket).toMatchObject({ code: a, status: 'valid', visit_date: TODAY, visit_time: '15:00' })
+      expect(await taken()).toEqual({ '15:00': 2 })
+      // and there it gets in without a question
+      w.setNow('2027-03-10T15:00:00Z')
+      expect((await scan(w.api, w, a)).data).toMatchObject({ result: 'ok', ticket: { visit_time: '15:00' } })
+    })
+
+    it('leaves the ticket where it was when that time is full, and staff can bring the booking together once there is room', async () => {
+      const { order, a, b } = await scannedAndMoved()
+      const others = await timed(w, TODAY, '15:00', adult(w, 4))
+      const undone = await w.api('POST', '/api/door/undo', { ticket_id: await ticketId(w, a) })
+      expect(undone.data.ticket).toMatchObject({ code: a, status: 'valid', visit_time: '11:00' })
+      expect(await taken()).toEqual({ '11:00': 1, '15:00': 5 })
+      expect((await move(order.number, '15:00')).data.error.code).toBe('sold_out')
+
+      expect((await move(others.number, '16:00')).status).toBe(200)
+      expect((await move(order.number, '15:00')).status).toBe(200)
+      expect(await taken()).toEqual({ '15:00': 2, '16:00': 4 })
+      expect(await w.db.query(sql`select distinct visit_time from tickets where code in ${sql.in([a, b])}`)).toEqual([{ visit_time: '15:00' }])
+    })
   })
 
   it('has nothing to undo on a ticket that was never used, and says so for one that does not exist', async () => {
@@ -445,7 +550,7 @@ describe('finding a guest with no code to show', () => {
   it('finds an order by the name or the email on it, and keeps the email to itself', async () => {
     const order = await timed(w, TODAY, '11:00', adult(w), { buyer: ana })
     await timed(w, TODAY, '11:30', adult(w), { buyer: ben })
-    for (const q of ['García', 'garcia', 'GARCIA', 'ana gar', 'garcía ana', 'ana.garcia@example.com', 'Ana.Garcia', 'ana.garcia@ex']) {
+    for (const q of ['García', 'garcia', 'GARCIA', 'ana gar', 'garcía ana', 'ana.garcia@example.com', 'Ana.Garcia', ' ANA.GARCIA@example.com ']) {
       const found = await find(w, q)
       expect(found.orders.map(o => o.number), q).toEqual([order.number])
     }
@@ -454,6 +559,22 @@ describe('finding a guest with no code to show', () => {
     const res = await w.api('POST', '/api/door/find', { run_id: w.runId, q: 'garcia' })
     expect(res.data.orders[0].email_hint).toBe('a•••@example.com')
     expect(JSON.stringify(res.data)).not.toContain('ana.garcia@example.com')
+  })
+
+  it('never spells an email out, one letter after the other', async () => {
+    const order = await timed(w, TODAY, '11:00', adult(w), { buyer: { name: 'Mara Lind', email: 'secret.address@example.com' } })
+    const dana = await staffMember(w, 'door', 'Dana')
+    const hits = async (q: string) => (await dana('POST', '/api/door/find', { run_id: w.runId, q })).data.orders.length
+    const email = 'secret.address@example.com'
+    for (let n = 3; n < email.length; n++) expect(await hits(email.slice(0, n)), email.slice(0, n)).toBe(email.slice(0, n) === 'secret.address' ? 1 : 0)
+    expect(await hits(email)).toBe(1)
+    expect(await hits(order.number)).toBe(1)
+    // and nobody searches faster than a person types
+    let status = 200
+    for (let i = 0; i < 60 && status === 200; i++) status = (await dana('POST', '/api/door/find', { run_id: w.runId, q: `guess ${i}` })).status
+    expect(status).toBe(429)
+    // which is counted for each member of staff on their own
+    expect((await w.api('POST', '/api/door/find', { run_id: w.runId, q: 'mara' })).status).toBe(200)
   })
 
   it('lets staff let in one, or everyone, with the codes it found', async () => {

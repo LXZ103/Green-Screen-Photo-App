@@ -101,7 +101,7 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
                 <Icon name="gift" />
                 <div className="grow">
                   <div className="mono small">{v.code}</div>
-                  {v.problem ? <div className="small staff-bo-problem">{v.problem}</div> : <div className="small muted">had {money(v.balance)} · pays {money(v.covers)}{v.balance > v.covers ? ` · ${money(v.balance - v.covers)} stays on it` : ''}</div>}
+                  {v.problem ? <div className="small staff-bo-problem">{v.problem}</div> : <div className="small muted num">had {money(v.balance)} · pays {money(v.covers)}{v.balance > v.covers ? ` · ${money(v.balance - v.covers)} stays on it` : ''}</div>}
                 </div>
                 {v.problem ? null : <span className="num strong">−{money(v.covers)}</span>}
                 <Button size="small" icon="x" aria-label={`take voucher ${v.code} off this sale`} onClick={() => onDropVoucher(v.code)} />

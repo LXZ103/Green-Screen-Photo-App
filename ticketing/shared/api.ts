@@ -19,8 +19,10 @@ export interface ApiError { error: { code: string; message: string; fields?: Rec
 
 export interface PublicConfig {
   org: string
-  /** true while no real money can move: payments are pretend and emails are kept instead of sent */
+  /** true while no real money can move: payments are pretend. Whether emails are really sent is a setting of its own */
   practice: boolean
+  /** emails really go out: a sending service is set up */
+  mail: boolean
   hold_minutes: number
 }
 
@@ -138,7 +140,11 @@ export interface Quote { pricing: Pricing; promo_problem: PromoProblem | null }
 
 export interface Buyer { name: string; email: string; phone?: string }
 /** a kiosk (a request carrying a kiosk's key) may leave the buyer out, or give only part of it */
-export interface CreateOrderInput extends QuoteInput { buyer: Buyer; locale: Locale; marketing?: boolean }
+export interface CreateOrderInput extends QuoteInput {
+  buyer: Buyer; locale: Locale; marketing?: boolean
+  /** the total the guest was shown; the order is refused when the price has changed since */
+  expect_total?: number
+}
 export interface CreateVoucherOrderInput {
   run: string
   amount: number
@@ -158,6 +164,8 @@ export interface PackageView { id: string; label: L; prints: number; digital: bo
 export interface VoucherView {
   code: string; currency: string; initial: number; balance: number; status: 'active' | 'void'
   recipient_name: string | null; recipient_email: string | null; message: string | null; design: string | null; expires_on: string | null
+  /** it went to the recipient by email, or is about to */
+  mailed: boolean
 }
 export interface PaymentView { kind: 'charge' | 'refund'; provider: string; amount: number; at: string }
 
@@ -170,7 +178,7 @@ export interface OrderView {
   locale: Locale
   currency: string
   buyer: { name: string | null; email: string | null }
-  run: { slug: string; name: string; short: string; tint: string; art: Art; venue: VenueView; duration_minutes: number }
+  run: { slug: string; name: string; short: string; tint: string; art: Art; venue: VenueView; duration_minutes: number; is_example: boolean }
   access: Access | null
   visit_date: string | null
   visit_time: string | null
@@ -178,17 +186,23 @@ export interface OrderView {
   paid: number
   refunded: number
   hold_expires_at: string | null
+  /** the time on the server: the clock of the guest's phone may be minutes off */
+  now: string
   created_at: string
   paid_at: string | null
   tickets: TicketView[]
   packages: PackageView[]
   voucher: VoucherView | null
   payments: PaymentView[]
+  /** the tickets (or the receipt of a gift voucher) went to the buyer by email, or are about to. Without it they are on the order's page only */
+  mailed: boolean
   /** the guest may move this booking themselves right now */
   can_move: boolean
   /** … until this moment */
   move_until: string | null
   practice: boolean
+  /** made in practice mode, which is over: nobody paid for it, so nothing on it is good for anything */
+  practice_over: boolean
 }
 
 export interface PayInput {
@@ -204,6 +218,8 @@ export interface TicketPage {
   order_number: string | null
   run: OrderView['run']
   practice: boolean
+  /** made in practice mode, which is over: it lets nobody in */
+  practice_over: boolean
 }
 
 export interface GroupRequestInput {

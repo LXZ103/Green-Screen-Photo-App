@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import type { Me, StaffRun } from '../../shared/api-staff'
+import { mediumDate } from '../../shared/format'
 import { api } from '../lib/api'
 import { useLoad, useStored } from '../lib/hooks'
 import { Link, matchPath, navigate, usePath } from '../lib/router'
@@ -36,14 +37,14 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
     const rest = path.slice(`/staff/${open.a.path}`.length)
     return (
       <>
-        {me.practice ? <PracticeStrip staff /> : null}
+        {me.practice ? <PracticeStrip mail={me.mail} /> : null}
         <Suspense fallback={<Loading />}><Area me={me} run={run} rest={rest} onExit={() => navigate('/staff')} /></Suspense>
       </>
     )
   }
   return (
     <div className="staff-home">
-      {me.practice ? <PracticeStrip staff /> : null}
+      {me.practice ? <PracticeStrip mail={me.mail} /> : null}
       <header className="staff-top">
         <div className="row"><Wordmark size={20} /><span className="muted strong">staff</span></div>
         <div className="row"><span className="muted small">{me.name}</span><Button size="small" icon="logout" onClick={signOut}>sign out</Button></div>
@@ -55,7 +56,7 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
               <div className="stack" style={{ gap: 4 }}>
                 <span className="eyebrow">you are working on</span>
                 <h1>{run.name}</h1>
-                <span className="muted">{run.venue} · {run.city}</span>
+                <span className="muted">{run.venue} · {run.city}{run.is_example ? ' · example' : ''}</span>
               </div>
               <Button onClick={() => setRunId(null)}>change</Button>
             </section>
@@ -88,8 +89,9 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
                   <span className="strong" style={{ fontSize: 18 }}>{r.name}</span>
                   <span className="muted small">{r.venue} · {r.city}</span>
                   <span className="row" style={{ gap: 6 }}>
-                    {r.state === 'soon' ? <Badge tone="warn">opens {r.starts_on}</Badge> : <Badge tone="ok">open</Badge>}
+                    {r.state === 'soon' ? <Badge tone="warn">opens {mediumDate(r.starts_on, 'en')}</Badge> : <Badge tone="ok">open</Badge>}
                     {r.status !== 'on_sale' ? <Badge tone="off">{r.status}</Badge> : null}
+                    {r.is_example ? <Badge line>example</Badge> : null}
                   </span>
                 </button>
               ))}

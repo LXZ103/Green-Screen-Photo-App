@@ -2,7 +2,7 @@ import { useState, type ChangeEvent, type FormEvent } from 'react'
 import type { ImportDone, ImportOutcome, ImportProblem, OpsImport, OpsImportRow, OpsPartner, OpsRun, PartnerInput } from '../../../shared/api-ops'
 import { api, qs } from '../../lib/api'
 import { useAction, useLoad } from '../../lib/hooks'
-import { Link, navigate, useQuery } from '../../lib/router'
+import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Icon, Note, Select, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
 import type { AdminPageProps } from '../types'
 import { atHere, count, Empty, Facts, Kpis, LinkButton, Num, OpsPage, percentOf, plural, Share, TableCard, Tabs, useProblems, Waiting } from './ui'
@@ -13,12 +13,12 @@ import { atHere, count, Empty, Facts, Kpis, LinkButton, Num, OpsPage, percentOf,
 // /admin/partners/imports   lists imported so far   /admin/partners/imports/<id>                one list, its problems, undo
 
 export default function Partners({ rest }: AdminPageProps) {
-  const [a, b] = rest.split('/').filter(Boolean)
+  const a = matchPath('/:a/*', rest)?.a, b = matchPath('/:a/:b/*', rest)?.b
   if (!a) return <List />
   if (a === 'new') return <PartnerForm />
   if (a === 'import') return <ImportList />
-  if (a === 'imports') return b ? <OneImport key={b} id={decodeURIComponent(b)} /> : <Imports />
-  return <PartnerForm key={a} id={decodeURIComponent(a)} />
+  if (a === 'imports') return b ? <OneImport key={b} id={b} /> : <Imports />
+  return <PartnerForm key={a} id={a} />
 }
 
 const views = (on: 'partners' | 'imports') => (
@@ -224,7 +224,7 @@ function ImportList() {
                 <Field label="exhibition" error={err('run_id')}>
                   <Select value={run} onChange={e => { setRun(e.target.value); changed('run_id') }}>
                     <option value="">choose…</option>
-                    {[...(runs.data ?? [])].filter(r => r.state !== 'ended').sort((a, b) => a.name.localeCompare(b.name)).map(r => <option key={r.id} value={r.id}>{r.name} · {r.city}</option>)}
+                    {[...(runs.data ?? [])].filter(r => r.state !== 'ended').sort((a, b) => a.name.localeCompare(b.name)).map(r => <option key={r.id} value={r.id}>{r.name} · {r.city}{r.is_example ? ' · example' : ''}</option>)}
                   </Select>
                 </Field>
               </div>
@@ -284,17 +284,17 @@ function Imports() {
       <Waiting of={list}>
         {rows => !rows.length ? <Empty>no lists imported yet.</Empty> : (
           <TableCard dim={list.loading}>
-            <table className="table">
-              <thead><tr><th>imported</th><th>partner</th><th>exhibition</th><th className="admin-ops-wide">file</th><th className="right">tickets made</th><th className="right">left out</th><th className="right">used</th><th>state</th></tr></thead>
+            <table className="table admin-ops-list">
+              <thead><tr><th>imported</th><th>partner</th><th>exhibition</th><th className="admin-ops-wide">file</th><th className="right">tickets made</th><th className="right admin-ops-wide">left out</th><th className="right">used</th><th>state</th></tr></thead>
               <tbody>
                 {rows.map(i => (
                   <tr key={i.id} className="click" onClick={() => navigate(`/admin/partners/imports/${i.id}`)}>
                     <td><div className="admin-ops-two"><Link to={`/admin/partners/imports/${i.id}`} className="strong" onClick={e => e.stopPropagation()}>{atHere(i.created_at)}</Link><small className="keep">{i.by ? `by ${i.by}` : ''}</small></div></td>
                     <td className="keep">{i.partner}</td>
-                    <td><div className="admin-ops-two"><span>{i.run}</span><small>{i.city}</small></div></td>
+                    <td className="wrap"><div className="admin-ops-two"><span>{i.run}</span><small>{i.city}</small></div></td>
                     <td className="admin-ops-wide keep">{i.filename ?? <span className="admin-ops-zero">pasted</span>}</td>
                     <td className="right num">{count(i.created)}</td>
-                    <td className="right num"><Num value={i.skipped} /></td>
+                    <td className="right num admin-ops-wide"><Num value={i.skipped} /></td>
                     <td className="right num"><Num value={i.used} /></td>
                     <td><ImportState i={i} /></td>
                   </tr>

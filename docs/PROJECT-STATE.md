@@ -1,6 +1,6 @@
 # imagine booth — project state & handoff
 
-_Last updated 2026-12-28. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`, and for the tickets app `ticketing/README.md` and `TICKETS-DECISIONS.md` (what was chosen without asking)._
+_Last updated 2026-12-29. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`, and for the tickets app `ticketing/README.md` and `TICKETS-DECISIONS.md` (what was chosen without asking)._
 
 ## What this is
 Green-screen photo software for museums, exhibits and events, themed for **Imagine** (theimagineteam.com: red `#B80021`,
@@ -24,8 +24,8 @@ the photo on screen (and undo it). A self-serve booth never opens on the home sc
 - Sold in four places: online store, box office (iPad or tablet in a browser), self-serve kiosk, partner sellers (their ticket
   lists are imported so the tickets scan at the door). Door scanning included.
 - Timed entry, day tickets and open tickets: each run picks its own and can mix them.
-- **Payment company not chosen yet: everything runs in practice mode** (pretend payments, emails kept in the back office).
-  The payment part must stay swappable.
+- **Payment company not chosen yet: everything runs in practice mode** (pretend payments). The payment part must stay swappable.
+  Emails are a separate switch: they are kept in the back office until a sending service is set up (`EMAIL_PROVIDER`).
 - No offline mode. Walk-up tickets are emailed to the guest's phone.
 - Booth link: prepaid photo packages, photos sent to the order's email, photo packages sold at the box office.
 - Promo codes, add-ons, group and school bookings, gift vouchers, all themed per exhibition.
@@ -43,16 +43,21 @@ it. The project's own guessable address answers "nothing here". The owner passwo
 `ticketing/README.md` ("On Vercel with a Postgres database"); always use the `vercel` command line with `--scope goodsuits-team`,
 and run the database set-up first when `server/db/schema.ts` changed.
 
-**Verified for tickets (2026-12-28, on a Mac, in headless Chrome and the real desktop app):** 243 tests and the type check;
+**Verified for tickets (2026-12-28 and 29, on a Mac, in headless Chrome and the real desktop app):** 575 tests and the type check;
 the production build; a whole purchase on a phone-sized screen in English and Spanish (timed, day and open tickets, promo
 code, gift voucher bought and spent, group request, finding and moving an order); the box office on a tablet-sized screen (cash
 sale with change, voucher sale, lookup, move, part and full refund, day totals); the door with a pretend camera, a handheld
 scanner and typed codes, every answer it can give; a kiosk sale in both languages and a kiosk switched off mid-sale; every back
 office page at two sizes with nothing pressable under 44 px; the real desktop app against the real server (home screen →
-tickets window → ticket lookup → package used → undone).
+tickets window → ticket lookup → package used → undone); a database from the version before opens in this one with every order in it.
 **NOT verified for tickets:** real card payments (none exist), real email sending, a real iPad, phone, kiosk screen, camera or
-handheld scanner, printing tickets on paper, Windows, load beyond a small concurrency check, a native speaker's read of the
-Spanish, legal and tax wording.
+handheld scanner, printing tickets on paper, Windows, many people buying at once on a hosted database, the once-a-day request on
+Vercel, a native speaker's read of the Spanish, legal and tax wording.
+
+**A review of the whole tickets app on 2026-12-29** (money, places, sign-in and devices, emails, going live, the pages guests and
+staff see, and these documents) led to well over a hundred repairs. The rules that came with it are marked *(review)* in `TICKETS-DECISIONS.md`.
+Database version 4: run the set-up before sending this version to a hosted copy. Two things now stop that build or start on purpose:
+no `PUBLIC_URL`, and an owner password under ten characters.
 
 Everything that was chosen without asking the owner is listed in `TICKETS-DECISIONS.md`, for the owner to confirm or change.
 

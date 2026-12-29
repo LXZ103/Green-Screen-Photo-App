@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { sql } from '../server/db/index'
+import { migrate } from '../server/db/schema'
 import { createStaff } from '../server/domain/auth'
 import { adminRoutes } from '../server/routes/admin'
 import { buyer, makeWorld, OWNER, type World } from './helpers'
@@ -568,6 +569,52 @@ describe('promo codes', () => {
     expect((await w.api('POST', base(), promoBody('TENOFF', { kind: 'amount', value: 1000, scope: 'run' }))).status).toBe(200)
     expect((await w.api('POST', base(), promoBody('TENPC', { kind: 'percent', value: 10, scope: 'all' }))).status).toBe(200)
   })
+
+  /** the currency a code belongs to, as it is kept */
+  const currencyOf = async (code: string) => (await w.db.one<{ currency: string | null }>(sql`select currency from promo_codes where code = ${code}`))!.currency
+  /** a second run, at a venue with another currency, added after the codes were made */
+  async function runInEuros(): Promise<string> {
+    const venue = await w.api('POST', '/api/admin/venues', venueBody({ currency: 'EUR', timezone: 'Europe/Madrid', country: 'ES' }))
+    const show = (await w.api('GET', '/api/admin/exhibitions')).data[0]
+    const run = await w.api('POST', '/api/admin/runs', runBody(show.id, venue.data.id))
+    expect(run.status).toBe(200)
+    return `/api/admin/runs/${run.data.id}/promos`
+  }
+  it('gives an amount off the currency it was typed in, and a venue added later does not change what it means', async () => {
+    const all = (await w.api('POST', base(), promoBody('TENOFF', { kind: 'amount', value: 1000, scope: 'all' }))).data
+    await w.api('POST', base(), promoBody('TENPC', { kind: 'percent', value: 10, scope: 'all' }))
+    expect([await currencyOf('TENOFF'), await currencyOf('TENPC')]).toEqual(['USD', null])
+    const euros = await runInEuros()
+    // ten dollars off is not ten euros off: over there the code is off, and cannot be switched on. A percentage works everywhere
+    const there = (await w.api('GET', euros)).data
+    expect(there.map((p: any) => [p.code, p.active]).sort()).toEqual([['TENOFF', false], ['TENPC', true]])
+    expect((await w.api('PUT', `${euros}/${all.id}`, { ...all, active: true })).data.error.fields).toHaveProperty('scope')
+    expect(await currencyOf('TENOFF')).toBe('USD')
+    // at home it still works, for every run in dollars, and can still be changed and switched off
+    expect((await quote('TENOFF')).data.pricing.discount).toBe(1000)
+    expect((await w.api('PUT', `${base()}/${all.id}`, { ...all, value: 1200 })).data).toMatchObject({ value: 1200, scope: 'all', active: true })
+    expect((await w.api('PUT', `${base()}/${all.id}`, { ...all, active: false })).data.active).toBe(false)
+    // changed into a percentage it belongs to no currency
+    expect((await w.api('PUT', `${base()}/${all.id}`, { ...all, kind: 'percent', value: 10 })).status).toBe(200)
+    expect(await currencyOf('TENOFF')).toBeNull()
+  })
+  it('switches an amount off when its venue gets another currency, until it is saved again', async () => {
+    const made = (await w.api('POST', base(), promoBody('TAKE7', { kind: 'amount', value: 700 }))).data
+    const venue = (await w.api('GET', '/api/admin/venues')).data[0]
+    expect((await w.api('PUT', `/api/admin/venues/${venue.id}`, { ...venue, currency: 'JPY' })).status).toBe(200)
+    const now = (await w.api('GET', base())).data.find((p: any) => p.code === 'TAKE7')
+    expect(now.active).toBe(false)
+    expect((await w.api('PUT', `${base()}/${made.id}`, { ...now, active: true })).data).toMatchObject({ code: 'TAKE7', active: true })
+    expect(await currencyOf('TAKE7')).toBe('JPY')
+  })
+  it('finds out the currency of the amounts off a database already had', async () => {
+    await w.api('POST', base(), promoBody('TENOFF', { kind: 'amount', value: 1000, scope: 'all' }))
+    await w.db.exec('alter table promo_codes drop column currency')
+    await w.db.run(sql`update meta set value = '3'::jsonb where key = 'schema'`)
+    await migrate(w.db)
+    expect(await w.db.query(sql`select code, currency from promo_codes order by code`)).toEqual([
+      { code: 'FIVER', currency: 'USD' }, { code: 'TENOFF', currency: 'USD' }, { code: 'TEST10', currency: null }])
+  })
 })
 
 describe('orders', () => {
@@ -731,6 +778,36 @@ describe('orders', () => {
     expect((await adminOrder(w.api, paid.number)).refunded).toBe(500)
     expect((await w.api('POST', `/api/admin/orders/${o.id}/refund`, { mode: 'amount', amount: 0, reason: 'nothing' })).data.error.fields).toHaveProperty('amount')
     expect((await w.api('POST', `/api/admin/orders/${o.id}/refund`, { mode: 'everything', reason: 'x' })).status).toBe(400)
+  })
+  it('gives the money back once when the same refund is sent twice', async () => {
+    const paid = await buy(w, 2)
+    const o = await adminOrder(w.api, paid.number)
+    const send = (ask: Record<string, unknown> = {}) => w.api('POST', `/api/admin/orders/${o.id}/refund`, { mode: 'amount', amount: 500, reason: 'the lift was broken', expect: 500, key: 'made-by-the-screen', ...ask })
+    const refunded = async () => (await adminOrder(w.api, paid.number)).refunded
+    // one that was refused leaves its key free
+    expect((await send({ expect: 400 })).data.error.code).toBe('changed')
+    const both = await Promise.all([send(), send()])   // a double press
+    expect(both.map(r => r.status)).toEqual([200, 200])
+    expect(both[1].data.refund).toEqual(both[0].data.refund)
+    expect((await send()).data.refund).toEqual(both[0].data.refund)   // the answer got lost, and the person pressed again
+    expect(await refunded()).toBe(500)
+    expect((await w.api('GET', '/api/admin/emails?kind=refund')).data.total).toBe(1)
+    // the key of a refund that was made is not good for another one, and a new key is
+    expect((await send({ amount: 600, expect: 600 })).data.error.code).toBe('refund_made')
+    expect((await send({ key: 'made-for-the-next-one' })).status).toBe(200)
+    expect(await refunded()).toBe(1000)
+    expect((await send({ key: 'short' })).status).toBe(400)
+  })
+  it('offers of a gift voucher\'s price only what is still on the voucher', async () => {
+    const guest = visitor(w, '10.0.2.1')
+    const made = await guest('POST', '/api/voucher-orders', { run: w.slug, amount: 5000, buyer, locale: 'en', recipient_name: 'Friend', recipient_email: 'friend@example.com' })
+    const { number } = (await guest('POST', `/api/orders/${made.data.token}/pay`, { outcome: 'approve' })).data
+    expect(await adminOrder(w.api, number)).toMatchObject({ paid: 5000, refundable: 5000, can: { refund: true } })
+    await w.db.run(sql`update vouchers set balance = 1800`)   // 32.00 of it has been spent
+    const o = await adminOrder(w.api, number)
+    expect(o.refundable).toBe(1800)
+    expect((await w.api('POST', `/api/admin/orders/${o.id}/refund-preview`, { mode: 'amount', amount: 300 })).data).toMatchObject({ amount: 300, closes_order: false, left_after: 1500 })
+    expect((await w.api('POST', `/api/admin/orders/${o.id}/refund`, { mode: 'amount', amount: 1800, reason: 'wants the money back' })).data.order).toMatchObject({ status: 'paid', refundable: 0, can: { refund: false } })
   })
 
   it('moves a booking to another time, past the guest\'s own deadline, into places only staff can use', async () => {
@@ -945,7 +1022,7 @@ describe('today', () => {
     const empty = (await w.api('GET', '/api/admin/today')).data
     expect(empty.runs).toHaveLength(1)
     // Wednesday: 15 entry times of 5, and 8 day tickets
-    expect(empty.runs[0]).toMatchObject({ id: w.runId, name: 'Test Show', today: '2027-03-10', currency: 'USD', booked: 0, capacity: 83, admitted: 0, taken: 0, hours: [['10:00', '18:00']] })
+    expect(empty.runs[0]).toMatchObject({ id: w.runId, name: 'Test Show', is_example: true, today: '2027-03-10', currency: 'USD', booked: 0, capacity: 83, admitted: 0, taken: 0, hours: [['10:00', '18:00']] })
     expect(empty.runs[0].days.map((d: any) => d.date)).toEqual(['2027-03-11', '2027-03-12', '2027-03-13', '2027-03-14', '2027-03-15', '2027-03-16', '2027-03-17'])
     expect(empty.runs[0].days[3]).toEqual({ date: '2027-03-14', open: false, booked: 0, capacity: 0 })   // Sunday
     expect(empty.attention).toEqual({ group_requests: 0, failed_emails: 0, ending: [] })

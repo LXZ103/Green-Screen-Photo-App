@@ -124,7 +124,7 @@ describe('reports', () => {
     expect(tickets.total.amount + addons.total.amount).toBe(sum('subtotal'))
 
     const vouchers = await report(w, 'vouchers')
-    expect(vouchers.rows).toEqual([{ currency: 'USD', country: 'US', sold_count: 1, sold: 5000, given_count: 0, given: 0, spent: 3520, refunded: 0, adjusted: 0, outstanding_count: 1, outstanding: 1480 }])
+    expect(vouchers.rows).toEqual([{ currency: 'USD', country: 'US', sold_count: 1, sold: 5000, given_count: 0, given: 0, spent: 3520, refunded: 0, given_back: 0, adjusted: 0, outstanding_count: 1, outstanding: 1480 }])
 
     // the same numbers as a file: plain decimals, a currency column, dates as YYYY-MM-DD
     const file = await download(w, `/api/admin/ops/reports/sales.csv?run=${w.runId}&${MARCH}`)
@@ -134,6 +134,33 @@ describe('reports', () => {
     expect(file.rows).toHaveLength(32)
     expect(file.text).toContain('\r\n2027-03-10,USD,4,7,164.00,4.00,14.00,17.40,24.20,167.20\r\n')
     expect(file.text).toContain('\r\n2027-03-09,USD,0,0,0.00,0.00,0.00,0.00,0.00,0.00\r\n')
+  })
+
+  it('count tickets given free of charge as tickets and people, never as money', async () => {
+    // at the box office there is no booking fee, and 10% tax on top: two adults are 4400
+    const sell = async (body: Record<string, unknown>): Promise<string> => {
+      const r = await w.api('POST', '/api/staff/sales', { run_id: w.runId, access: 'timed', date: '2027-03-11', time: '11:00', ...body })
+      expect(r.status, JSON.stringify(r.data)).toBe(200)
+      return r.data.order.view.token
+    }
+    const free = { tenders: [{ type: 'comp', reason: 'press night' }] }
+    await sell({ tickets: [{ id: w.ids.adult, qty: 1 }], tenders: [{ type: 'cash', tendered: 5000 }] })
+    await sell({ tickets: [{ id: w.ids.adult, qty: 2 }], addons: [{ id: w.ids.photo, qty: 1 }], promo: 'TEST10', ...free })
+    const back = await sell({ time: '12:00', tickets: [{ id: w.ids.adult, qty: 2 }], ...free })
+    await refund(w, back, NOW)                                   // a free order that is cancelled gives no money back either
+
+    const sales = (await report(w, 'sales')).groups[0].total
+    expect(sales).toEqual({ orders: 3, tickets: 5, gross: 2000, discounts: 0, fees: 0, tax: 200, tax_added: 200, refunds: 0, net: 2200 })
+    const channels = (await report(w, 'channels')).groups[0]
+    expect(channels.rows.find((r: any) => r.channel === 'box_office')).toEqual({ channel: 'box_office', orders: 3, tickets: 5, taken: 2200, refunds: 0, net: 2200 })
+    // the ways of paying always said so: the free ones have a line of their own and are not money in
+    expect((await report(w, 'payments')).groups[0].total.money_in).toBe(sales.net)
+    const tickets = (await report(w, 'tickets')).groups[0].total, addons = (await report(w, 'addons')).groups[0].total
+    expect(tickets).toEqual({ qty: 5, people: 5, cancelled: 2, amount: 2000 })
+    expect(addons).toMatchObject({ qty: 1, amount: 0 })
+    expect((await report(w, 'promos')).groups[0].total).toEqual({ uses: 1, discount: 0, sales: 0 })
+    // the people are expected at the door like anybody else
+    expect((await report(w, 'attendance')).total).toMatchObject({ booked: 3 })
   })
 
   it('never add different currencies together', async () => {
@@ -351,6 +378,54 @@ describe('gift vouchers', () => {
     expect((await w.api('POST', `/api/admin/ops/vouchers/${v.id}/adjust`, { amount: -2000, reason: 'all of it' })).data.balance).toBe(0)
   })
 
+  it('add up in their report: one made free of charge was given, not sold, and one that was refunded is no longer out there', async () => {
+    const make = async (tender: Record<string, unknown>): Promise<string> => {
+      const r = await w.api('POST', '/api/staff/voucher-sales', { run_id: w.runId, amount: 5000, tenders: [tender] })
+      expect(r.status, JSON.stringify(r.data)).toBe(200)
+      return r.data.order.id
+    }
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const row = async () => (await report(w, 'vouchers', `from=${day(-1)}&to=${day(1)}`)).rows[0]
+    /** what came and went on these days is what is still out there: every voucher here was made on them */
+    const adds = (r: any) => r.sold + r.given - r.spent + r.refunded - r.given_back + r.adjusted
+
+    await make({ type: 'comp', reason: 'a prize' })
+    expect(await row()).toMatchObject({ sold_count: 0, sold: 0, given_count: 1, given: 5000, adjusted: 0, outstanding: 5000 })
+    const back = await make({ type: 'cash', tendered: 5000 })
+    expect(await row()).toMatchObject({ sold_count: 1, sold: 5000, given: 5000, adjusted: 0, outstanding: 10000 })
+    const done = await w.api('POST', `/api/staff/orders/${back}/refund`, { kind: 'full', reason: 'bought by mistake' })
+    expect(done.status, JSON.stringify(done.data)).toBe(200)
+    const after = await row()
+    // what went back to the buyer is not mixed up with changes by hand
+    expect(after).toMatchObject({ sold: 5000, given: 5000, given_back: 5000, adjusted: 0, outstanding: 5000 })
+    expect(adds(after)).toBe(after.outstanding)
+    // a voucher switched off by hand, or changed by hand, is counted the way it was
+    const given = (await issue(w)).data
+    await w.api('POST', `/api/admin/ops/vouchers/${given.id}/adjust`, { amount: -1000, reason: 'typed too much' })
+    const last = await row()
+    expect(last).toMatchObject({ given_count: 2, given: 8000, given_back: 5000, adjusted: -1000, outstanding: 7000 })
+    expect(adds(last)).toBe(last.outstanding)
+    const file = (await download(w, `/api/admin/ops/reports/vouchers.csv?from=${day(-1)}&to=${day(1)}`)).rows
+    expect(['given back to buyers', 'changed by hand'].map(column => file[1][file[0].indexOf(column)])).toEqual(['50.00', '-10.00'])
+    // part of a price given back counts the same way, and so does a refund from before they were written into the voucher's history
+    const part = await make({ type: 'cash', tendered: 5000 })
+    expect((await w.api('POST', `/api/staff/orders/${part}/refund`, { kind: 'amount', amount: 2000, reason: 'a smaller one after all' })).status).toBe(200)
+    await w.db.run(sql`delete from voucher_tx where kind = 'adjust' and order_id = ${back}`)
+    const both = await row()
+    expect(both).toMatchObject({ sold: 10000, given_back: 7000, adjusted: -1000, outstanding: 10000 })
+    expect(adds(both)).toBe(both.outstanding)
+  })
+
+  it('are listed a hundred at a time, from wherever the list is asked to go on', async () => {
+    await issue(w)
+    const from = async (offset: string) => { const r = await w.api('GET', `/api/admin/ops/vouchers?offset=${offset}`); return [r.status, r.data.rows?.length] }
+    expect(await from('0')).toEqual([200, 1])
+    expect(await from('0.5')).toEqual([200, 1])
+    expect(await from('1.5')).toEqual([200, 0])
+    expect(await from('-3')).toEqual([200, 1])
+    expect(await from('soon')).toEqual([200, 1])
+  })
+
   it('are only issued in a currency one of the venues uses', async () => {
     expect((await w.api('GET', '/api/admin/ops/currencies')).data).toEqual([{ currency: 'USD', country: 'US' }])
     const no = await issue(w, { currency: 'JPY' })
@@ -527,7 +602,8 @@ describe('partner sellers', () => {
     expect(no.data.error).toMatchObject({ code: 'too_many_rows' })
     expect(no.data.error.message).toContain('5,001 rows')
     expect(await count(w, 'tickets')).toBe(0)
-    // exactly 5,000 open tickets go in
+    // exactly 5,000 open tickets go in, when the run sells that many
+    await w.db.run(sql`update runs set open_capacity = 5000 where id = ${w.runId}`)
     const most = await send(w, '', many.slice(0, many.lastIndexOf('\n')))
     expect(most.data).toMatchObject({ total: 5000, created: 5000, skipped: 0 })
     expect(await count(w, 'tickets')).toBe(5000)
@@ -709,12 +785,14 @@ describe('example sales', () => {
     expect(await some(sql`select count(*)::int as n from order_items where kind = 'ticket' and code = 'vip'`)).toBeGreaterThan(30)
     expect(await some(sql`select count(distinct currency)::int as n from orders`)).toBeGreaterThan(5)
 
-    // the reports show them, one group per currency, each adding up to its own orders
+    // the reports show them, one group per currency, each adding up to its own orders; the free ones are counted, at no money
     // paid for up to a fortnight before the first visits, three weeks back
     const sales = await report(w, 'sales', 'from=2027-01-20&to=2027-03-11')
     expect(sales.groups.length).toBeGreaterThan(5)
     for (const g of sales.groups) {
-      const direct = (await w.db.one<{ gross: number; n: number }>(sql`select coalesce(sum(subtotal), 0)::float8 as gross, count(*)::int as n from orders where org_id = ${w.orgId} and currency = ${g.currency} and kind <> 'voucher'`))!
+      const direct = (await w.db.one<{ gross: number; n: number }>(sql`
+        select coalesce(sum(subtotal) filter (where not exists (select 1 from payments p where p.order_id = o.id and p.provider = 'comp')), 0)::float8 as gross, count(*)::int as n
+        from orders o where org_id = ${w.orgId} and currency = ${g.currency} and kind <> 'voucher'`))!
       expect([g.currency, g.total.orders, g.total.gross]).toEqual([g.currency, direct.n, direct.gross])
     }
 

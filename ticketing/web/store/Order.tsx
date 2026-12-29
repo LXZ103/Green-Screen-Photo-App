@@ -6,9 +6,10 @@ import { api, qs } from '../lib/api'
 import { useAction, useLoad, useNow } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, navigate } from '../lib/router'
-import { Badge, Button, Failed, Icon, Loading, Note, Qr, Sheet, TextInput, useToast } from '../ui/kit'
-import { DayWait, MonthCalendar, SlotPicker } from './Calendar'
-import { Fact, Message, Picture, PriceSummary, tint, useErrorText, useTitle } from './parts'
+import { Badge, Button, Failed, Icon, Note, Qr, Sheet, TextInput, useToast } from '../ui/kit'
+import { DayWait, dayOver, MonthCalendar, SlotPicker } from './Calendar'
+import { finish, overForGood, shares, startAgain } from './cart'
+import { Example, Fact, Loading, Message, Num, Picture, PriceSummary, tint, Title, useErrorText, useTitle } from './parts'
 
 // An order's own page. While it is unpaid this is where the guest pays; afterwards it is where their tickets live.
 
@@ -19,18 +20,19 @@ export default function Order({ token }: { token: string }) {
   const order = load.data
   useTitle(order ? `${order.run.short} · ${order.number}` : undefined)
   useEffect(() => { if (order) suggest(order.locale) }, [order, suggest])
+  useEffect(() => { if (order?.status === 'paid') finish(order) }, [order])
   if (load.error && !order) {
     if (load.error.status === 404) return <Message icon="search" title={t('order.missing')}><p className="muted">{t('order.missingText')}</p><Link to="/find" className="btn">{t('footer.find')}</Link></Message>
     return <Failed error={new Error(errorText(load.error))} retry={load.reload} label={t('common.tryAgain')} />
   }
   if (!order) return <Loading />
   if (order.status === 'pending') return <Pay order={order} onChange={load.set} />
-  if (order.status === 'paid') return <Paid order={order} onChange={load.set} />
+  if (order.status === 'paid' && !order.practice_over) return <Paid order={order} onChange={load.set} />
   return <Closed order={order} />
 }
 
 /** "Friday 15 January 2027 · 2:30 pm", "any day until …", or nothing for a gift voucher */
-function useWhen(order: OrderView): string {
+export function useWhen(order: OrderView): string {
   const { t, date, time } = useI18n()
   if (order.access === 'open') return t('pass.anyDay')
   if (!order.visit_date) return ''
@@ -43,8 +45,9 @@ function Head({ order, eyebrow, title, wide, children }: { order: OrderView; eye
       <div className="store-order-pic no-print"><Picture src={order.run.art.hero} eager /></div>
       <div className={`${wide ? 'store-order-wide narrow-pad' : 'narrow'} store-order-head-in`}>
         <span className="eyebrow">{eyebrow}</span>
-        <h1>{title}</h1>
+        <Title>{title}</Title>
         {children}
+        <Example run={order.run} />
       </div>
     </header>
   )
@@ -53,9 +56,11 @@ function Head({ order, eyebrow, title, wide, children }: { order: OrderView; eye
 // ---- paying ----
 
 function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) => void }) {
-  const { t, money } = useI18n()
+  const { t, tx, money } = useI18n()
   const errorText = useErrorText()
-  const now = useNow(1000)
+  // the time left is counted by the server's clock: the one on a phone may be minutes off
+  const [ahead] = useState(() => Date.now() - Date.parse(order.now))
+  const now = useNow(1000) - ahead
   const when = useWhen(order)
   const m = (amount: number) => money(amount, order.currency, order.run.venue.country)
   const [codes, setCodes] = useState<{ code: string; balance: number }[]>([])
@@ -84,9 +89,11 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
   })
   const cancel = useAction(async () => {
     await api.post(`/api/orders/${order.token}/cancel`)
+    finish(order)
     navigate(order.kind === 'voucher' ? `/e/${order.run.slug}/gift` : `/e/${order.run.slug}/book`)
   })
-  const lost = pay.error && ['hold_expired', 'sold_out', 'closed', 'past', 'order_closed'].includes(pay.error.code)
+  const again = useAction(async () => navigate(await startAgain(order)))
+  const lost = !!pay.error && overForGood(pay.error)
 
   return (
     <div className="store-order">
@@ -94,7 +101,7 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
         {when ? <p className="store-order-when">{when}</p> : null}
       </Head>
       <div className="narrow stack store-order-body">
-        {holds ? (
+        {holds && !lost ? (
           msLeft > 0
             ? <Note tone={msLeft < 120000 ? 'warn' : undefined}><span className="row" style={{ gap: 8 }}><Icon name="clock" size={18} /><span>{t('pay.holding')} <b className="num">{clock}</b></span></span></Note>
             : <Note tone="warn">{t('pay.holdOver')}</Note>
@@ -106,16 +113,19 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
             <span className="mono small faint keep-line">{order.number}</span>
           </div>
           <PriceSummary pricing={order.pricing} country={order.run.venue.country} />
-          {codes.map(c => (
-            <div key={c.code} className="store-sum">
-              <span><Icon name="gift" size={16} /> <span className="mono">{c.code}</span> <button type="button" className="link small" onClick={() => setCodes(list => list.filter(x => x.code !== c.code))}>{t('common.remove')}</button></span>
-              <span className="num">−{m(Math.min(c.balance, total))}</span>
+          {shares(total, codes).map(c => (
+            <div key={c.code} className="store-sum code">
+              <span>
+                <Icon name="gift" size={16} /> <span className="mono">{c.code}</span> <button type="button" className="link small" onClick={() => setCodes(list => list.filter(x => x.code !== c.code))}>{t('common.remove')}</button>
+                {c.stays > 0 ? <small className="store-sum-with">{tx('pay.voucherStays', { amount: <Num>{m(c.stays)}</Num> })}</small> : null}
+              </span>
+              <span className="num">−{m(c.takes)}</span>
             </div>
           ))}
           {codes.length ? <div className="store-sum total"><span>{t('pay.due')}</span><span className="num">{m(due)}</span></div> : null}
         </section>
 
-        {order.kind !== 'voucher' ? (
+        {order.kind !== 'voucher' && total > 0 ? (
           asking ? (
             <form className="stack" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); void check.run() }}>
               <div className="row">
@@ -127,16 +137,21 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
           ) : <div><button type="button" className="link" onClick={() => setAsking(true)}>{t('pay.voucherAsk')}</button></div>
         ) : null}
 
-        {order.practice ? (
+        {/* without practice mode no card can be charged yet; an order with nothing left to pay does not need one */}
+        {order.practice || due === 0 || lost ? (
           <section className="card pad stack store-paybox">
-            <div className="row" style={{ gap: 10 }}><Icon name="card" /><span className="strong">{t('pay.practiceCard')}</span></div>
-            <p className="muted small">{t('pay.practiceText')}</p>
-            {pay.error ? <Note tone="bad">{errorText(pay.error)}</Note> : null}
+            {order.practice ? <div className="row" style={{ gap: 10 }}><Icon name="card" /><span className="strong">{t('pay.practiceCard')}</span></div> : null}
+            {order.practice && due > 0 && !lost ? <p className="muted small">{t('pay.practiceText')}</p> : null}
+            {pay.error ? <Note tone="bad">{errorText(pay.error, lost ? 'pay.over' : undefined)}</Note> : null}
             {lost ? (
-              <Link to={`/e/${order.run.slug}/book`} className="btn primary big block">{t('pay.chooseAgain')}</Link>
+              <>
+                <p className="muted small">{t(order.kind === 'voucher' ? 'closed.cancelledText' : 'pay.overText')}</p>
+                <Button variant="primary" size="big" block busy={again.busy} onClick={() => void again.run()}>{t('pay.chooseAgain')}</Button>
+                {again.error ? <Note tone="bad">{errorText(again.error)}</Note> : null}
+              </>
             ) : (
               <>
-                <Button variant="primary" size="big" block busy={pay.busy} onClick={() => void pay.run('approve')}>{due > 0 ? t('pay.pay', { amount: m(due) }) : t('pay.complete')}</Button>
+                <Button variant="primary" size="big" block busy={pay.busy} onClick={() => void pay.run('approve')}>{due > 0 ? <span>{tx('pay.pay', { amount: <Num>{m(due)}</Num> })}</span> : t('pay.complete')}</Button>
                 {due > 0 ? <div className="center-text"><button type="button" className="link small" disabled={pay.busy} onClick={() => void pay.run('decline')}>{t('pay.tryDecline')}</button></div> : null}
               </>
             )}
@@ -191,7 +206,11 @@ function Paid({ order, onChange }: { order: OrderView; onChange: (o: OrderView) 
   const [moving, setMoving] = useState(false)
   const [seen, setSeen] = useState(0)
   const strip = useRef<HTMLDivElement>(null)
-  const resend = useAction(async () => { await api.post(`/api/orders/${order.token}/resend`); say(t('paid.resent', { email: order.buyer.email ?? '' })) })
+  const resend = useAction(async () => {
+    const o = await api.post<OrderView>(`/api/orders/${order.token}/resend`)
+    onChange(o)
+    say(o.mailed ? t('paid.resent', { email: o.buyer.email ?? '' }) : t('paid.noMail'))
+  })
   useEffect(() => { if (resend.error) say(errorText(resend.error), true) }, [resend.error])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const live = order.tickets.filter(tk => tk.status !== 'void')
@@ -211,13 +230,13 @@ function Paid({ order, onChange }: { order: OrderView; onChange: (o: OrderView) 
         {when ? <p className="store-order-when">{when}</p> : null}
         <div className="store-facts">
           {order.kind !== 'voucher' ? <Fact icon="pin">{order.run.venue.name} · {order.run.venue.address}</Fact> : null}
-          {order.buyer.email ? <Fact icon="mail"><span>{t('paid.sentTo')} <span className="keep">{order.buyer.email}</span></span></Fact> : null}
+          {order.mailed ? <Fact icon="mail"><span>{t('paid.sentTo')} <span className="keep">{order.buyer.email}</span></span></Fact> : <Fact icon="info">{t('paid.here')}</Fact>}
           <Fact icon="list"><span>{t('paid.order')} <span className="mono">{order.number}</span></span></Fact>
         </div>
       </Head>
 
       <div className="store-order-wide stack store-order-body">
-        {order.refunded > 0 ? <Note tone="warn">{t('paid.partRefund', { amount: m(order.refunded) })}</Note> : null}
+        {order.refunded > 0 ? <Note tone="warn">{tx('paid.partRefund', { amount: <Num>{m(order.refunded)}</Num> })}</Note> : null}
 
         {tickets.length ? (
           <section className="stack" style={{ gap: 12 }}>
@@ -260,7 +279,7 @@ function Paid({ order, onChange }: { order: OrderView; onChange: (o: OrderView) 
             </div>
           </section>
         ) : null}
-        {v ? <p className="muted small narrow-pad">{v.recipient_email ? tx('paid.voucherSent', { email: <span className="keep">{v.recipient_email}</span> }) : ''} {tx('gift.terms', { currency: <span className="keep">{v.currency}</span> })}</p> : null}
+        {v ? <p className="muted small narrow-pad">{v.recipient_email ? tx(v.mailed ? 'paid.voucherSent' : 'paid.voucherKept', { email: <span className="keep">{v.recipient_email}</span> }) : ''} {tx('gift.terms', { currency: <span className="keep">{v.currency}</span> })}</p> : null}
 
         <section className="row wrapping no-print narrow-pad" style={{ gap: 10 }}>
           {order.visit_date ? <a className="btn ghost" href={`/api/orders/${order.token}/calendar.ics`}><Icon name="calendar" size={18} />{t('paid.calendar')}</a> : null}
@@ -303,27 +322,29 @@ function MoveSheet({ order, onClose, onMoved }: { order: OrderView; onClose: () 
   const [time, setTime] = useState<string | null>(order.visit_time)
   const dayLoad = useLoad<DayView | null>(() => (date ? api.get<DayView>(`/api/runs/${encodeURIComponent(order.run.slug)}/day${qs({ date })}`) : Promise.resolve(null)), [order.run.slug, date])
   const day = dayLoad.data && dayLoad.data.date === date ? dayLoad.data : null
-  const move = useAction(async () => { onMoved(await api.post<OrderView>(`/api/orders/${order.token}/move`, { date, ...(time ? { time } : {}) })) })
+  const move = useAction(async () => {
+    try { onMoved(await api.post<OrderView>(`/api/orders/${order.token}/move`, { date, ...(time ? { time } : {}) })) } catch (e) { dayLoad.reload(); throw e }   // what was free a moment ago may be gone
+  })
   const same = date === order.visit_date && (access !== 'timed' || time === order.visit_time)
-  const dayOk = access !== 'day' || (!!day?.day && (day.day.state === 'available' || day.day.state === 'low') && day.day.left >= need)
-  const ready = !!date && !same && (access === 'timed' ? !!time : dayOk)
+  const pool = access === 'timed' ? day?.slots.find(s => s.time === time) : day?.day
+  const free = !!pool && (pool.state === 'available' || pool.state === 'low') && pool.left >= need
   return (
     <Sheet open onClose={onClose} title={t('move.title')} closeLabel={t('common.close')}>
       <div className="stack" style={{ gap: 16 }}>
         <p className="muted small">{t('move.text')}</p>
         {run.data ? (
           <MonthCalendar slug={order.run.slug} access={access} country={order.run.venue.country} from={run.data.today > run.data.starts_on ? run.data.today : run.data.starts_on} until={run.data.ends_on}
-            value={date} onPick={d => { setDate(d.date); setTime(null) }} />
+            value={date} onPick={d => { move.clear(); setDate(d.date); setTime(null) }} />
         ) : <DayWait error={run.error} retry={run.reload} />}
         {date && access === 'timed' ? (
           <div className="stack" style={{ gap: 10 }}>
             <span className="strong">{dateText(date, 'long')}</span>
-            {day ? <SlotPicker day={day} value={time} onPick={setTime} need={need} /> : <DayWait error={dayLoad.error} retry={dayLoad.reload} />}
+            {day ? <SlotPicker day={day} value={time} onPick={tm => { move.clear(); setTime(tm) }} need={need} /> : <DayWait error={dayLoad.error} retry={dayLoad.reload} />}
           </div>
         ) : null}
-        {date && access === 'day' && day && !dayOk ? <Note tone="warn">{t('book.dayGone')}</Note> : null}
+        {date && access === 'day' && day && !same && !free ? <Note tone="warn">{t(dayOver(day))}</Note> : null}
         {move.error ? <Note tone="bad">{errorText(move.error)}</Note> : null}
-        <Button variant="primary" block disabled={!ready} busy={move.busy} onClick={() => void move.run()}>{t('move.confirm')}</Button>
+        <Button variant="primary" block disabled={!date || same || !free} busy={move.busy} onClick={() => void move.run()}>{t('move.confirm')}</Button>
       </div>
     </Sheet>
   )
@@ -332,19 +353,21 @@ function MoveSheet({ order, onClose, onMoved }: { order: OrderView; onClose: () 
 // ---- an order that is over ----
 
 function Closed({ order }: { order: OrderView }) {
-  const { t, money } = useI18n()
+  const { t, tx, money } = useI18n()
   const m = (amount: number) => money(amount, order.currency, order.run.venue.country)
-  const again = order.kind === 'voucher' ? `/e/${order.run.slug}/gift` : `/e/${order.run.slug}/book`
+  const again = useAction(async () => navigate(await startAgain(order)))
+  const paidFor = order.status === 'paid' || order.status === 'refunded'
+  const back = order.status === 'refunded' && order.refunded > 0   // a free order gives nothing back: it is simply cancelled
   return (
     <div className="store-order">
       <Head order={order} eyebrow={`${order.run.short} · ${order.number}`}
-        title={order.status === 'refunded' ? t('closed.refunded') : order.status === 'expired' ? t('closed.expired') : t('closed.cancelled')} />
+        title={order.practice_over ? t('closed.practice') : back ? t('closed.refunded') : order.status === 'expired' ? t('closed.expired') : t('closed.cancelled')} />
       <div className="narrow stack store-order-body">
         <p className="muted">
-          {order.status === 'refunded' ? t('closed.refundedText', { amount: m(order.refunded) }) : order.status === 'expired' ? t('closed.expiredText') : t('closed.cancelledText')}
+          {order.practice_over ? t('closed.practiceText') : back ? tx('closed.refundedText', { amount: <Num>{m(order.refunded)}</Num> }) : order.status === 'expired' && order.kind !== 'voucher' ? t('closed.expiredText') : t('closed.cancelledText')}
         </p>
-        {order.status !== 'refunded' ? <div><Link to={again} className="btn primary">{t('pay.chooseAgain')}</Link></div> : null}
-        {order.status === 'refunded' ? <section className="card pad"><PriceSummary pricing={order.pricing} country={order.run.venue.country} /></section> : null}
+        {!paidFor ? <div><Button variant="primary" busy={again.busy} onClick={() => void again.run()}>{t('pay.chooseAgain')}</Button></div> : null}
+        {paidFor ? <section className="card pad"><PriceSummary pricing={order.pricing} country={order.run.venue.country} /></section> : null}
         <div><Link to={`/e/${order.run.slug}`} className="link">{t('paid.about', { name: order.run.short })}</Link></div>
       </div>
     </div>

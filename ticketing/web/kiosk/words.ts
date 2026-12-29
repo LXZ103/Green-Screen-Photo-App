@@ -28,6 +28,7 @@ const en = {
   'welcome.from': 'tickets from {price}',
   'welcome.begin': 'touch to begin',
   'welcome.loading': 'one moment…',
+  'welcome.example': 'example exhibition: dates and prices are invented',
 
   'when.title': 'when would you like to go in?',
   'when.today': 'today · {date}',
@@ -81,7 +82,7 @@ const en = {
   'who.fullDay': 'that is every place left',
   'who.over.one': 'only 1 place is left for this time. take some tickets off, or go back and choose another time.',
   'who.over.other': 'only {n} places are left for this time. take some tickets off, or go back and choose another time.',
-  'who.most': 'one order can hold {n} tickets. for a bigger group, please ask at the box office.',
+  'who.most': 'one order is for up to {n} people. for a bigger group, please ask at the box office.',
   'who.choose': 'choose your tickets',
   'who.people.one': '1 person',
   'who.people.other': '{n} people',
@@ -124,7 +125,8 @@ const en = {
   'done.emailed.other': 'we have emailed them to {email}',
   'done.photo.one': 'take a photo of your code',
   'done.photo.other': 'take a photo of your codes',
-  'done.photoWhy': 'this screen is the only place they are shown.',
+  'done.photoWhy.one': 'this screen is the only place it is shown.',
+  'done.photoWhy.other': 'this screen is the only place they are shown.',
   'done.order': 'order {number}',
   'done.ticket': 'ticket {n} of {of}',
   'done.extras': 'your extras are paid for: show any code here, or your order number, to pick them up.',
@@ -175,6 +177,7 @@ const es: Record<Word, string> = {
   'welcome.from': 'entradas desde {price}',
   'welcome.begin': 'toca para empezar',
   'welcome.loading': 'un momento…',
+  'welcome.example': 'exposición de ejemplo: las fechas y los precios son inventados',
 
   'when.title': '¿cuándo quieres entrar?',
   'when.today': 'hoy · {date}',
@@ -228,7 +231,7 @@ const es: Record<Word, string> = {
   'who.fullDay': 'esos son todos los lugares que quedan',
   'who.over.one': 'solo queda 1 lugar para esta hora. quita algunas entradas, o vuelve atrás y elige otra hora.',
   'who.over.other': 'solo quedan {n} lugares para esta hora. quita algunas entradas, o vuelve atrás y elige otra hora.',
-  'who.most': 'un pedido admite hasta {n} entradas. para un grupo más grande, pregunta en la taquilla.',
+  'who.most': 'un pedido admite hasta {n} personas. para un grupo más grande, pregunta en la taquilla.',
   'who.choose': 'elige tus entradas',
   'who.people.one': '1 persona',
   'who.people.other': '{n} personas',
@@ -271,7 +274,8 @@ const es: Record<Word, string> = {
   'done.emailed.other': 'te las hemos enviado a {email}',
   'done.photo.one': 'haz una foto de tu código',
   'done.photo.other': 'haz una foto de tus códigos',
-  'done.photoWhy': 'solo se muestran en esta pantalla.',
+  'done.photoWhy.one': 'solo se muestra en esta pantalla.',
+  'done.photoWhy.other': 'solo se muestran en esta pantalla.',
   'done.order': 'pedido {number}',
   'done.ticket': 'entrada {n} de {of}',
   'done.extras': 'tus extras ya están pagados: muestra cualquiera de estos códigos, o tu número de pedido, para recogerlos.',
@@ -322,14 +326,14 @@ export interface Words {
   date(date: string): string
 }
 
-/** money is written for the venue's country and currency; dates and times the way shared/format.ts writes them */
+/** money is written short, with the currency's own sign: a kiosk sells one exhibition, in one currency. Dates and times the way shared/format.ts writes them. */
 export function wordsFor(locale: Locale, currency: string, country: string): Words {
   return {
     locale,
     t: (key, vars) => say(locale, key, vars),
     n: (base, count, vars) => say(locale, `${base}.${count === 1 ? 'one' : 'other'}` as Word, { n: count, ...vars }),
     tl: text => tl(text, locale),
-    money: amount => formatMoney(amount, currency, locale, country),
+    money: amount => formatMoney(amount, currency, locale, country, true),
     time: time => clock(time, locale),
     date: date => longDate(date, locale),
   }

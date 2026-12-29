@@ -3,24 +3,30 @@ import type { RefundDone, RefundInput, RefundPlan, StaffOrder } from '../../../s
 import { clock, longDate } from '../../../shared/format'
 import { parseMoney, plainMoney } from '../../../shared/money'
 import { api, ApiFailure } from '../../lib/api'
+import { elsewhere, placesOf } from '../../lib/booking'
 import { useAction } from '../../lib/hooks'
-import { Button, Field, Loading, Note, Segmented, Sheet, TextArea, TextInput } from '../../ui/kit'
+import { mailWords } from '../../lib/mail'
+import type { sendOnce } from '../../lib/once'
+import { Button, Field, Loading, Note, Segmented, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
 import { DatePick, en, plural, SlotGrid, useDay, wayWords, whenWords, type Money } from '../sell/parts'
 
 // What staff can do with an order. Each is a panel over the order with one thing to confirm.
 
 interface Props { order: StaffOrder; onDone: (next: StaffOrder, words: string) => void; onClose: () => void }
+/** mail: a sending service is set up, so what the guest is told by email really reaches them */
+type Mailing = Props & { mail: boolean }
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** sends the confirmation again, to a corrected address when the first one was wrong */
-export function Resend({ order, onDone, onClose }: Props) {
+export function Resend({ order, mail, onDone, onClose }: Mailing) {
   const was = order.view.buyer.email ?? ''
   const [email, setEmail] = useState(was)
   const to = email.trim()
   const ok = EMAIL.test(to)
   const send = useAction(async () => {
     const next = await api.post<StaffOrder>(`/api/staff/orders/${order.id}/resend`, to.toLowerCase() === was.toLowerCase() ? {} : { email: to })
-    onDone(next, `sent again to ${to.toLowerCase()}`)
+    const now = next.emails[0] ? mailWords(next.emails[0], mail, order.run.timezone) : 'sent'   // the newest comes first
+    onDone(next, now === 'sent' ? `sent again to ${to.toLowerCase()}` : `email to ${to.toLowerCase()}: ${now}`)
   })
   const submit = (e: FormEvent) => { e.preventDefault(); if (ok) void send.run() }
   return (
@@ -29,6 +35,7 @@ export function Resend({ order, onDone, onClose }: Props) {
         <Field label="send to" hint={was ? 'if the address was wrong, correct it here: the order keeps the new one.' : 'there is no address on this order yet: the order keeps this one.'} error={to && !ok ? 'that does not look like an email address' : undefined}>
           <TextInput type="email" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false} value={email} bad={!!to && !ok} onChange={e => { setEmail(e.target.value); send.clear() }} />
         </Field>
+        {mail ? null : <Note tone="warn">emails are kept in the back office and not sent: the guest gets nothing. print the tickets instead.</Note>}
         {send.error ? <Note tone="bad">{send.error.message}</Note> : null}
         <Button type="submit" variant="primary" size="big" block busy={send.busy} disabled={!ok}>send again</Button>
       </form>
@@ -36,8 +43,8 @@ export function Resend({ order, onDone, onClose }: Props) {
   )
 }
 
-/** moves a booking to another date or entry time, chosen from what is free */
-export function Move({ order, onDone, onClose }: Props) {
+/** moves a booking to another date or entry time, chosen from what is free. A booking whose tickets are for different times can be brought together at its own. */
+export function Move({ order, mail, onDone, onClose }: Mailing) {
   const v = order.view
   const timed = v.access === 'timed'
   // start on the day it is booked for, unless that has gone: then today, or the next day the doors are open
@@ -46,11 +53,16 @@ export function Move({ order, onDone, onClose }: Props) {
   const day = useDay(order.run.id, date)
   const d = day.data
   const stale = !d || (date !== undefined && d.day.date !== date)
-  const places = order.tickets.filter(t => t.status === 'valid').reduce((n, t) => n + t.admits, 0)
+  const places = placesOf(order.tickets.filter(t => t.status === 'valid'))
+  const astray = elsewhere(order.tickets, v.visit_date, v.visit_time)
   const same = !!d && d.day.date === v.visit_date
+  /** places a move to that time of the day on show takes */
+  const needs = (at: string | null) => (d ? placesOf(elsewhere(order.tickets, d.day.date, at)) : places)
+  /** the whole booking is there already */
+  const there = (at: string | null) => same && at === v.visit_time && !needs(at)
   const pool = d?.day.day ?? null
-  const dayFull = !timed && !same && !!pool && (pool.state === 'past' || pool.state === 'closed' || pool.left < places)
-  const ready = !!d && !stale && d.day.hours.length > 0 && (timed ? !!time && !(same && time === v.visit_time) : !same && !dayFull)
+  const dayFull = !timed && !!pool && (pool.state === 'past' || pool.state === 'closed' || pool.left < needs(null))
+  const ready = !!d && !stale && d.day.hours.length > 0 && (timed ? !!time && !there(time) : !there(null) && !dayFull)
   const move = useAction(async () => {
     try {
       const next = await api.post<StaffOrder>(`/api/staff/orders/${order.id}/move`, { date: d!.day.date, time: timed ? time : undefined })
@@ -67,6 +79,11 @@ export function Move({ order, onDone, onClose }: Props) {
           booked for <span className="strong">{v.visit_date ? longDate(v.visit_date, 'en') : 'no date'}{v.visit_time ? ` · ${clock(v.visit_time, 'en')}` : ''}</span> · {plural(places, 'place')} to move.
           {order.tickets.some(t => t.status === 'used') ? ' tickets that have already been used stay where they are.' : ''}
         </p>
+        {astray.length ? (
+          <Note tone="warn">
+            {plural(astray.length, 'ticket')} of this booking {astray.length === 1 ? 'is' : 'are'} for {[...new Set(astray.map(t => whenWords(t.access, t.visit_date, t.visit_time, order.run.today)))].join(' and ')}. choose the booking's own {timed ? 'time' : 'date'} to bring {astray.length === 1 ? 'it' : 'them'} along, or a new one for everybody.
+          </Note>
+        ) : null}
         {!d ? (day.error ? <Note tone="bad">{day.error.message}</Note> : <Loading />) : (
           <>
             <DatePick value={date ?? d.day.date} onChange={next => { setDate(next); setTime(null); move.clear() }} today={d.run.today} dates={d.open_dates} min={d.run.starts_on} max={d.run.ends_on} />
@@ -74,18 +91,20 @@ export function Move({ order, onDone, onClose }: Props) {
               {!d.day.hours.length ? <p className="muted">the doors are closed on {longDate(d.day.date, 'en')}. choose another date.</p>
                 : !timed ? (
                   <p className="muted">
-                    {same ? 'this is the day it is booked for now. choose another date.'
+                    {there(null) ? 'this is the day it is booked for now. choose another date.'
                       : !pool || pool.state === 'past' || pool.state === 'closed' ? 'day tickets cannot be booked for that day. choose another date.'
-                      : pool.left < places ? `only ${plural(pool.left, 'place')} left on ${longDate(d.day.date, 'en')}: not enough for this booking.`
+                      : pool.left < needs(null) ? `only ${plural(pool.left, 'place')} left on ${longDate(d.day.date, 'en')}: not enough for this booking.`
                       : `any time on ${longDate(d.day.date, 'en')} · ${pool.left} left.`}
                   </p>
                 )
                 : d.day.slots.every(s => s.state === 'past') ? <p className="muted">every entry time that day has gone. choose another date.</p>
-                : <SlotGrid slots={d.day.slots} value={time} onChange={t => { setTime(t); move.clear() }} need={places} taken={same ? v.visit_time : null} most={14} />}
+                : <SlotGrid slots={d.day.slots} value={time} onChange={t => { setTime(t); move.clear() }} need={needs} taken={same ? v.visit_time : null} most={14} />}
             </div>
           </>
         )}
-        {v.buyer.email ? <p className="small muted">the guest is emailed the new time, at <span className="keep">{v.buyer.email}</span>. the tickets stay the same.</p> : <p className="small muted">the tickets stay the same: the codes the guest already has still work.</p>}
+        {!v.buyer.email ? <p className="small muted">the tickets stay the same: the codes the guest already has still work.</p>
+          : mail ? <p className="small muted">the guest is emailed the new time, at <span className="keep">{v.buyer.email}</span>. the tickets stay the same.</p>
+          : <p className="small muted">tell the guest the new time: emails are kept, not sent. the tickets stay the same.</p>}
         {move.error ? <Note tone="bad">{move.error.message}</Note> : null}
         <Button variant="primary" size="big" block busy={move.busy} disabled={!ready} onClick={() => void move.run()}>
           {ready ? `move to ${whenWords(v.access, d!.day.date, timed ? time : null, order.run.today)}` : timed ? 'choose a new entry time' : 'choose a new date'}
@@ -139,7 +158,7 @@ function usePlan(orderId: string, what: Unreasoned | null): { plan: RefundPlan |
 }
 
 /** gives money back: everything, chosen tickets, or an amount. What goes back and where to is shown before anything is done. */
-export function Refund({ order, money, onDone, onClose }: Props & { money: Money }) {
+export function Refund({ order, money, mail, once, onDone, onClose }: Mailing & { money: Money; once: ReturnType<typeof sendOnce> }) {
   const v = order.view
   const valid = order.tickets.filter(t => t.status === 'valid')
   const [kind, setKind] = useState<RefundKind>('full')
@@ -153,10 +172,21 @@ export function Refund({ order, money, onDone, onClose }: Props & { money: Money
     : amount !== null && amount > 0 && !tooMuch ? { kind, amount } : null
   const { plan, error, fresh } = usePlan(order.id, what)
   const reasoned = reason.trim().length >= 3
+  const say = useToast()
   const refund = useAction(async () => {
-    const done = await api.post<RefundDone>(`/api/staff/orders/${order.id}/refund`, { ...what!, reason: reason.trim() })
-    onDone(done.order, done.plan.amount > 0 ? `refunded ${money(done.plan.amount)}` : plural(done.plan.tickets.length, 'ticket') + ' cancelled')
+    try {
+      const done = await once(key => api.post<RefundDone>(`/api/staff/orders/${order.id}/refund`, { ...what!, reason: reason.trim(), key } satisfies RefundInput))
+      onDone(done.order, done.plan.amount > 0 ? `refunded ${money(done.plan.amount)}` : plural(done.plan.tickets.length, 'ticket') + ' cancelled')
+    } catch (e) {
+      if (!(e instanceof ApiFailure && e.code === 'refund_made')) throw e
+      // the one before was made, only its answer got lost: away with the sheet, so that the order can be looked at again
+      onClose(); say(e.message, true)
+    }
   })
+  const all = [
+    order.refundable > 0 ? 'everything that is left on this order goes back' : '',
+    valid.length ? `${valid.length === 1 ? 'the ticket that has not been used is' : `the ${valid.length} tickets that have not been used are`} cancelled` : '',
+  ].filter(Boolean).join(', and ')
   const kinds: { value: RefundKind; label: string }[] = [
     { value: 'full', label: 'everything' },
     ...(valid.length > 1 || (valid.length === 1 && order.tickets.length > 1) ? [{ value: 'tickets' as const, label: 'chosen tickets' }] : []),
@@ -168,7 +198,7 @@ export function Refund({ order, money, onDone, onClose }: Props & { money: Money
       <div className="stack" style={{ gap: 16 }}>
         {kinds.length > 1 ? <div><Segmented value={kind} onChange={k => { setKind(k); refund.clear() }} options={kinds} label="what to refund" /></div> : null}
 
-        {kind === 'full' ? <p className="muted">everything that is left on this order goes back{valid.length ? `, and ${valid.length === 1 ? 'the ticket that has not been used is' : `the ${valid.length} tickets that have not been used are`} cancelled` : ''}.</p> : null}
+        {kind === 'full' && all ? <p className="muted">{all}.</p> : null}
 
         {kind === 'tickets' ? (
           <ul className="staff-orders-picks">
@@ -180,7 +210,7 @@ export function Refund({ order, money, onDone, onClose }: Props & { money: Money
                     <span className="strong">{en(t.label)}</span>
                     <span className="mono tiny faint"> {t.code}</span>
                   </span>
-                  <span className="small muted">{t.status === 'used' ? 'already used' : money(t.price)}</span>
+                  <span className="small muted num">{t.status === 'used' ? 'already used' : money(t.price)}</span>
                 </label>
               </li>
             ))}
@@ -201,13 +231,13 @@ export function Refund({ order, money, onDone, onClose }: Props & { money: Money
               <>
                 <div className="staff-orders-back"><span>goes back</span><strong className="num">{money(plan.amount)}</strong></div>
                 <ul className="staff-orders-to">
-                  {plan.to.map((t, i) => <li key={i}>{backTo(t, money)}.</li>)}
+                  {plan.to.map((t, i) => <li key={i} className="num">{backTo(t, money)}.</li>)}
                   {!plan.to.length ? <li>no money goes back.</li> : null}
                   <li>{plan.tickets.length ? `${plural(plan.tickets.length, 'ticket')} will stop working: ${counted(plan.tickets)}.` : 'no ticket is cancelled.'}</li>
                   {plan.photos ? <li>{plural(plan.photos, 'photo')} not taken yet {plan.photos === 1 ? 'is' : 'are'} cancelled too.</li> : null}
                   {plan.places ? <li>{plural(plan.places, 'place')} {plan.places === 1 ? 'goes' : 'go'} back on sale.</li> : null}
-                  <li>{plan.closes ? 'the order is closed after this.' : `the order stays open${plan.refundable_after > 0 ? `, with ${money(plan.refundable_after)} that could still be refunded` : ''}.`}</li>
-                  {v.buyer.email ? <li>the guest is emailed about it.</li> : null}
+                  <li className="num">{plan.closes ? 'the order is closed after this.' : `the order stays open${plan.refundable_after > 0 ? `, with ${money(plan.refundable_after)} that could still be refunded` : ''}.`}</li>
+                  {v.buyer.email ? <li>{mail ? 'the guest is emailed about it.' : 'emails are kept, not sent: tell the guest yourself.'}</li> : null}
                 </ul>
               </>
             )}
@@ -218,7 +248,7 @@ export function Refund({ order, money, onDone, onClose }: Props & { money: Money
         </Field>
         {refund.error ? <Note tone="bad">{refund.error.message}</Note> : null}
         <Button variant="primary" size="big" block busy={refund.busy} disabled={!fresh || !reasoned} onClick={() => void refund.run()}>
-          {plan ? (plan.amount > 0 ? `refund ${money(plan.amount)}` : `cancel ${plural(plan.tickets.length, 'ticket')}`) : 'refund'}
+          {plan ? (plan.amount > 0 ? <span className="num">refund {money(plan.amount)}</span> : `cancel ${plural(plan.tickets.length, 'ticket')}`) : 'refund'}
         </Button>
         {fresh && !reasoned ? <p className="small muted" style={{ textAlign: 'center' }}>say why, in a few words.</p> : null}
       </div>

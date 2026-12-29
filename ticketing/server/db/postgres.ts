@@ -20,6 +20,13 @@ function wrap(conn: Conn, begin: (<T>(fn: (db: Db) => Promise<T>) => Promise<T>)
   return self
 }
 
+/**
+ * Two transactions that wait for each other: Postgres stops one of them (40P01), and nothing of that one has happened. So it runs again from its start.
+ * That is safe because a transaction here touches nothing but the database: emails, for one, are only written down in it.
+ */
+const STOPPED = new Set(['40P01', '40001'])
+const TRIES = 4
+
 export interface PostgresOptions {
   /** how long a connection nobody is using stays open */
   idleMs?: number
@@ -33,7 +40,7 @@ export async function openPostgres(url: string, opts: PostgresOptions = {}): Pro
   const pool = new pg.Pool({ connectionString: url, max: 4, idleTimeoutMillis: opts.idleMs ?? 20_000, connectionTimeoutMillis: 10_000, allowExitOnIdle: true })
   pool.on('error', err => console.error('[db] idle connection error:', err.message))
   opts.onPool?.(pool)
-  const begin = async <T>(fn: (db: Db) => Promise<T>): Promise<T> => {
+  const once = async <T>(fn: (db: Db) => Promise<T>): Promise<T> => {
     const client = await pool.connect()
     try {
       await client.query('begin')
@@ -45,6 +52,14 @@ export async function openPostgres(url: string, opts: PostgresOptions = {}): Pro
       throw err
     } finally {
       client.release()
+    }
+  }
+  const begin = async <T>(fn: (db: Db) => Promise<T>): Promise<T> => {
+    for (let n = 1; ; n++) {
+      try { return await once(fn) } catch (err) {
+        if (n === TRIES || !STOPPED.has((err as { code?: string } | null)?.code ?? '')) throw err
+        await new Promise(done => setTimeout(done, Math.random() * 40 * n))   // not both at the same moment again
+      }
     }
   }
   return wrap(pool, begin, () => pool.end())

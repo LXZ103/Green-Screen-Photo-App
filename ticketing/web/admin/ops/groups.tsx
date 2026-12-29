@@ -4,17 +4,17 @@ import { GROUP_STATUSES, GROUP_TENDERS, PROVIDER_LABELS, type GroupConfirmInput,
 import { computePricing } from '../../../shared/pricing'
 import { api, qs } from '../../lib/api'
 import { useAction, useLoad } from '../../lib/hooks'
-import { Link, navigate, useQuery } from '../../lib/router'
+import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Loading, Note, TextArea, TextInput, useToast } from '../../ui/kit'
 import type { AdminPageProps } from '../types'
-import { atHere, atHereShort, Chips, day, dayLong, Empty, Facts, LinkButton, money, MoneyField, moneyFrom, moneyText, OpsPage, orderHref, people, plural, TableCard, time, useProblems, Waiting } from './ui'
+import { atHere, atHereShort, Chips, day, dayLong, Empty, Facts, LinkButton, mailed, money, MoneyField, moneyFrom, moneyText, OpsPage, orderHref, people, plural, TableCard, time, useProblems, Waiting } from './ui'
 
 // Group and school bookings: /admin/groups lists the requests, /admin/groups/<id> is one, and its quote, confirm, decline and cancel
 // steps each have their own address, so every step is a page with one thing to press.
 
-export default function Groups({ rest }: AdminPageProps) {
-  const [id, step] = rest.split('/').filter(Boolean)
-  return id ? <Group key={id} id={decodeURIComponent(id)} step={step ?? ''} /> : <List />
+export default function Groups({ me, rest }: AdminPageProps) {
+  const id = matchPath('/:id/*', rest)?.id
+  return id ? <Group key={id} id={id} step={matchPath('/:id/:step/*', rest)?.step ?? ''} mail={me.mail} /> : <List />
 }
 
 const STATUS: Record<GroupStatus, { label: string; tone: 'ok' | 'warn' | 'off'; line?: boolean }> = {
@@ -41,7 +41,7 @@ function List() {
           <Empty>{status ? 'nothing with that status.' : 'no requests yet. they arrive here when a group or a school asks from an exhibition’s page in the store.'}</Empty>
         ) : (
           <TableCard dim={list.loading}>
-            <table className="table">
+            <table className="table admin-ops-list">
               <thead><tr><th>group</th><th className="admin-ops-wide">contact</th><th>exhibition</th><th className="right">people</th><th>would like</th><th className="right admin-ops-wide">each</th><th>status</th><th className="admin-ops-wide">asked</th></tr></thead>
               <tbody>
                 {data.rows.map(g => (
@@ -67,14 +67,14 @@ function List() {
 
 // ---- one request, and its steps ----
 
-function Group({ id, step }: { id: string; step: string }) {
+function Group({ id, step, mail }: { id: string; step: string; mail: boolean }) {
   const group = useLoad(() => api.get<OpsGroup>(`/api/admin/ops/groups/${encodeURIComponent(id)}`), [id])
   const home = `/admin/groups/${encodeURIComponent(id)}`
   const done = (g: OpsGroup) => { group.set(g); navigate(home) }
   return (
     <Waiting of={group}>
-      {g => step === 'quote' ? <Quote g={g} home={home} done={done} />
-        : step === 'confirm' ? <Confirm g={g} home={home} done={done} />
+      {g => step === 'quote' ? <Quote g={g} home={home} mail={mail} done={done} />
+        : step === 'confirm' ? <Confirm g={g} home={home} mail={mail} done={done} />
         : step === 'decline' || step === 'cancel' ? <Close g={g} home={home} to={step === 'decline' ? 'declined' : 'cancelled'} done={done} />
         : <Detail g={g} home={home} />}
     </Waiting>
@@ -94,7 +94,7 @@ function Sum({ g, size, each }: { g: OpsGroup; size: number; each: number | null
   const m = (n: number) => money(n, g.currency, g.country)
   return (
     <div className="admin-ops-sum">
-      <div><span>{people(size)} × {m(each)}</span><span className="num">{m(p.subtotal)}</span></div>
+      <div><span className="num">{people(size)} × {m(each)}</span><span className="num">{m(p.subtotal)}</span></div>
       {p.tax && p.tax_mode === 'added' ? <div><span>{p.tax_label.en}</span><span className="num">{m(p.tax)}</span></div> : null}
       <div className="total"><span>total</span><span className="num">{m(p.total)}</span></div>
       {p.tax && p.tax_mode === 'included' ? <div className="muted"><span>includes {p.tax_label.en}</span><span className="num">{m(p.tax)}</span></div> : null}
@@ -111,8 +111,8 @@ function Detail({ g, home }: { g: OpsGroup; home: string }) {
         : g.status === 'quoted' ? <><LinkButton to={`${home}/decline`} variant="ghost">decline</LinkButton><LinkButton to={`${home}/quote`} icon="mail">send a new quote</LinkButton><LinkButton to={`${home}/confirm`} variant="primary" icon="check">confirm the booking</LinkButton></>
         : g.status === 'confirmed' ? <LinkButton to={`${home}/cancel`} variant="ghost">cancel the booking</LinkButton> : null}
     >
-      {g.status === 'requested' ? <Note tone="warn">nothing is booked yet. send a quote to agree the price, or confirm straight away at {g.price_per_head == null ? 'a price you set in a quote' : `${m(g.price_per_head)} a person`}.</Note> : null}
-      {g.status === 'quoted' ? <Note>quoted at {g.price_per_head == null ? '–' : m(g.price_per_head)} a person. nothing is booked until you confirm it.</Note> : null}
+      {g.status === 'requested' ? <Note tone="warn">nothing is booked yet. send a quote to agree the price, or confirm straight away at {g.price_per_head == null ? 'a price you set in a quote' : <><span className="num">{m(g.price_per_head)}</span> a person</>}.</Note> : null}
+      {g.status === 'quoted' ? <Note>quoted at <span className="num">{g.price_per_head == null ? '–' : m(g.price_per_head)}</span> a person. nothing is booked until you confirm it.</Note> : null}
       {g.status === 'cancelled' && g.order && g.order.status === 'paid' ? (
         <Note tone="warn">this booking was cancelled, but its order <Link className="link mono" to={orderHref(g.order)}>{g.order.number}</Link> is still paid and its {g.order.tickets} tickets still work. refund the order if the money should go back and the places should be free again.</Note>
       ) : null}
@@ -123,7 +123,7 @@ function Detail({ g, home }: { g: OpsGroup; home: string }) {
             ['people', people(g.size)],
             ['would like', g.preferred_date ? `${dayLong(g.preferred_date)}${g.preferred_time ? ` · ${time(g.preferred_time)}` : ''}` : 'any day'],
             ['exhibition', `${g.run} · ${g.venue}, ${g.city}`],
-            ['programme', g.programme ? <>{g.programme.name.en} · {m(g.programme.price_per_head)} a person, from {people(g.programme.min_size)}</> : 'none chosen'],
+            ['programme', g.programme ? <>{g.programme.name.en} · <span className="num">{m(g.programme.price_per_head)}</span> a person, from {people(g.programme.min_size)}</> : 'none chosen'],
             ['their notes', g.notes ? <span className="admin-ops-words">{g.notes}</span> : '–'],
           ]} />
         </div>
@@ -150,12 +150,12 @@ function Detail({ g, home }: { g: OpsGroup; home: string }) {
             <Facts rows={[
               ['order', <Link to={orderHref(g.order)} className="mono strong">{g.order.number}</Link>],
               ['status', g.order.status === 'paid' ? 'paid' : g.order.status],
-              ['total', <>{m(g.order.total)}{g.order.refunded ? <> · {m(g.order.refunded)} given back</> : null}</>],
+              ['total', <span className="num">{m(g.order.total)}{g.order.refunded ? <> · {m(g.order.refunded)} given back</> : null}</span>],
               ['paid by', g.order.provider ? PROVIDER_LABELS[g.order.provider] ?? g.order.provider.replace(/_/g, ' ') : '–'],
               ['tickets', `${g.order.tickets}`],
               ['visit', g.order.visit_date ? `${dayLong(g.order.visit_date)}${g.order.visit_time ? ` · ${time(g.order.visit_time)}` : ''}` : 'open tickets: any open day'],
             ]} />
-            <p className="admin-ops-help">the contact was emailed the confirmation with every ticket. to move, refund or resend it, open the order.</p>
+            <p className="admin-ops-help">open the order to move or refund it, to see whether the email with every ticket was sent, or to send it again.</p>
           </div>
         ) : null}
       </div>
@@ -172,12 +172,18 @@ const Settled = ({ g, home }: { g: OpsGroup; home: string }) => (
 
 // ---- quote ----
 
-function Quote({ g, home, done }: { g: OpsGroup; home: string; done: (g: OpsGroup) => void }) {
+/** what stands beside the button of a step that writes to the contact while no sending service is set up */
+const Kept = ({ what }: { what: string }) => <Note tone="warn">no sending service is set up: the email is kept under emails, and the contact gets nothing. {what}</Note>
+
+function Quote({ g, home, mail, done }: { g: OpsGroup; home: string; mail: boolean; done: (g: OpsGroup) => void }) {
   const toast = useToast()
   const [price, setPrice] = useState(moneyText(g.price_per_head, g.currency))
   const [message, setMessage] = useState('')
   const [notes, setNotes] = useState('')
-  const send = useAction(async (input: GroupQuoteInput) => { const next = await api.post<OpsGroup>(`/api/admin/ops/groups/${g.id}/quote`, input); toast(`quote emailed to ${g.contact_email}`); done(next) })
+  const send = useAction(async (input: GroupQuoteInput) => {
+    done(await api.post<OpsGroup>(`/api/admin/ops/groups/${g.id}/quote`, input))
+    toast(mail ? `price saved · ${await mailed(g.contact_email)}` : 'price saved: the email with it is kept, not sent')
+  })
   const problems = useProblems(send.error, ['price_per_head', 'message', 'staff_notes'])
   if (!open(g)) return <Settled g={g} home={home} />
   const parsed = moneyFrom(price, g.currency)
@@ -198,9 +204,10 @@ function Quote({ g, home, done }: { g: OpsGroup; home: string; done: (g: OpsGrou
         <Field label="staff notes (optional)" hint="only staff see these. they are kept with the request." error={problems.of('staff_notes')}>
           <TextArea value={notes} maxLength={1000} style={{ minHeight: 80 }} onChange={e => { setNotes(e.target.value); problems.touch('staff_notes') }} />
         </Field>
+        {mail ? null : <Kept what="tell them the price yourself." />}
         {says ? <Note tone="bad">{says}</Note> : null}
         <div className="admin-ops-foot">
-          <span className="says">emails <span className="keep">{g.contact_email}</span> the price, the total and how to go ahead. nothing is booked yet.</span>
+          <span className="says">{mail ? <>emails <span className="keep">{g.contact_email}</span> the price, the total and how to go ahead. </> : null}nothing is booked yet.</span>
           <LinkButton to={home} variant="ghost">cancel</LinkButton>
           <Button type="submit" variant="primary" icon="mail" busy={send.busy}>send the quote</Button>
         </div>
@@ -211,7 +218,7 @@ function Quote({ g, home, done }: { g: OpsGroup; home: string; done: (g: OpsGrou
 
 // ---- confirm ----
 
-function Confirm({ g, home, done }: { g: OpsGroup; home: string; done: (g: OpsGroup) => void }) {
+function Confirm({ g, home, mail, done }: { g: OpsGroup; home: string; mail: boolean; done: (g: OpsGroup) => void }) {
   const toast = useToast()
   const access = g.booking?.access
   const first = g.today > g.starts_on ? g.today : g.starts_on
@@ -224,8 +231,8 @@ function Confirm({ g, home, done }: { g: OpsGroup; home: string; done: (g: OpsGr
   const places = useLoad<DayView | null>(() => (dated && date ? api.get<DayView>(`/api/admin/ops/groups/${g.id}/day${qs({ date })}`) : Promise.resolve(null)), [date, dated])
   const send = useAction(async (input: GroupConfirmInput) => {
     const next = await api.post<OpsGroup>(`/api/admin/ops/groups/${g.id}/confirm`, input)
-    toast(`confirmed: the order is made and its tickets are emailed to ${g.contact_email}`)
     done(next)
+    toast(mail ? `confirmed: the order is made · ${await mailed(g.contact_email)}` : 'confirmed: the order is made. its email is kept, not sent')
     return true
   })
   const problems = useProblems(send.error, ['size', 'date', 'time'])
@@ -307,9 +314,10 @@ function Confirm({ g, home, done }: { g: OpsGroup; home: string; done: (g: OpsGr
         </div>
         <Field label="reference (optional)" hint="an invoice or purchase order number, kept with the payment"><TextInput value={reference} maxLength={80} onChange={e => setReference(e.target.value)} /></Field>
         <Sum g={g} size={n} each={g.price_per_head} />
+        {mail ? null : <Kept what="open the order as the guest sees it to print the tickets, or to send them its link." />}
         {says ? <Note tone="bad">{says}</Note> : null}
         <div className="admin-ops-foot">
-          <span className="says">makes a paid order with {n > 0 ? plural(n, 'ticket') : 'a ticket for each person'} on the “{g.booking.ticket.en}” ticket and emails them to <span className="keep">{g.contact_email}</span>.</span>
+          <span className="says">makes a paid order with {n > 0 ? plural(n, 'ticket') : 'a ticket for each person'} on the “{g.booking.ticket.en}” ticket{mail ? <> and emails them to <span className="keep">{g.contact_email}</span></> : null}.</span>
           <LinkButton to={home} variant="ghost">not yet</LinkButton>
           <Button type="submit" variant="primary" icon="check" busy={send.busy}>confirm and make the order</Button>
         </div>
@@ -342,7 +350,7 @@ function Close({ g, home, to, done }: { g: OpsGroup; home: string; to: 'declined
         ) : null}
         {confirmed && g.order ? (
           <Note tone="warn">
-            cancelling the booking does not refund the order. order <Link className="link mono" to={orderHref(g.order)}>{g.order.number}</Link> stays paid ({money(g.order.total, g.currency, g.country)}) and its {g.order.tickets} tickets still work.
+            cancelling the booking does not refund the order. order <Link className="link mono" to={orderHref(g.order)}>{g.order.number}</Link> stays paid (<span className="num">{money(g.order.total, g.currency, g.country)}</span>) and its {g.order.tickets} tickets still work.
             to give the money back and free the places, refund the order on its own page.
           </Note>
         ) : null}

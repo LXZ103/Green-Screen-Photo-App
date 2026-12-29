@@ -39,7 +39,7 @@ function Staff({ onStart }: { onStart: (device: StoredDevice) => void }) {
 // the list says the exhibition and its city; the line under it says the rest for the one chosen, so nothing is cut short in the list
 const about = (r: StaffRun): string => `${r.name} · ${r.city}`
 const more = (r: StaffRun): string =>
-  `${r.venue}, ${r.city}${r.state === 'soon' ? ` · opens ${mediumDate(r.starts_on, 'en')}` : ''}${r.state === 'ended' ? ' · this exhibition has ended' : ''}${r.status === 'paused' ? ' · sales paused' : ''}`
+  `${r.venue}, ${r.city}${r.state === 'soon' ? ` · opens ${mediumDate(r.starts_on, 'en')}` : ''}${r.state === 'ended' ? ' · this exhibition has ended' : ''}${r.status === 'paused' ? ' · sales paused' : ''}${r.is_example ? ' · example' : ''}`
 
 function SetupForm({ me, signOut, onStart }: { me: Me; signOut: () => Promise<void>; onStart: (device: StoredDevice) => void }) {
   // a draft has no tickets to sell yet: a kiosk for it would only ever say "closed"

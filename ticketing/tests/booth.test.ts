@@ -104,6 +104,23 @@ describe('using a prepaid photo package', () => {
     expect(kept.every(r => !!r.device_id)).toBe(true)
   })
 
+  it('gives nothing for a package bought in practice mode once that is off', async () => {
+    const paid = await buy()
+    const look = async () => (await booth()('POST', '/api/booth/lookup', { code: paid.number })).data
+    const use = (requestId?: string) => booth()('POST', '/api/booth/redeem', { entitlementId: pack.id, requestId })
+    const pack = (await look()).packages[0]
+    expect((await use('press-one')).status).toBe(200)
+    w.app.config.practice = false
+    expect(await look()).toMatchObject({ order: { number: paid.number, status: 'paid' }, packages: [] })
+    const no = await use('press-two')
+    expect(no.status).toBe(409)
+    expect(no.data.error).toMatchObject({ code: 'practice_order', message: expect.stringContaining('practice mode') })
+    // one that was really paid for is listed and used as ever
+    await w.db.run(sql`update orders set practice = false where number = ${paid.number}`)
+    expect((await look()).packages[0]).toMatchObject({ used: 1, remaining: 1 })
+    expect((await use('press-three')).data.package).toMatchObject({ used: 2, remaining: 0 })
+  })
+
   it('gives one back, once', async () => {
     const paid = await buy()
     const pack = (await booth()('POST', '/api/booth/lookup', { code: paid.number })).data.packages[0]
@@ -143,6 +160,65 @@ describe('using a prepaid photo package', () => {
     const order = (await w.api('GET', `/api/admin/orders?q=${paid.number}`)).data.rows[0]
     const page = (await w.api('GET', `/api/admin/orders/${order.id}`)).data
     expect(page.activity.map((a: any) => a.action)).toEqual(expect.arrayContaining(['photos.used', 'photos.given_back']))
+  })
+})
+
+describe('a press that reaches us twice, because its answer got lost', () => {
+  const redemptions = () => w.db.query<{ id: string; reference: string | null; undone: boolean }>(sql`select id, reference, undone_at is not null as undone from redemptions order by created_at, id`)
+
+  it('takes one photo off, however often it is sent, and answers with the use that is already there', async () => {
+    const paid = await buy()
+    const pack = (await booth()('POST', '/api/booth/lookup', { code: paid.number })).data.packages[0]
+    const use = (requestId: string, reference = 'A014') => booth()('POST', '/api/booth/redeem', { entitlementId: pack.id, reference, requestId })
+    const first = await use('press-1')
+    expect(first.data.package).toMatchObject({ used: 1, remaining: 1 })
+    expect((await use('press-1')).data).toEqual(first.data)
+    // also when all of them are on their way at once
+    const crowd = await Promise.all([1, 2, 3].map(() => use('press-2', 'A015')))
+    expect(crowd.map(r => r.status)).toEqual([200, 200, 200])
+    expect(new Set(crowd.map(r => r.data.redemptionId)).size).toBe(1)
+    // the package is empty now: a new press is refused, the one that emptied it is still answered
+    expect((await use('press-3', 'A016')).data.error.code).toBe('none_left')
+    const again = await use('press-2', 'A015')
+    expect(again.data).toMatchObject({ redemptionId: crowd[0].data.redemptionId, package: { used: 2, remaining: 0 } })
+    expect((await redemptions()).map(r => r.reference)).toEqual(['A014', 'A015'])
+    expect((await log()).map(l => [l.action, l.detail.photo])).toEqual([['photos.used', 'A014'], ['photos.used', 'A015']])
+  })
+
+  it('gives one photo back, however often it is sent', async () => {
+    const paid = await buy()
+    const pack = (await booth()('POST', '/api/booth/lookup', { code: paid.number })).data.packages[0]
+    const used = (await booth()('POST', '/api/booth/redeem', { entitlementId: pack.id, reference: 'A014', requestId: 'press-1' })).data
+    await booth()('POST', '/api/booth/redeem', { entitlementId: pack.id, reference: 'A015', requestId: 'press-2' })
+    const undo = (requestId?: string) => booth()('POST', '/api/booth/unredeem', { redemptionId: used.redemptionId, requestId })
+    const first = await undo('undo-1')
+    expect(first.data).toMatchObject({ package: { used: 1, remaining: 1 } })
+    const again = await undo('undo-1')
+    expect(again.status).toBe(200)
+    expect(again.data).toEqual(first.data)
+    expect((await redemptions()).filter(r => r.undone).map(r => r.reference)).toEqual(['A014'])
+    expect((await log()).filter(l => l.action === 'photos.given_back')).toHaveLength(1)
+    // another press, and a booth that sends no id, are told what they were always told
+    for (const other of ['undo-2', undefined]) expect((await undo(other)).status).toBe(404)
+    // a use that was given back is not made good again by sending it once more
+    const late = await booth()('POST', '/api/booth/redeem', { entitlementId: pack.id, reference: 'A014', requestId: 'press-1' })
+    expect(late.status).toBe(409)
+    expect(late.data.error).toMatchObject({ code: 'given_back', message: 'that photo has been given back since: press use again' })
+    expect((await booth()('POST', '/api/booth/lookup', { code: paid.number })).data.packages[0]).toMatchObject({ used: 1, remaining: 1 })
+  })
+
+  it('counts on its own for every package, and never crosses into another company', async () => {
+    const [a, b] = [await buy(), await buy()]
+    const packs = []
+    for (const o of [a, b]) packs.push((await booth()('POST', '/api/booth/lookup', { code: o.number })).data.packages[0])
+    const [first, second] = await Promise.all(packs.map(p => booth()('POST', '/api/booth/redeem', { entitlementId: p.id, requestId: 'press-1' })))
+    expect([first.data.package.used, second.data.package.used]).toEqual([1, 1])
+    expect(first.data.redemptionId).not.toBe(second.data.redemptionId)
+    await booth()('POST', '/api/booth/unredeem', { redemptionId: first.data.redemptionId, requestId: 'undo-1' })
+    await w.db.run(sql`insert into orgs (id, slug, name) values ('org_other', 'other-company', 'Other Company')`)
+    const theirs = booth((await createDevice(w.db, 'org_other', { kind: 'booth', name: 'their booth' })).token)
+    expect((await theirs('POST', '/api/booth/redeem', { entitlementId: packs[1].id, requestId: 'press-1' })).status).toBe(404)
+    expect((await theirs('POST', '/api/booth/unredeem', { redemptionId: first.data.redemptionId, requestId: 'undo-1' })).status).toBe(404)
   })
 })
 
