@@ -452,7 +452,7 @@ describe('refunds', () => {
     const a = await three(w.api, w)   // 3 x 20.00 + tax = 66.00
     const [t1] = a.order.tickets
     const plan = (await preview(w.api, a.order.id, { kind: 'tickets', ticket_ids: [t1.id] })).data as RefundPlan
-    expect(plan).toEqual({ amount: 2200, to: [{ provider: 'cash', reference: null, amount: 2200 }], tickets: [{ id: t1.id, code: t1.code, label: t1.label, admits: 1 }], places: 1, closes: false, refundable_after: 4400 })
+    expect(plan).toEqual({ amount: 2200, to: [{ provider: 'cash', reference: null, amount: 2200 }], tickets: [{ id: t1.id, code: t1.code, label: t1.label, admits: 1 }], places: 1, photos: 0, closes: false, refundable_after: 4400 })
     const all = (await preview(w.api, a.order.id, { kind: 'full' })).data as RefundPlan
     expect(all).toMatchObject({ amount: 6600, places: 3, closes: true, refundable_after: 0 })
     expect(all.tickets).toHaveLength(3)

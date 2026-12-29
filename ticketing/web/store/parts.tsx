@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import type { Access, Pricing, PublicConfig, RunCard } from '../../shared/api'
+import type { Access, L, Pricing, PublicConfig, RunCard } from '../../shared/api'
 import { hasKey, type Key } from '../../shared/i18n/index'
 import { ApiFailure } from '../lib/api'
 import { useI18n } from '../lib/i18n'
@@ -83,7 +83,7 @@ export function PriceSummary({ pricing, country, compact }: { pricing: Pricing; 
     <div className="store-sums">
       {pricing.lines.map(l => (
         <div key={`${l.kind}-${l.id}`} className="store-sum">
-          <span><span className="num">{l.qty} ×</span> {l.kind === 'voucher' ? t('gift.voucher') : tl(l.name)}</span>
+          <span><span className="num">{l.qty} ×</span> {l.kind === 'voucher' ? t('gift.voucher') : tl(l.name)}{l.includes?.length ? <small className="store-sum-with">{t('book.with', { what: l.includes.map(tl).join(', ') })}</small> : null}</span>
           <span className="num">{m(l.total)}</span>
         </div>
       ))}
@@ -102,6 +102,13 @@ export function PriceSummary({ pricing, country, compact }: { pricing: Pricing; 
       {!compact && pricing.tax_mode === 'included' && pricing.tax > 0 ? <p className="faint small">{t('sum.includes', { amount: m(pricing.tax), label: tl(pricing.tax_label), rate })}</p> : null}
     </div>
   )
+}
+
+/** what a ticket comes with, inside its price: a photo at the booth, an audio guide */
+export function ComesWith({ includes }: { includes: { kind: string; name: L }[] }) {
+  const { t, tl } = useI18n()
+  if (!includes.length) return null
+  return <span className="store-with small"><Icon name={includes.some(a => a.kind === 'photo_package') ? 'camera' : 'gift'} size={17} />{t('book.with', { what: includes.map(a => tl(a.name)).join(', ') })}</span>
 }
 
 /** a line with a small picture in front of it */

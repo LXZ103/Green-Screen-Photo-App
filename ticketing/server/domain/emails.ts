@@ -56,6 +56,7 @@ const W = {
   fees: { en: 'Booking fee', es: 'Gastos de gestión' },
   total: { en: 'Total', es: 'Total' },
   includes: { en: 'includes', es: 'incluye' },
+  comesWith: { en: 'Comes with', es: 'Incluye' },
   show: { en: 'Show each code at the door, on your phone or printed.', es: 'Muestra cada código en la puerta, en tu móvil o impreso.' },
   photos: { en: 'Your photo package is paid for. Show any ticket at the photo booth.', es: 'Tu paquete de fotos ya está pagado. Muestra cualquier entrada en el fotomatón.' },
   photosOnly: { en: 'Your photo package is paid for. Show this code at the photo booth.', es: 'Tu paquete de fotos ya está pagado. Muestra este código en el fotomatón.' },
@@ -119,7 +120,7 @@ function whenText(o: MailOrder): string {
 function moneyTable(o: MailOrder): string {
   const m = (n: number) => h(formatMoney(n, o.currency, o.locale, o.country))
   const p = o.pricing
-  const lines = p.lines.map(l => `<tr><td style="padding:3px 0">${l.qty} × ${h(tl(l.name, o.locale))}</td><td style="padding:3px 0;text-align:right">${m(l.total)}</td></tr>`).join('')
+  const lines = p.lines.map(l => `<tr><td style="padding:3px 0">${l.qty} × ${h(tl(l.name, o.locale))}${l.includes?.length ? `<br><span style="color:#666;font-size:12px">${h(t('comesWith', o.locale))}: ${h(l.includes.map(x => tl(x, o.locale)).join(', '))}</span>` : ''}</td><td style="padding:3px 0;text-align:right;vertical-align:top">${m(l.total)}</td></tr>`).join('')
   const extra = [
     p.discount ? `<tr><td>${h(t('discount', o.locale))}${p.promo ? ` (${h(p.promo.code)})` : ''}</td><td style="text-align:right">−${m(p.discount)}</td></tr>` : '',
     p.fees ? `<tr><td>${h(t('fees', o.locale))}</td><td style="text-align:right">${m(p.fees)}</td></tr>` : '',

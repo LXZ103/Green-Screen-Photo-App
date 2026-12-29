@@ -144,6 +144,7 @@ export const en = {
   'book.tickets.other': '{n} tickets',
   'book.whoTitle': 'How many tickets?',
   'book.admits': 'Admits {n}',
+  'book.with': 'Comes with: {what}',
   'book.most': 'One order can hold up to {n} tickets.',
   'book.extras': 'Add to your visit',
   'book.promo': 'Promo code',

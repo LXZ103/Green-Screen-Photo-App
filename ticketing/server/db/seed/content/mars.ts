@@ -160,6 +160,18 @@ const exhibition: SeedExhibition = {
       price: 7700,
       admits: 4,
     },
+    {
+      code: 'vip',
+      name: { en: 'VIP', es: 'VIP' },
+      description: {
+        en: 'Go straight to the front of the line at your entry time.',
+        es: 'Pasa directo al frente de la fila a tu hora de entrada.',
+      },
+      access: 'timed',
+      price: 3900,
+      admits: 1,
+      includes: ['portrait'],
+    },
   ],
   addons: [
     {

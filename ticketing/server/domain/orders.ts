@@ -1,4 +1,4 @@
-import type { Access, Buyer, L, Locale, OrderView, PriceLine, Pricing, PromoProblem, QuoteInput, TicketView } from '../../shared/api'
+import type { Access, Buyer, IncludedView, L, Locale, OrderView, PriceLine, Pricing, PromoProblem, QuoteInput, TicketView } from '../../shared/api'
 import { computePricing, priceOn, type PromoRule } from '../../shared/pricing'
 import { sql, type Db } from '../db/index'
 import { bad, conflict, HttpError, notFound } from '../lib/http'
@@ -96,7 +96,9 @@ export async function buildQuote(db: Db, run: RunRow, input: QuoteInput, o: { ch
     if (!type || (!staff && !type.online)) throw bad('unknown_ticket', 'one of those tickets is not on sale')
     if (type.access !== input.access) throw bad('mixed', 'those tickets cannot be booked together')
     const unit = o.perHead ?? priceOn(type, input.access === 'open' ? null : input.date, run.peak_dates)
-    lines.push({ kind: 'ticket', id: type.id, code: type.code, name: type.name, qty: want.qty, unit, total: unit * want.qty, admits: type.admits })
+    lines.push({ kind: 'ticket', id: type.id, code: type.code, name: type.name, qty: want.qty, unit, total: unit * want.qty, admits: type.admits, ...(type.includes.length ? { includes: type.includes.map(a => a.name) } : {}) })
+    // what comes with the ticket is kept with the order: a later change in the back office leaves what was sold alone
+    if (type.includes.length) meta.set(type.id, { includes: type.includes })
     count += want.qty
   }
   if (count > MOST[o.channel]) throw bad('too_many', `you can book up to ${MOST[o.channel]} tickets at once; for more, ask about group bookings`)
@@ -207,6 +209,15 @@ export async function createVoucherOrder(db: Db, run: RunRow, input: { amount: n
   return (await db.one<OrderRow>(sql`select * from orders where id = ${id}`))!
 }
 
+/** the photo packages in what was bought: the ones added to the order, and one for every ticket that comes with one */
+export function photoPackages(items: Pick<ItemRow, 'id' | 'kind' | 'ref_id' | 'name' | 'qty' | 'meta'>[]): { item_id: string; addon_id: string | null; label: L; prints: number; digital: boolean; qty: number }[] {
+  const pack = (item: { id: string; qty: number }, addon_id: string | null, label: L, photo: IncludedView['photo'] | undefined) =>
+    ({ item_id: item.id, addon_id, label, prints: photo?.prints ?? 1, digital: photo?.digital ?? true, qty: item.qty })
+  return items.flatMap(it => it.kind === 'addon' && it.meta?.addon_kind === 'photo_package' ? [pack(it, it.ref_id, it.name, it.meta.photo)]
+    : it.kind === 'ticket' ? ((it.meta?.includes ?? []) as IncludedView[]).filter(a => a.kind === 'photo_package').map(a => pack(it, a.id, a.name, a.photo))
+    : [])
+}
+
 interface VoucherRow { id: string; code: string; currency: string; balance: number; status: 'active' | 'void'; expires_on: string | null }
 
 /** what a gift voucher can pay right now; throws with a reason when it cannot be used */
@@ -270,9 +281,9 @@ export async function settleOrder(db: Db, orderId: string, tenders: Tender[], o:
       for (let n = 0; n < it.qty; n++) tickets.push([newId('tkt'), order.org_id, order.run_id, order.id, it.id, it.ref_id, newTicketCode(), sql.json(it.name), it.admits, order.access, order.slot_id, order.visit_date, order.visit_time, order.buyer_name])
     }
     if (tickets.length) await tx.run(sql`insert into tickets (id, org_id, run_id, order_id, order_item_id, ticket_type_id, code, label, admits, access, slot_id, visit_date, visit_time, holder_name) values ${sql.rows(tickets)}`)
-    for (const it of items.filter(i => i.kind === 'addon' && i.meta?.addon_kind === 'photo_package')) {
+    for (const p of photoPackages(items)) {
       await tx.run(sql`insert into entitlements (id, org_id, run_id, order_id, order_item_id, addon_id, label, prints, digital, qty)
-        values (${newId('ent')}, ${order.org_id}, ${order.run_id}, ${order.id}, ${it.id}, ${it.ref_id}, ${sql.json(it.name)}, ${it.meta?.photo?.prints ?? 1}, ${it.meta?.photo?.digital ?? true}, ${it.qty})`)
+        values (${newId('ent')}, ${order.org_id}, ${order.run_id}, ${order.id}, ${p.item_id}, ${p.addon_id}, ${sql.json(p.label)}, ${p.prints}, ${p.digital}, ${p.qty})`)
     }
     const gifts: Parameters<typeof voucherGift>[0][] = []
     for (const it of items.filter(i => i.kind === 'voucher')) {
@@ -361,7 +372,8 @@ export async function moveOrder(db: Db, orderId: string, to: { date: string; tim
 
 /**
  * Gives money back. With no tickets named it is a full refund: every unused ticket is cancelled and its place goes back on sale.
- * With tickets named, only those are cancelled. The amount can be set by hand (a goodwill refund cancels nothing: pass an empty list).
+ * With tickets named, only those are cancelled, together with the photo package each one came with (unless that photo has been taken).
+ * The amount can be set by hand (a goodwill refund cancels nothing: pass an empty list).
  * Money goes back to gift vouchers first, then to the way the rest was paid.
  */
 export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?: string[]; amount?: number; reason: string }, o: Acting): Promise<OrderRow> {
@@ -389,6 +401,12 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
       await tx.run(sql`update tickets set status = 'void' where id in ${sql.in(cancel.map(t => t.id))}`)
       const places = cancel.reduce((n, t) => n + t.admits, 0)
       if (order.slot_id) await tx.run(sql`update slots set sold = greatest(0, sold - ${places}) where id = ${order.slot_id}`)
+      const perItem = new Map<string, number>()
+      for (const t of cancel) if (t.order_item_id) perItem.set(t.order_item_id, (perItem.get(t.order_item_id) ?? 0) + 1)
+      if (!full) for (const [item, n] of perItem) {
+        await tx.run(sql`update entitlements set qty = case when used = 0 and qty <= ${n} then qty else greatest(used, qty - ${n}) end,
+          status = case when used = 0 and qty <= ${n} then 'void' else status end where order_id = ${order.id} and order_item_id = ${item} and status = 'active'`)
+      }
     }
     let closing = full
     if (full) {

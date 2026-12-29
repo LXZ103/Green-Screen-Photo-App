@@ -37,10 +37,16 @@ export async function seedOne(db: Db, orgId: string, ex: SeedExhibition, sort: n
       day_capacity, open_capacity, fee_per_ticket, fee_display, reschedule_cutoff_hours, is_example)
     values (${runId}, ${orgId}, ${exId}, ${venueId}, ${`${ex.slug}-${slugify(v.city)}`}, 'on_sale', ${startsOn}, ${endsOn}, ${sql.json(r.weekly as Weekly)}, ${sql.json(peaks)}, ${r.slot_minutes}, ${r.slot_capacity}, ${r.last_entry_minutes},
       ${r.day_capacity ?? null}, ${r.open_capacity ?? null}, ${r.fee.per_ticket}, ${r.fee.display}, ${r.reschedule_cutoff_hours}, true)`)
-  if (ex.tickets.length) await db.run(sql`insert into ticket_types (id, org_id, run_id, code, name, description, access, price, weekend_price, peak_price, admits, sort) values ${sql.rows(
-    ex.tickets.map((t, i) => [newId('typ'), orgId, runId, t.code, sql.json(t.name), sql.json(t.description ?? null), t.access, t.price, t.weekend ?? null, t.peak ?? null, t.admits, i]))}`)
+  const addonIds = new Map(ex.addons.map(a => [a.code, newId('add')]))
+  const included = (t: SeedExhibition['tickets'][number]): string[] => (t.includes ?? []).map(code => {
+    const id = addonIds.get(code)
+    if (!id) throw new Error(`${ex.slug}: the ${t.code} ticket includes "${code}", which is not one of its add-ons`)
+    return id
+  })
   if (ex.addons.length) await db.run(sql`insert into addons (id, org_id, run_id, code, kind, name, description, price, photo, sort) values ${sql.rows(
-    ex.addons.map((a, i) => [newId('add'), orgId, runId, a.code, a.kind, sql.json(a.name), sql.json(a.description), a.price, sql.json(a.photo ?? null), i]))}`)
+    ex.addons.map((a, i) => [addonIds.get(a.code), orgId, runId, a.code, a.kind, sql.json(a.name), sql.json(a.description), a.price, sql.json(a.photo ?? null), i]))}`)
+  if (ex.tickets.length) await db.run(sql`insert into ticket_types (id, org_id, run_id, code, name, description, access, price, weekend_price, peak_price, admits, includes, sort) values ${sql.rows(
+    ex.tickets.map((t, i) => [newId('typ'), orgId, runId, t.code, sql.json(t.name), sql.json(t.description ?? null), t.access, t.price, t.weekend ?? null, t.peak ?? null, t.admits, sql.json(included(t)), i]))}`)
   if (ex.programmes.length) await db.run(sql`insert into programmes (id, org_id, run_id, code, kind, name, description, price_per_head, min_size) values ${sql.rows(
     ex.programmes.map(p => [newId('prg'), orgId, runId, p.code, p.kind, sql.json(p.name), sql.json(p.description), p.price_per_head, p.min_size]))}`)
   for (const p of ex.promos) {

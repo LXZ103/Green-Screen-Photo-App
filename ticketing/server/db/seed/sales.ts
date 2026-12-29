@@ -1,6 +1,7 @@
 import type { Access, L, Locale, PriceLine, Pricing } from '../../../shared/api'
 import { computePricing, priceOn, type PromoRule } from '../../../shared/pricing'
-import { allRuns, capacityOf, hoursOn, slotTimesOn, type AddonRow, type RunRow, type TicketTypeRow } from '../../domain/catalog'
+import { allRuns, capacityOf, hoursOn, INCLUDES, slotTimesOn, type AddonRow, type RunRow, type TicketTypeRow } from '../../domain/catalog'
+import { photoPackages } from '../../domain/orders'
 import { newId, newOrderNumber, newOrderToken, newTicketCode, newVoucherCode } from '../../lib/ids'
 import { addDays, minutesOf, timeOf, todayIn, utcToZoned, weekdayOf, zonedToUtc } from '../../lib/tz'
 import { sql, type Db, type Sql } from '../index'
@@ -35,7 +36,7 @@ interface SlotAcc { id: string; run_id: string; kind: 'slot' | 'day' | 'open'; d
 interface GenItem { id: string; line: PriceLine; meta: unknown }
 interface GenPayment { kind: 'charge' | 'refund'; provider: Provider; amount: number; reference: string | null; detail: unknown; at: Date }
 interface GenTicket { id: string; item: GenItem; code: string; status: 'valid' | 'used' | 'void'; used_at: Date | null }
-interface GenPackage { id: string; item: GenItem; prints: number; digital: boolean; used: number; status: 'active' | 'void'; redeemed: Date[] }
+interface GenPackage { id: string; item: GenItem; addon_id: string | null; label: L; qty: number; prints: number; digital: boolean; used: number; status: 'active' | 'void'; redeemed: Date[] }
 interface GenOrder {
   id: string; run: RunRow; kind: 'tickets' | 'voucher'; status: 'paid' | 'refunded'; channel: Channel; locale: Locale
   buyer_name: string; buyer_email: string; marketing: boolean
@@ -67,8 +68,8 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
   if (!runs.length) return 0
   const runIds = runs.map(r => r.id)
   const [types, addons, promos, slotRows] = await Promise.all([
-    db.query<TicketTypeRow>(sql`select id, run_id, code, name, description, access, price, weekend_price, peak_price, admits, online, active, sort
-      from ticket_types where org_id = ${orgId} and run_id in ${sql.in(runIds)} and active order by sort, price desc`),
+    db.query<TicketTypeRow>(sql`select t.id, t.run_id, t.code, t.name, t.description, t.access, t.price, t.weekend_price, t.peak_price, t.admits, t.online, t.active, t.sort, ${INCLUDES} as includes
+      from ticket_types t where t.org_id = ${orgId} and t.run_id in ${sql.in(runIds)} and t.active order by t.sort, t.price desc`),
     db.query<AddonRow>(sql`select id, run_id, code, kind, name, description, price, photo, active, sort from addons where org_id = ${orgId} and run_id in ${sql.in(runIds)} and active order by sort, price`),
     db.query<PromoRow>(sql`select id, run_id, code, label, kind, value from promo_codes
       where org_id = ${orgId} and run_id in ${sql.in(runIds)} and active and max_uses is null and starts_at is null and ends_at is null order by code`),
@@ -115,9 +116,12 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
     /** the tickets of one order: one to five, of one kind */
     const chooseTickets = (access: Access): { type: TicketTypeRow; qty: number }[] => {
       const all = myTypes.filter(t => t.access === access)
-      const singles = all.filter(t => t.admits === 1)
+      const best = all.find(t => t.includes.length > 0)
+      const singles = all.filter(t => t.admits === 1 && t !== best)
       const families = all.filter(t => t.admits > 1)
       const want = weighted([[1, 14], [2, 42], [3, 20], [4, 16], [5, 8]] as const)
+      // a ticket with extras in it is bought by a whole party, and not often
+      if (best && r() < 0.12) return [{ type: best, qty: Math.min(2, want) }]
       if (!singles.length || (families.length && want >= 3 && r() < 0.4)) {
         const lines = [{ type: pick(families.length ? families : all), qty: 1 }]
         if (singles.length && r() < 0.2) lines.push({ type: singles[0], qty: 1 })
@@ -171,9 +175,9 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
 
       const lines: PriceLine[] = wanted.map(({ type, qty }) => {
         const unit = priceOn(type, access === 'open' ? null : date, run.peak_dates)
-        return { kind: 'ticket', id: type.id, code: type.code, name: type.name, qty, unit, total: unit * qty, admits: type.admits }
+        return { kind: 'ticket', id: type.id, code: type.code, name: type.name, qty, unit, total: unit * qty, admits: type.admits, ...(type.includes.length ? { includes: type.includes.map(a => a.name) } : {}) }
       })
-      const items: GenItem[] = lines.map(line => ({ id: newId('itm'), line, meta: null }))
+      const items: GenItem[] = lines.map((line, i) => ({ id: newId('itm'), line, meta: wanted[i].type.includes.length ? { includes: wanted[i].type.includes } : null }))
       // a few extras: mostly photo packages
       if (myAddons.length && r() < 0.24) {
         const chosen = new Set<AddonRow>([weighted(myAddons.map(a => [a, a.kind === 'photo_package' ? 5 : 2] as const))])
@@ -215,16 +219,14 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
       const cameAt = Math.max(visitAt.getTime(), paidAt + 2 * MIN)
       const came = cameAt < now.getTime() - 2 * MIN && r() < 0.92
       for (const item of items) {
-        if (item.line.kind === 'ticket') {
-          for (let n = 0; n < item.line.qty; n++) {
-            const used = came && r() < 0.97
-            order.tickets.push({ id: newId('tkt'), item, code: newTicketCode(), status: used ? 'used' : 'valid', used_at: used ? new Date(cameAt + int(0, 40) * 1000) : null })
-          }
-        } else if ((item.meta as { addon_kind?: string } | null)?.addon_kind === 'photo_package') {
-          const photo = (item.meta as { photo?: { prints: number; digital: boolean } | null }).photo
-          const used = came && r() < 0.7 ? item.line.qty : 0
+        if (item.line.kind === 'ticket') for (let n = 0; n < item.line.qty; n++) {
+          const used = came && r() < 0.97
+          order.tickets.push({ id: newId('tkt'), item, code: newTicketCode(), status: used ? 'used' : 'valid', used_at: used ? new Date(cameAt + int(0, 40) * 1000) : null })
+        }
+        for (const p of photoPackages([{ id: item.id, kind: item.line.kind, ref_id: item.line.id, name: item.line.name, qty: item.line.qty, meta: item.meta }])) {
+          const used = came && r() < 0.7 ? p.qty : 0
           const redeemed = Array.from({ length: used }, () => new Date(Math.min(now.getTime() - MIN, cameAt + int(20, 75) * MIN)))
-          order.packages.push({ id: newId('ent'), item, prints: photo?.prints ?? 1, digital: photo?.digital ?? true, used: redeemed.length, status: 'active', redeemed })
+          order.packages.push({ id: newId('ent'), item, addon_id: p.addon_id, label: p.label, qty: p.qty, prints: p.prints, digital: p.digital, used: redeemed.length, status: 'active', redeemed })
         }
       }
       slot.sold += places
@@ -273,6 +275,8 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
       giveBack(o, Math.min(o.pricing.total, Math.round((o.pricing.total * t.item.line.unit) / o.pricing.subtotal)), pick(REFUND_REASONS))
       t.status = 'void'
       o.slot!.sold -= 1
+      // and the photo that ticket came with, if it came with one
+      for (const p of o.packages.filter(p => p.item === t.item)) { if (p.qty > 1) p.qty -= 1; else p.status = 'void' }
     }
 
     // now and then a gift voucher is bought, and later spent on tickets here
@@ -327,7 +331,7 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
       if (t.used_at) checkinRows.push([newId('chk'), orgId, o.run.id, t.id, t.code, 'admitted', t.used_at])
     }
     for (const pk of o.packages) {
-      packageRows.push([pk.id, orgId, o.run.id, o.id, pk.item.id, pk.item.line.id, j(pk.item.line.name), pk.prints, pk.digital, pk.item.line.qty, pk.used, pk.status, o.paid_at])
+      packageRows.push([pk.id, orgId, o.run.id, o.id, pk.item.id, pk.addon_id, j(pk.label), pk.prints, pk.digital, pk.qty, pk.used, pk.status, o.paid_at])
       for (const at of pk.redeemed) redemptionRows.push([newId('rdm'), pk.id, at])
     }
   }

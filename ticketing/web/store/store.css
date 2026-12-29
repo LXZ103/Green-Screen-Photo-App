@@ -95,6 +95,9 @@
 .store-sum { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-size: 15px; }
 .store-sum > span:first-child { min-width: 0; }
 .store-sum > span:last-child { white-space: nowrap; }
+.store-sum-with { display: block; color: var(--im-t3); font-size: 13px; }
+.store-with { display: flex; align-items: center; gap: 7px; margin-top: 4px; color: var(--im-t1); }
+.store-with .icon { flex: none; }
 .store-sum.total { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--im-line); font-weight: 700; font-size: 18px; }
 
 /* ---- one exhibition ---- */

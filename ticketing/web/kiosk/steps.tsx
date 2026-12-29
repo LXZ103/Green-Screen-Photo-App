@@ -106,10 +106,10 @@ export function When({ w, run, offer, choice, need, notice, problem, reopens, on
   const others = offer.times.filter(s => s !== next)
   const chosenTime = choice?.access === 'timed' ? choice.time : null
   const wait = offer.nextIn < 60 ? w.n('when.in', Math.max(1, offer.nextIn)) : w.t('when.inHours', { h: Math.floor(offer.nextIn / 60), m: offer.nextIn % 60 })
-  // the ticket's own name when there is just one of its kind ("flex ticket"), otherwise the plain words
+  // the tickets' own names when there are only a few of the kind ("flex ticket · vip"), so nobody has to guess what is behind the button; otherwise the plain words
   const nameOf = (access: 'day' | 'open', plain: Word): string => {
-    const types = run.tickets.filter(t => t.access === access)
-    return types.length === 1 ? w.tl(types[0].name) : w.t(plain)
+    const names = run.tickets.filter(t => t.access === access).map(t => w.tl(t.name))
+    return names.length && names.length <= 3 ? names.join(' · ') : w.t(plain)
   }
   // one red button on the screen: the next entry time, or the first other way in when there is no entry time to offer
   const firstWay = next ? null : offer.day ? 'day' : offer.open ? 'open' : null
@@ -207,6 +207,7 @@ export function Who({ w, run, day, choice, basket, left, problem, onQty }: {
               <span className="kiosk-row-words">
                 <span className="kiosk-row-name">{name}</span>
                 {about ? <span className="kiosk-row-about">{about}</span> : null}
+                {t.includes.length ? <span className="kiosk-row-with"><Icon name={t.includes.some(isPhoto) ? 'camera' : 'gift'} size={20} />{w.t('who.with', { what: t.includes.map(a => w.tl(a.name)).join(', ') })}</span> : null}
                 {t.admits > 1 ? <span className="kiosk-chip"><Icon name="users" size={18} />{w.t('who.admits', { n: t.admits })}</span> : null}
               </span>
               <span className="kiosk-row-price">{w.money(day.prices[t.id] ?? t.price)}</span>
@@ -225,7 +226,7 @@ export function Who({ w, run, day, choice, basket, left, problem, onQty }: {
 
 // ---- extras: photo packages first ----
 
-const isPhoto = (a: AddonView) => a.photo !== null || a.kind.startsWith('photo')
+const isPhoto = (a: Pick<AddonView, 'photo' | 'kind'>) => a.photo !== null || a.kind.startsWith('photo')
 
 export function Extras({ w, run, basket, problem, onQty }: { w: Words; run: RunDetail; basket: Basket; problem: Word | null; onQty: (id: string, qty: number) => void }) {
   const list = [...run.addons.filter(isPhoto), ...run.addons.filter(a => !isPhoto(a))]
@@ -359,15 +360,16 @@ export function Pay({ w, order, choice, skew, practice, declined, busy, problem,
 
 // ---- done: the codes, large ----
 
-export function Done({ w, order, emailed }: {
-  w: Words; order: OrderView
+export function Done({ w, run, order, emailed }: {
+  w: Words; run: RunDetail; order: OrderView
   /** the address the tickets went to; null when the guest skipped */
   emailed: string | null
 }) {
   const tickets = order.tickets
   const n = tickets.length
-  const extras = order.pricing.lines.filter(l => l.kind === 'addon')
-  const onlyPhotos = extras.length > 0 && order.packages.length >= extras.length
+  // what else is paid for, bought on its own or part of a ticket: photos are taken at the booth, anything else is handed over
+  const extras = order.pricing.lines.flatMap(l => l.kind === 'addon' ? run.addons.filter(a => a.id === l.id) : l.kind === 'ticket' ? run.tickets.find(t => t.id === l.id)?.includes ?? [] : [])
+  const photos = order.packages.length > 0, others = extras.some(a => !isPhoto(a))
   const when = (t: OrderView['tickets'][number]): string =>
     t.access === 'timed' && t.visit_time ? w.t('who.timed', { time: w.time(t.visit_time) }) : t.access === 'day' ? w.t('who.day') : w.t('who.open')
   return (
@@ -395,7 +397,7 @@ export function Done({ w, order, emailed }: {
           </div>
         )}
       </Paged>
-      {extras.length ? <Notice>{w.t(onlyPhotos ? 'done.photos' : 'done.extras')}</Notice> : null}
+      {photos || others ? <Notice>{w.t(others ? 'done.extras' : 'done.photos')}</Notice> : null}
     </>
   )
 }

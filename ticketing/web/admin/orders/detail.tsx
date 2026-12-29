@@ -43,7 +43,7 @@ function Loaded({ order: o, me, set }: { order: AdminOrder; me: Me; set: (o: Adm
             <div className="bo-lines">
               {o.lines.map(l => (
                 <div key={l.id}>
-                  <span><span className="strong">{l.name.en}</span> <span className="faint num">{l.qty} × {fmt(l.unit_price)}</span></span>
+                  <span><span className="strong">{l.name.en}</span> <span className="faint num">{l.qty} × {fmt(l.unit_price)}</span>{l.includes.length ? <span className="faint small" style={{ display: 'block' }}>comes with {l.includes.map(x => x.en).join(', ')}</span> : null}</span>
                   <span className="num">{fmt(l.total)}</span>
                 </div>
               ))}

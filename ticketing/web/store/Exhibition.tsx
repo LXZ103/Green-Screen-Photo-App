@@ -6,7 +6,7 @@ import { useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link } from '../lib/router'
 import { Badge, Failed, Icon, Loading } from '../ui/kit'
-import { ACCESS_ICON, BackLink, Fact, FromPrice, Message, Picture, tint, useErrorText, useTitle } from './parts'
+import { ACCESS_ICON, BackLink, ComesWith, Fact, FromPrice, Message, Picture, tint, useErrorText, useTitle } from './parts'
 
 const ORDER: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 const DAY_INDEX: Record<Weekday, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 }
@@ -141,6 +141,7 @@ export default function Exhibition({ slug }: { slug: string }) {
                         {ty.access !== 'timed' ? <Badge line><Icon name={ACCESS_ICON[ty.access]} size={13} />{t(ty.access === 'day' ? 'access.day' : 'access.open')}</Badge> : null}
                       </div>
                       {ty.description ? <p className="muted small">{tl(ty.description)}</p> : null}
+                      <ComesWith includes={ty.includes} />
                     </div>
                     <span className="strong num keep-line">{low === high ? m(low) : t('common.from', { price: m(low) })}</span>
                   </div>

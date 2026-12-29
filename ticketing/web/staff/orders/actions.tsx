@@ -204,6 +204,7 @@ export function Refund({ order, money, onDone, onClose }: Props & { money: Money
                   {plan.to.map((t, i) => <li key={i}>{backTo(t, money)}.</li>)}
                   {!plan.to.length ? <li>no money goes back.</li> : null}
                   <li>{plan.tickets.length ? `${plural(plan.tickets.length, 'ticket')} will stop working: ${counted(plan.tickets)}.` : 'no ticket is cancelled.'}</li>
+                  {plan.photos ? <li>{plural(plan.photos, 'photo')} not taken yet {plan.photos === 1 ? 'is' : 'are'} cancelled too.</li> : null}
                   {plan.places ? <li>{plural(plan.places, 'place')} {plan.places === 1 ? 'goes' : 'go'} back on sale.</li> : null}
                   <li>{plan.closes ? 'the order is closed after this.' : `the order stays open${plan.refundable_after > 0 ? `, with ${money(plan.refundable_after)} that could still be refunded` : ''}.`}</li>
                   {v.buyer.email ? <li>the guest is emailed about it.</li> : null}

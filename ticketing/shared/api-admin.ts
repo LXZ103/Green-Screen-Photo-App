@@ -60,7 +60,11 @@ export interface AdminOrderRow {
 }
 export type AdminOrderList = Paged<AdminOrderRow>
 
-export interface AdminOrderLine { id: string; kind: 'ticket' | 'addon' | 'voucher'; code: string | null; name: L; qty: number; unit_price: number; total: number; admits: number }
+export interface AdminOrderLine {
+  id: string; kind: 'ticket' | 'addon' | 'voucher'; code: string | null; name: L; qty: number; unit_price: number; total: number; admits: number
+  /** the extras each ticket came with */
+  includes: L[]
+}
 export interface AdminPayment {
   id: string; kind: 'charge' | 'refund'; provider: string; amount: number; status: 'succeeded' | 'failed'
   reference: string | null; reason: string | null
@@ -210,6 +214,8 @@ export interface TicketTypeInput {
   code: string; name: L; description: L | null; access: Access
   price: number; weekend_price: number | null; peak_price: number | null
   admits: number; online: boolean; active: boolean
+  /** the add-ons (by id) that come with every ticket of this type, inside its price: one of each */
+  includes: string[]
 }
 export interface AdminTicketType extends TicketTypeInput { id: string; run_id: string; sort: number; sold: number }
 

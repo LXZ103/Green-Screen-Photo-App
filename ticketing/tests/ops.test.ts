@@ -687,6 +687,10 @@ describe('example sales', () => {
     await none(sql`select o.id from orders o where not exists (select 1 from order_items i where i.order_id = o.id)`, 'an order with nothing on it')
     await none(sql`select o.id from orders o
       where (select coalesce(sum(i.qty), 0) from order_items i where i.order_id = o.id and i.kind = 'ticket') <> (select count(*) from tickets t where t.order_id = o.id)`, 'an order without all its tickets')
+    await none(sql`select i.id from order_items i join orders o on o.id = i.order_id
+      where i.kind = 'ticket' and jsonb_array_length(coalesce(i.meta->'includes', '[]'::jsonb)) > 0 and o.status = 'paid'
+        and (select coalesce(sum(e.qty) filter (where e.status = 'active'), 0) from entitlements e where e.order_item_id = i.id)
+          <> (select count(*) from tickets t where t.order_item_id = i.id and t.status <> 'void')`, 'a ticket without the photo it came with')
     await none(sql`select o.id from orders o where o.subtotal <> (select sum(i.total) from order_items i where i.order_id = o.id) or o.total <> (o.pricing->>'total')::int`, 'an order whose lines do not add up')
     await none(sql`select t.id from tickets t where t.status = 'used' and (t.used_at is null or t.used_at > ${now} or not exists (select 1 from checkins c where c.ticket_id = t.id and c.result = 'admitted' and c.at = t.used_at))`, 'a used ticket with no scan')
     await none(sql`select o.id from orders o where o.status not in ('paid', 'refunded') or o.paid_at is null or o.paid_at > ${now} or o.created_at > o.paid_at`, 'an order that is not paid, or paid in the future')
@@ -702,6 +706,7 @@ describe('example sales', () => {
     expect(await some(sql`select count(*)::int as n from orders where status = 'refunded'`)).toBeGreaterThan(5)
     expect(await some(sql`select count(*)::int as n from orders where promo_code is not null`)).toBeGreaterThan(10)
     expect(await some(sql`select count(*)::int as n from entitlements`)).toBeGreaterThan(50)
+    expect(await some(sql`select count(*)::int as n from order_items where kind = 'ticket' and code = 'vip'`)).toBeGreaterThan(30)
     expect(await some(sql`select count(distinct currency)::int as n from orders`)).toBeGreaterThan(5)
 
     // the reports show them, one group per currency, each adding up to its own orders

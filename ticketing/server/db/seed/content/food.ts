@@ -149,6 +149,19 @@ const exhibition: SeedExhibition = {
       weekend: 2700,
       admits: 1,
     },
+    {
+      code: 'vip',
+      name: { en: 'VIP', es: 'VIP' },
+      description: {
+        en: 'Come at any time on the day you choose and go straight to the front of the line.',
+        es: 'Ven a cualquier hora del día que elijas y pasa directo al principio de la cola.',
+      },
+      access: 'day',
+      price: 3350,
+      weekend: 3650,
+      admits: 1,
+      includes: ['photo-grand-kitchen'],
+    },
   ],
   addons: [
     {

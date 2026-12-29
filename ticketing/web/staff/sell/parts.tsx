@@ -143,7 +143,7 @@ export function Totals({ pricing, money, dim }: { pricing: Pricing; money: Money
     <div className="staff-bo-lines" style={dim ? { opacity: .5 } : undefined} aria-busy={dim || undefined}>
       {pricing.lines.map(l => (
         <div key={l.kind + l.id} className="staff-bo-line">
-          <span><span className="num">{l.qty}</span> × {en(l.name)}</span>
+          <span><span className="num">{l.qty}</span> × {en(l.name)}{l.includes?.length ? <span className="small muted" style={{ display: 'block' }}>comes with: {l.includes.map(en).join(', ')}</span> : null}</span>
           <span className="num">{money(l.total)}</span>
         </div>
       ))}

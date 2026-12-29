@@ -52,9 +52,13 @@ export interface RunCard {
   is_example: boolean
 }
 
+/** an extra that comes with a ticket, inside its price */
+export interface IncludedView { id: string; code: string; kind: string; name: L; photo: { prints: number; digital: boolean } | null }
 export interface TicketTypeView {
   id: string; code: string; name: L; description: L | null; access: Access
   price: number; weekend_price: number | null; peak_price: number | null; admits: number
+  /** what every ticket of this type comes with: one of each */
+  includes: IncludedView[]
 }
 export interface AddonView { id: string; code: string; kind: string; name: L; description: L; price: number; photo: { prints: number; digital: boolean } | null }
 export interface ProgrammeView { id: string; code: string; kind: 'school' | 'group'; name: L; description: L; price_per_head: number; min_size: number }
@@ -108,7 +112,11 @@ export interface QuoteInput {
   promo?: string
 }
 
-export interface PriceLine { kind: 'ticket' | 'addon' | 'voucher'; id: string; code: string; name: L; qty: number; unit: number; total: number; admits: number }
+export interface PriceLine {
+  kind: 'ticket' | 'addon' | 'voucher'; id: string; code: string; name: L; qty: number; unit: number; total: number; admits: number
+  /** tickets only: the names of the extras each one comes with. Left out when there are none. */
+  includes?: L[]
+}
 export interface Pricing {
   currency: string
   lines: PriceLine[]

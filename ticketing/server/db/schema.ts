@@ -10,8 +10,9 @@ import { sql, type Db } from './index'
  * A change that "if not exists" cannot express (a new column on a table that exists, a changed type) needs its own
  * "alter table … add column if not exists" line at the end of TABLES.
  * 2: indexes for partner sellers' imported tickets.
+ * 3: extras that come with a ticket (ticket_types.includes).
  */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 const TABLES = /* sql */ `
 create table if not exists meta (
@@ -151,6 +152,8 @@ create table if not exists ticket_types (
   online boolean not null default true,
   active boolean not null default true,
   sort int not null default 0,
+  -- extras that come with every ticket of this type, inside its price: a list of addons.id
+  includes jsonb not null default '[]'::jsonb,
   unique (run_id, code)
 );
 
@@ -462,6 +465,9 @@ create table if not exists rate_limits (
   count int not null,
   window_start timestamptz not null
 );
+
+-- columns that came after the first version
+alter table ticket_types add column if not exists includes jsonb not null default '[]'::jsonb;
 `
 
 /** makes sure every table exists. Safe to run on every start. */

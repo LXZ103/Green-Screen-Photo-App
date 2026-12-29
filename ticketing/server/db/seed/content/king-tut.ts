@@ -182,6 +182,18 @@ const exhibition: SeedExhibition = {
       price: 2790,
       admits: 1,
     },
+    {
+      code: 'vip',
+      name: { en: 'VIP', es: 'VIP' },
+      description: {
+        en: 'Come any day, any time, and go straight to the front of the line. No date to choose.',
+        es: 'Ven cualquier día, a cualquier hora, y pasa directo al principio de la cola. Sin elegir fecha.',
+      },
+      access: 'open',
+      price: 3790,
+      admits: 1,
+      includes: ['portrait'],
+    },
   ],
   addons: [
     {

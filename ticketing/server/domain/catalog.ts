@@ -41,10 +41,17 @@ export async function runById(db: Db, orgId: string, id: string): Promise<RunRow
 }
 export const allRuns = (db: Db, orgId: string) => db.query<RunRow>(sql`${RUN_SELECT} where r.org_id = ${orgId} order by e.sort, e.name, r.starts_on`)
 
+/**
+ * The extras a ticket type comes with, in full (needs the ticket type joined as t).
+ * An extra that is not sold on its own any more still comes with the ticket: switching it off takes it out of the shop, not out of the ticket.
+ */
+export const INCLUDES = sql`(select coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'code', a.code, 'kind', a.kind, 'name', a.name, 'photo', a.photo) order by a.sort, a.price, a.id), '[]'::jsonb)
+  from addons a where a.run_id = t.run_id and t.includes @> to_jsonb(a.id))`
+
 export interface TicketTypeRow extends TicketTypeView { run_id: string; online: boolean; active: boolean; sort: number }
 export const ticketTypesOf = (db: Db, runId: string, all = false) =>
-  db.query<TicketTypeRow>(sql`select id, run_id, code, name, description, access, price, weekend_price, peak_price, admits, online, active, sort
-    from ticket_types where run_id = ${runId} ${all ? sql`` : sql`and active`} order by sort, price desc`)
+  db.query<TicketTypeRow>(sql`select t.id, t.run_id, t.code, t.name, t.description, t.access, t.price, t.weekend_price, t.peak_price, t.admits, t.online, t.active, t.sort, ${INCLUDES} as includes
+    from ticket_types t where t.run_id = ${runId} ${all ? sql`` : sql`and t.active`} order by t.sort, t.price desc`)
 export interface AddonRow extends AddonView { run_id: string; active: boolean; sort: number }
 export const addonsOf = (db: Db, runId: string, all = false) =>
   db.query<AddonRow>(sql`select id, run_id, code, kind, name, description, price, photo, active, sort from addons where run_id = ${runId} ${all ? sql`` : sql`and active`} order by sort, price`)
@@ -84,7 +91,7 @@ export async function runDetail(db: Db, run: RunRow, now: Date): Promise<RunDeta
   const [types, addons, programmes] = await Promise.all([ticketTypesOf(db, run.id), addonsOf(db, run.id), programmesOf(db, run.id)])
   const online = types.filter(t => t.online)
   const single = online.filter(t => t.admits === 1).map(t => t.price)
-  const view = (t: TicketTypeRow): TicketTypeView => ({ id: t.id, code: t.code, name: t.name, description: t.description, access: t.access, price: t.price, weekend_price: t.weekend_price, peak_price: t.peak_price, admits: t.admits })
+  const view = (t: TicketTypeRow): TicketTypeView => ({ id: t.id, code: t.code, name: t.name, description: t.description, access: t.access, price: t.price, weekend_price: t.weekend_price, peak_price: t.peak_price, admits: t.admits, includes: t.includes })
   return {
     ...card(run, now, single.length ? Math.min(...single) : null, online.map(t => t.access)),
     id: run.id,

@@ -216,6 +216,8 @@ export interface RefundPlan {
   tickets: { id: string; code: string; label: L; admits: number }[]
   /** places that go back on sale */
   places: number
+  /** photos paid for and not taken yet that are cancelled too */
+  photos: number
   /** the whole order ends up closed */
   closes: boolean
   /** what could still be given back afterwards */

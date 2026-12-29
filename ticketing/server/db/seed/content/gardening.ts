@@ -124,6 +124,18 @@ const exhibition: SeedExhibition = {
       price: 3800,
       admits: 4,
     },
+    {
+      code: 'vip',
+      name: { en: 'VIP', es: 'VIP' },
+      description: {
+        en: 'Come any day, any time, and go straight to the front of the queue. No date to choose.',
+        es: 'Ven cualquier día, a cualquier hora, y pasa directo al frente de la fila. Sin elegir fecha.',
+      },
+      access: 'open',
+      price: 2000,
+      admits: 1,
+      includes: ['photo-glasshouse'],
+    },
   ],
   addons: [
     {

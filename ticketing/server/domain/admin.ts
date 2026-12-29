@@ -203,8 +203,8 @@ export async function orderDetail(db: Db, orgId: string, id: string, now: Date):
       left join staff s on s.id = o.staff_id and s.org_id = o.org_id left join devices d on d.id = o.device_id and d.org_id = o.org_id
     where o.org_id = ${orgId} and o.id = ${id}`))!
   const [lines, payments, tickets, packages, voucher, emails, activity] = await Promise.all([
-    db.query<{ id: string; kind: 'ticket' | 'addon' | 'voucher'; ref_id: string | null; code: string | null; name: L; qty: number; unit_price: number; total: number; admits: number }>(
-      sql`select id, kind, ref_id, code, name, qty, unit_price, total, admits from order_items where order_id = ${o.id}`),
+    db.query<{ id: string; kind: 'ticket' | 'addon' | 'voucher'; ref_id: string | null; code: string | null; name: L; qty: number; unit_price: number; total: number; admits: number; meta: { includes?: { name: L }[] } | null }>(
+      sql`select id, kind, ref_id, code, name, qty, unit_price, total, admits, meta from order_items where order_id = ${o.id}`),
     db.query<{ id: string; kind: 'charge' | 'refund'; provider: string; amount: number; status: 'succeeded' | 'failed'; reference: string | null; detail: { reason?: string } | null; by: string | null; created_at: Date }>(sql`
       select p.id, p.kind, p.provider, p.amount, p.status, p.reference, p.detail, s.name as by, p.created_at
       from payments p left join staff s on s.id = p.staff_id and s.org_id = p.org_id where p.org_id = ${orgId} and p.order_id = ${o.id} order by p.created_at, p.id`),
@@ -233,7 +233,7 @@ export async function orderDetail(db: Db, orgId: string, id: string, now: Date):
     paid: o.paid, refunded: o.refunded, refundable: paid ? Math.max(0, o.paid - o.refunded) : 0, promo_code: o.promo_code,
     created_at: iso(o.created_at)!, paid_at: iso(o.paid_at), closed_at: iso(o.closed_at), hold_expires_at: o.status === 'pending' ? iso(o.hold_expires_at) : null,
     moved: o.moved, notes: o.notes, sold_by: o.staff_name ?? (o.device_name ? `${o.device_kind}: ${o.device_name}` : null), group_booking_id: o.group_booking_id,
-    lines: lines.sort((a, b) => place(a) - place(b)).map(l => ({ id: l.id, kind: l.kind, code: l.code, name: l.name, qty: l.qty, unit_price: l.unit_price, total: l.total, admits: l.admits })),
+    lines: lines.sort((a, b) => place(a) - place(b)).map(l => ({ id: l.id, kind: l.kind, code: l.code, name: l.name, qty: l.qty, unit_price: l.unit_price, total: l.total, admits: l.admits, includes: (l.meta?.includes ?? []).map(a => a.name) })),
     payments: payments.map(p => ({ id: p.id, kind: p.kind, provider: p.provider, amount: p.amount, status: p.status, reference: p.reference, reason: p.detail?.reason ?? null, by: p.by, at: iso(p.created_at)! })),
     tickets: tickets.map(t => ({ ...t, used_at: iso(t.used_at) })),
     packages, voucher: voucher ?? null,
@@ -251,7 +251,7 @@ async function refundInside(tx: Db, orgId: string, orderId: string, input: Refun
   if (!before) throw notFound('that order does not exist')
   const snapshot = async () => ({
     tickets: await tx.query<{ id: string; admits: number; status: string }>(sql`select id, admits, status from tickets where order_id = ${orderId}`),
-    packages: (await tx.one<{ n: number }>(sql`select count(*)::int as n from entitlements where order_id = ${orderId} and status = 'active'`))?.n ?? 0,
+    packages: (await tx.one<{ n: number }>(sql`select coalesce(sum(qty - used), 0)::int as n from entitlements where order_id = ${orderId} and status = 'active'`))?.n ?? 0,
     payments: (await tx.query<{ id: string }>(sql`select id from payments where order_id = ${orderId}`)).map(p => p.id),
   })
   const was = await snapshot()

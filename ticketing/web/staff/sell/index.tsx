@@ -273,6 +273,8 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
                   <div key={t.id} className="staff-sell-row">
                     <div className="grow">
                       <div className="strong">{en(t.name)}</div>
+                      {t.description && en(t.description) ? <div className="small muted">{en(t.description)}</div> : null}
+                      {t.includes.length ? <div className="small">comes with: {t.includes.map(a => en(a.name)).join(', ')}</div> : null}
                       <div className="row wrapping small muted" style={{ gap: 8 }}>
                         {t.admits > 1 ? <span>admits {t.admits}</span> : null}
                         {!t.online ? <Badge line>box office only</Badge> : null}

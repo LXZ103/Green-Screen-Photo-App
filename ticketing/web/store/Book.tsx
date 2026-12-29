@@ -6,7 +6,7 @@ import { useI18n } from '../lib/i18n'
 import { Link, navigate, useQuery } from '../lib/router'
 import { Badge, Button, Failed, Field, Icon, Loading, Note, Stepper, TextInput } from '../ui/kit'
 import { DayWait, MonthCalendar, SlotPicker } from './Calendar'
-import { ACCESS_ICON, Cur, Fact, fieldProblem, focusFirstProblem, isEmail, Message, Picture, PriceSummary, tint, useConfig, useErrorText, useTitle } from './parts'
+import { ACCESS_ICON, ComesWith, Cur, Fact, fieldProblem, focusFirstProblem, isEmail, Message, Picture, PriceSummary, tint, useConfig, useErrorText, useTitle } from './parts'
 
 // Buying tickets, one decision at a time: when · who · your details. Paying happens on the order's own page.
 
@@ -142,6 +142,11 @@ function Flow({ run }: { run: RunDetail }) {
     const prices = run.tickets.filter(ty => ty.access === a && ty.admits === 1).map(ty => ty.price)
     return prices.length ? Math.min(...prices) : null
   }
+  /** "flex ticket · vip": what is behind a way in, when there are only a few of the kind. Entry times have the usual ages, which nobody needs spelled out. */
+  const kinds = (a: Access): string => {
+    const names = run.tickets.filter(ty => ty.access === a).map(ty => tl(ty.name))
+    return a !== 'timed' && names.length > 1 && names.length <= 3 ? names.join(' · ') : ''
+  }
   /** "weekdays from $32.90 · weekends from $36.90": the cheapest single ticket at each price level */
   const levels = (): string => {
     const singles = types.filter(ty => ty.admits === 1)
@@ -187,6 +192,7 @@ function Flow({ run }: { run: RunDetail }) {
                           <span className="stack grow" style={{ gap: 2 }}>
                             <span className="strong">{t(`way.${a}.title`)}</span>
                             <span className="store-way-text small">{t(`way.${a}.text`)}</span>
+                            {kinds(a) ? <span className="small">{kinds(a)}</span> : null}
                           </span>
                           {low != null ? <span className="small keep-line store-way-price">{t('common.from', { price: m(low) })}</span> : null}
                         </button>
@@ -240,6 +246,7 @@ function Flow({ run }: { run: RunDetail }) {
                         <div className="grow stack" style={{ gap: 2 }}>
                           <span className="row" style={{ gap: 8 }}><span className="strong">{tl(ty.name)}</span>{ty.admits > 1 ? <Badge>{t('book.admits', { n: ty.admits })}</Badge> : null}</span>
                           {ty.description ? <span className="muted small">{tl(ty.description)}</span> : null}
+                          <ComesWith includes={ty.includes} />
                           <span className="num">{m(day.prices[ty.id] ?? ty.price)}</span>
                         </div>
                         <Stepper words={[t('common.fewer'), t('common.more')]} label={tl(ty.name)} value={q} max={q + room} onChange={v => patch(c => ({ qty: { ...c.qty, [ty.id]: v } }))} />

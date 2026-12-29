@@ -163,6 +163,8 @@ const zTicketType = z.object({
   access: z.enum(['timed', 'day', 'open'], 'choose one'),
   price: zMoney, weekend_price: zMoney.nullable(), peak_price: zMoney.nullable(),
   admits: zInt(1, 50), online: zYesNo, active: zYesNo,
+  // left out = as it was: a page that was open before this existed cannot take an extra out of a ticket by saving it
+  includes: z.array(zId, 'use a list').max(10, 'at most 10 extras').transform(list => [...new Set(list)]).optional(),
 })
 const zAddon = z.object({
   code: zCode, kind: z.enum(ADDON_KINDS as [typeof ADDON_KINDS[number], ...typeof ADDON_KINDS], 'choose one'), name: zBoth(80), description: zBoth(600), price: zMoney,
@@ -185,7 +187,7 @@ const zPromo = z.object({
 })
 
 const ticketTypes = (c: Ctx, runId: string, id?: string) => c.db.query<AdminTicketType>(sql`
-  select t.id, t.run_id, t.code, t.name, t.description, t.access, t.price, t.weekend_price, t.peak_price, t.admits, t.online, t.active, t.sort,
+  select t.id, t.run_id, t.code, t.name, t.description, t.access, t.price, t.weekend_price, t.peak_price, t.admits, t.online, t.active, t.sort, t.includes,
     (select count(*)::int from tickets k where k.ticket_type_id = t.id and k.status <> 'void') as sold
   from ticket_types t where t.org_id = ${c.orgId} and t.run_id = ${runId} ${id ? sql`and t.id = ${id}` : sql``} order by t.sort, t.price desc, t.id`)
 const addons = (c: Ctx, runId: string, id?: string) => c.db.query<AdminAddon>(sql`
@@ -212,6 +214,13 @@ const promos = (c: Ctx, runId: string, id?: string) => c.db.query<PromoRow>(sql`
 async function refuseTakenCode(c: Ctx, table: 'ticket_types' | 'addons' | 'programmes', runId: string, code: string, selfId: string | null, what: string): Promise<void> {
   const taken = await c.db.one(sql`select 1 as x from ${sql.raw(table)} where org_id = ${c.orgId} and run_id = ${runId} and code = ${code} and id <> ${selfId ?? ''}`)
   if (taken) throw wrong({ code: `another ${what} in this run already uses that code` })
+}
+/** what comes with a ticket has to be one of the same run's add-ons. Answers their codes, for the activity log. */
+async function includedCodes(c: Ctx, runId: string, ids: string[]): Promise<string[]> {
+  if (!ids.length) return []
+  const found = await c.db.query<{ id: string; code: string }>(sql`select id, code from addons where org_id = ${c.orgId} and run_id = ${runId} and id in ${sql.in(ids)} order by sort, code`)
+  if (found.length !== ids.length) throw wrong({ includes: 'one of those extras is not sold in this run' })
+  return found.map(a => a.code)
 }
 /** a ticket that draws on a pool the run has not got can never be sold */
 function refuseNoPool(run: { day_capacity: number | null; open_capacity: number | null }, t: { access: Access; active: boolean }): void {
@@ -426,12 +435,14 @@ export const adminRoutes: Route[] = [
     const run = await runById(c.db, c.orgId, c.params.id)
     await refuseTakenCode(c, 'ticket_types', run.id, b.code, null, 'ticket type')
     refuseNoPool(run, b)
+    const includes = b.includes ?? []
+    const extras = await includedCodes(c, run.id, includes)
     const id = newId('typ')
     await c.db.tx(async tx => {
-      await tx.run(sql`insert into ticket_types (id, org_id, run_id, code, name, description, access, price, weekend_price, peak_price, admits, online, active, sort)
-        values (${id}, ${c.orgId}, ${run.id}, ${b.code}, ${sql.json(b.name)}, ${sql.json(b.description)}, ${b.access}, ${b.price}, ${b.weekend_price}, ${b.peak_price}, ${b.admits}, ${b.online}, ${b.active},
+      await tx.run(sql`insert into ticket_types (id, org_id, run_id, code, name, description, access, price, weekend_price, peak_price, admits, online, active, includes, sort)
+        values (${id}, ${c.orgId}, ${run.id}, ${b.code}, ${sql.json(b.name)}, ${sql.json(b.description)}, ${b.access}, ${b.price}, ${b.weekend_price}, ${b.peak_price}, ${b.admits}, ${b.online}, ${b.active}, ${sql.json(includes)},
           (select coalesce(max(sort), -1) + 1 from ticket_types where run_id = ${run.id}))`)
-      await audit(tx, actorOf(c), 'ticket_type.created', 'ticket_type', id, { run: run.slug, code: b.code, access: b.access, price: b.price })
+      await audit(tx, actorOf(c), 'ticket_type.created', 'ticket_type', id, { run: run.slug, code: b.code, access: b.access, price: b.price, ...(extras.length ? { includes: extras } : {}) })
     })
     return (await ticketTypes(c, run.id, id))[0]
   }),
@@ -442,10 +453,12 @@ export const adminRoutes: Route[] = [
     if (!before) throw notFound('that ticket type does not exist')
     await refuseTakenCode(c, 'ticket_types', run.id, b.code, before.id, 'ticket type')
     refuseNoPool(run, b)
+    const includes = b.includes ?? before.includes
+    const [had, has] = [await includedCodes(c, run.id, before.includes), await includedCodes(c, run.id, includes)]
     await c.db.tx(async tx => {
       await tx.run(sql`update ticket_types set code = ${b.code}, name = ${sql.json(b.name)}, description = ${sql.json(b.description)}, access = ${b.access}, price = ${b.price}, weekend_price = ${b.weekend_price},
-        peak_price = ${b.peak_price}, admits = ${b.admits}, online = ${b.online}, active = ${b.active} where org_id = ${c.orgId} and run_id = ${run.id} and id = ${before.id}`)
-      await audit(tx, actorOf(c), 'ticket_type.updated', 'ticket_type', before.id, { run: run.slug, code: b.code, ...changes(before as unknown as Record<string, unknown>, b) })
+        peak_price = ${b.peak_price}, admits = ${b.admits}, online = ${b.online}, active = ${b.active}, includes = ${sql.json(includes)} where org_id = ${c.orgId} and run_id = ${run.id} and id = ${before.id}`)
+      await audit(tx, actorOf(c), 'ticket_type.updated', 'ticket_type', before.id, { run: run.slug, code: b.code, ...changes({ ...before, includes: had }, { ...b, includes: has }) })
     })
     return (await ticketTypes(c, run.id, before.id))[0]
   }),

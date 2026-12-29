@@ -146,6 +146,7 @@ export const es: Record<keyof typeof en, string> = {
   'book.tickets.other': '{n} entradas',
   'book.whoTitle': '¿Cuántas entradas?',
   'book.admits': 'Vale para {n}',
+  'book.with': 'Incluye: {what}',
   'book.most': 'Un pedido admite hasta {n} entradas.',
   'book.extras': 'Añade a tu visita',
   'book.promo': 'Código promocional',

@@ -373,7 +373,7 @@ function Visit({ run, day, rules, practice, skew, paused, reopens, check, refres
           <KButton variant="primary" big icon="check" onClick={onOver}>{w.t('done.button')}</KButton>
         </>
       }>
-        <Done w={w} order={order} emailed={emailed} />
+        <Done w={w} run={run} order={order} emailed={emailed} />
       </Frame>
     )
   } else {

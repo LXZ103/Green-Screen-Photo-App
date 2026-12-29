@@ -1,24 +1,27 @@
 import { useEffect, useState } from 'react'
 import type { Access, L } from '../../../shared/api'
-import type { AdminRun, AdminTicketType, TicketTypeInput } from '../../../shared/api-admin'
+import type { AdminAddon, AdminRun, AdminTicketType, TicketTypeInput } from '../../../shared/api-admin'
 import { api } from '../../lib/api'
+import { useLoad } from '../../lib/hooks'
 import { Badge, Button, Failed, Field, Loading, Segmented, TextInput, useToast } from '../../ui/kit'
 import { Both, Dialog, DialogFoot, Empty, MainButton, NumberField, Problem, Section, SpanishNote, Switch, useForm, wholeFrom } from '../parts/parts'
-import { ACCESS, ACCESS_MEANS, money, moneyFrom, MoneyField, moneyText, people } from '../parts/words'
+import { ACCESS, ACCESS_MEANS, ADDON_KIND, money, moneyFrom, MoneyField, moneyText, people } from '../parts/words'
 import { Mover, useItems } from './items'
 
-interface Fields { code: string; name: L; description: L; access: Access; price: string; weekend: string; peak: string; admits: string; online: boolean; active: boolean }
-const blank = (): Fields => ({ code: '', name: { en: '', es: '' }, description: { en: '', es: '' }, access: 'timed', price: '', weekend: '', peak: '', admits: '1', online: true, active: true })
+interface Fields { code: string; name: L; description: L; access: Access; price: string; weekend: string; peak: string; admits: string; online: boolean; active: boolean; includes: string[] }
+const blank = (): Fields => ({ code: '', name: { en: '', es: '' }, description: { en: '', es: '' }, access: 'timed', price: '', weekend: '', peak: '', admits: '1', online: true, active: true, includes: [] })
 const from = (t: AdminTicketType, currency: string): Fields => ({
   code: t.code, name: t.name, description: t.description ?? { en: '', es: '' }, access: t.access, price: moneyText(t.price, currency), weekend: moneyText(t.weekend_price, currency), peak: moneyText(t.peak_price, currency),
-  admits: String(t.admits), online: t.online, active: t.active,
+  admits: String(t.admits), online: t.online, active: t.active, includes: t.includes,
 })
 
 /** the tickets a run sells: what each is called, what it costs and when, and where it is sold */
 export default function RunTickets({ run, onChanged }: { run: AdminRun; onChanged: () => void }) {
   const items = useItems<AdminTicketType>(`/api/admin/runs/${run.id}/ticket-types`, { path: `/api/admin/runs/${run.id}/sort`, what: 'ticket_types' })
+  const extras = useLoad(() => api.get<AdminAddon[]>(`/api/admin/runs/${run.id}/addons`), [run.id])
   const [editing, setEditing] = useState<AdminTicketType | 'new' | null>(null)
   const fmt = (n: number) => money(n, run.currency, run.country)
+  const comesWith = (t: AdminTicketType) => (extras.data ?? []).filter(a => t.includes.includes(a.id)).map(a => a.name.en).join(', ')
   const rows = items.data
   return (
     <Section title="ticket types" hint="guests see them in this order. a ticket type that has been sold can be switched off but not removed, so old orders keep their meaning."
@@ -36,7 +39,7 @@ export default function RunTickets({ run, onChanged }: { run: AdminRun; onChange
                   <td>
                     <div className="bo-two-line">
                       <span className="strong">{t.name.en}</span>
-                      <small><span className="mono">{t.code}</span>{t.online ? '' : ' · box office only'}</small>
+                      <small><span className="mono">{t.code}</span>{t.online ? '' : ' · box office only'}{comesWith(t) ? ` · comes with ${comesWith(t)}` : ''}</small>
                     </div>
                   </td>
                   <td><div className="bo-two-line"><span>{ACCESS[t.access]}</span><small>admits {people(t.admits)}</small></div></td>
@@ -56,12 +59,12 @@ export default function RunTickets({ run, onChanged }: { run: AdminRun; onChange
         </div>
       )}
       {run.status === 'on_sale' && rows && !rows.some(t => t.active && t.online) ? <p className="bo-help"><Badge tone="warn">nothing to buy online</Badge> this run is on sale but no ticket type is both on and sold online.</p> : null}
-      <TicketDialog run={run} editing={editing} onClose={() => setEditing(null)} onSaved={t => { items.put(t); onChanged() }} />
+      <TicketDialog run={run} extras={extras.data ?? []} editing={editing} onClose={() => setEditing(null)} onSaved={t => { items.put(t); onChanged() }} />
     </Section>
   )
 }
 
-function TicketDialog({ run, editing, onClose, onSaved }: { run: AdminRun; editing: AdminTicketType | 'new' | null; onClose: () => void; onSaved: (t: AdminTicketType) => void }) {
+function TicketDialog({ run, extras, editing, onClose, onSaved }: { run: AdminRun; extras: AdminAddon[]; editing: AdminTicketType | 'new' | null; onClose: () => void; onSaved: (t: AdminTicketType) => void }) {
   const [f, setF] = useState<Fields>(blank)
   const set = (change: Partial<Fields>) => setF(now => ({ ...now, ...change }))
   const form = useForm()
@@ -78,7 +81,7 @@ function TicketDialog({ run, editing, onClose, onSaved }: { run: AdminRun; editi
       price: moneyFrom(f.price, run.currency, 'price', problems) ?? 0,
       weekend_price: f.access === 'open' ? null : moneyFrom(f.weekend, run.currency, 'weekend_price', problems, { empty: 'null' }),
       peak_price: f.access === 'open' ? null : moneyFrom(f.peak, run.currency, 'peak_price', problems, { empty: 'null' }),
-      admits: wholeFrom(f.admits, 'admits', problems, { min: 1, max: 50 }) ?? 1, online: f.online, active: f.active,
+      admits: wholeFrom(f.admits, 'admits', problems, { min: 1, max: 50 }) ?? 1, online: f.online, active: f.active, includes: f.includes,
     }
     check()
     const base = `/api/admin/runs/${run.id}/ticket-types`
@@ -114,6 +117,22 @@ function TicketDialog({ run, editing, onClose, onSaved }: { run: AdminRun; editi
         )}
       </div>
       {existing && existing.sold > 0 ? <p className="bo-help">a new price applies to new orders only. the {existing.sold} already sold keep what was paid.</p> : null}
+      {extras.length ? (
+        <div className="stack bo-field" style={{ gap: 8 }} role="group" aria-label="what comes with it">
+          <span className="bo-group-label">comes with</span>
+          <span className="bo-help">an add-on ticked here is part of the ticket: one for each ticket sold, at no extra price. a photo package then works at the photo booth like one bought on its own.</span>
+          <div className="bo-pick">
+            {extras.map(a => (
+              <label key={a.id}>
+                <input type="checkbox" checked={f.includes.includes(a.id)} onChange={e => set({ includes: e.target.checked ? [...f.includes, a.id] : f.includes.filter(id => id !== a.id) })} />
+                <span className="grow"><span className="strong">{a.name.en}</span><span className="faint tiny">{ADDON_KIND[a.kind]} · {money(a.price, run.currency, run.country)} on its own{a.active ? '' : ' · not on sale now'}</span></span>
+              </label>
+            ))}
+          </div>
+          {form.err('includes') ? <Problem>{form.say('includes')}</Problem> : null}
+          {existing && existing.sold > 0 ? <span className="bo-help">tickets already sold keep what they came with.</span> : null}
+        </div>
+      ) : null}
       <div className="admin-form">
         <Both label="description" optional area rows={2} value={f.description} onChange={description => set({ description })} error={form.say('description')} />
         <Switch on={f.online} onChange={online => set({ online })} label="sold online" hint={f.online ? 'in the store, at kiosks and at the box office' : 'only staff at the box office can sell it'} />

@@ -10,6 +10,11 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
 - **Each way has its own limit.** Timed entry has a limit per entry time, day tickets a limit per day, open tickets a limit
   for the whole run. They do not share places.
 - **A family ticket takes four places** (each ticket type says how many people it admits).
+- **A ticket type can come with extras of its run**, one of each per ticket, inside its price. Tickets already sold keep what
+  they came with, whatever is changed later.
+- **Every example show has a VIP ticket**: straight to the front of the line, plus one photo at the photo booth. It costs a
+  little more than the show's flex, day or adult ticket and its smallest photo package together. The front of the line is a
+  promise staff keep: the door screen says "vip" when the ticket is scanned, nothing more.
 - **Online, an entry time stops selling when it starts. At the venue it sells until it ends**, at the box office and at a
   kiosk alike, because the guest is already standing there.
 - **Places are held for ten minutes** while someone pays, then go back on sale.
@@ -36,7 +41,8 @@ Each line can be changed; tell whoever works on this next which ones are wrong.
   time that costs the same or less. If it costs less they get no money back. Staff can move any booking anywhere.
 - **Refunds are for managers and owners.** A company setting lets the box office refund too. A refund can be whole or part.
 - **A refund goes back to gift vouchers first**, then the way the rest was paid.
-- **A refunded ticket stops working at the door**, and its photo packages stop working at the booth.
+- **A refunded ticket stops working at the door**, and the photo it came with stops working at the booth, unless that photo
+  was already taken.
 - **Nothing in the back office is ever deleted.** Exhibitions, ticket types, codes, staff and devices are switched off instead,
   so old orders still make sense.
 

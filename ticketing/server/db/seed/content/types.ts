@@ -21,6 +21,8 @@ export interface SeedTicket {
   peak?: number
   /** how many people one ticket lets in: 1, or 4 for a family ticket */
   admits: number
+  /** codes of this exhibition's add-ons that come with every ticket, inside its price */
+  includes?: string[]
 }
 
 export interface SeedAddon {

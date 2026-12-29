@@ -29,7 +29,7 @@ export async function boxOfficeDay(db: Db, run: RunRow, date: string | undefined
     },
     open_dates: openDates,
     day,
-    tickets: types.map(t => ({ id: t.id, code: t.code, name: t.name, description: t.description, access: t.access, price: t.price, weekend_price: t.weekend_price, peak_price: t.peak_price, admits: t.admits, online: t.online })),
+    tickets: types.map(t => ({ id: t.id, code: t.code, name: t.name, description: t.description, access: t.access, price: t.price, weekend_price: t.weekend_price, peak_price: t.peak_price, admits: t.admits, includes: t.includes, online: t.online })),
     addons: addons.map(a => ({ id: a.id, code: a.code, kind: a.kind, name: a.name, description: a.description, price: a.price, photo: a.photo })),
     voucher: run.voucher,
     fee: { per_ticket: run.fee_per_ticket, display: run.fee_display, charged: false },
@@ -243,6 +243,8 @@ export async function refund(db: Db, order: OrderRow, input: RefundInput, o: Act
   const carryOut = async (tx: Db): Promise<{ plan: RefundPlan; made: string[] }> => {
     const before = await tx.query<{ id: string; status: string }>(sql`select id, status from tickets where org_id = ${order.org_id} and order_id = ${order.id}`)
     if (input.kind === 'tickets' && input.ticket_ids.some(id => !before.some(t => t.id === id))) throw bad('unknown_ticket', 'one of those tickets is not on this order')
+    const photos = async () => (await tx.one<{ n: number }>(sql`select coalesce(sum(qty - used), 0)::int as n from entitlements where org_id = ${order.org_id} and order_id = ${order.id} and status = 'active'`))!.n
+    const photosBefore = await photos()
     const had = new Set((await tx.query<{ id: string }>(sql`select id from payments where org_id = ${order.org_id} and order_id = ${order.id} and kind = 'refund'`)).map(p => p.id))
     const how = input.kind === 'full' ? { reason: input.reason } : input.kind === 'tickets' ? { ticket_ids: input.ticket_ids, reason: input.reason } : { ticket_ids: [], amount: input.amount, reason: input.reason }
     const after = await refundOrder(tx, order.id, how, o)
@@ -258,6 +260,7 @@ export async function refund(db: Db, order: OrderRow, input: RefundInput, o: Act
         to: back.sort((a, b) => Number(b.provider === 'voucher') - Number(a.provider === 'voucher') || b.amount - a.amount).map(p => ({ provider: p.provider, reference: p.reference, amount: p.amount })),
         tickets: cancelled.map(t => ({ id: t.id, code: t.code, label: t.label, admits: t.admits })),
         places: order.slot_id ? cancelled.reduce((n, t) => n + t.admits, 0) : 0,
+        photos: photosBefore - await photos(),
         closes: after.status === 'refunded',
         refundable_after: after.paid - after.refunded,
       },
