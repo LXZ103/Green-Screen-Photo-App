@@ -83,8 +83,21 @@ once, and it was tried on the hosted Postgres in a transaction that was undone. 
 a few small ones, and three reviewers then tried to break the repairs.
 **NOT verified for the marketing part:** a real list or an answer from Fever (all rules about lists were tried with invented ones; a list
 without ticket codes that is cut by visit day can still replace part of an order), the ad companies' own scripts, a real email service,
-two people at the same moment on the hosted Postgres, Firefox, Safari and real phones, a screen reader, the Spanish by a native speaker, and
+Firefox, Safari and real phones, a screen reader, the Spanish by a native speaker, and
 the privacy wording by a lawyer.
+
+**One page per show, links that look like the show, all shows (since 2026-12-30).** A show can be in several cities. It has one page
+(`/e/<show>`) where the guest chooses the city; only a city that is on sale can be bought, a coming one shows its day and a waiting list. A
+link to a show that is sent in a chat brings its picture, name and dates (`server/domain/preview.ts`). `/admin/shows` puts all shows next to
+each other. Four example cities are invented to show it: Titanic in Seattle and Boston, Banksy in Paris, Destination Mars in Denver. The
+database version stays 5.
+**Verified (2026-12-30):** 1,622 tests of the tickets app and 574 of the booth on a Mac; two checkers followed the owner's list of pages
+(1 to 52, without the booth) in the running app, a third tried the places where the pieces meet, and what they found is repaired apart from
+a few small things; on the hosted Postgres 27 buyers at the same moment wanted two places each where 30 were free, with and without places
+that Fever sells: 30 were given out, none twice; link cards were asked for under the names WhatsApp and Messages use.
+**NOT verified:** link cards in the real chat apps.
+**For the owner to decide:** a named link leads to one city or to the front page, not to a whole show; when our own places are gone, the
+page does not send guests on to Fever.
 
 Everything that was chosen without asking the owner is listed in `TICKETS-DECISIONS.md`, for the owner to confirm or change.
 
