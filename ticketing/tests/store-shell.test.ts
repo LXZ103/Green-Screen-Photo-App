@@ -40,7 +40,7 @@ vi.mock('../web/store/Thanks', () => ({ Thanks: given.named('thanks') }))
 vi.mock('../web/store/News', () => ({ News: given.named('news') }))
 
 import { translate } from '../shared/i18n/index'
-import Store from '../web/store/index'
+import Store, { screenOf } from '../web/store/index'
 import { NO_CONFIG } from '../web/store/parts'
 
 const draw = (path: string) => { given.path = path; given.effects = []; given.at = 0; return renderToStaticMarkup(h(Store)) }
@@ -58,6 +58,11 @@ describe('an address of the store', () => {
       expect(draw(path), path).toContain(page)
     }
     for (const path of ['/n', '/n/a/b', '/privacy/x', '/thanks/x', '/nowhere']) expect(draw(path), path).toContain(translate('en', 'missing.title'))
+  })
+  it('of another city of a show is the same screen, so nothing begins anew when one is chosen. Every other address is a screen of its own', () => {
+    expect(new Set(['/e/mars', '/e/mars-houston', '/e/mars-denver'].map(screenOf)).size).toBe(1)
+    const others = ['/', '/e/mars', '/e/mars-houston/book', '/e/mars-denver/book', '/e/mars-houston/gift', '/gift', '/o/ord_x']
+    expect(new Set(others.map(screenOf)).size).toBe(others.length)
   })
 })
 

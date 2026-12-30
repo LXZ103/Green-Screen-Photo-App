@@ -11,7 +11,7 @@ import { newId } from '../lib/ids'
 import { addDays, daysBetween, minutesOf, todayIn, utcToZoned, zonedToUtc } from '../lib/tz'
 import { allRuns, capacityOf, dayTicketsUntil, hallOf, hoursOn, releaseExpiredHolds, runById, runState, slotTimesOn, type RunRow } from './catalog'
 import { REFUSED } from './emails'
-import { countedOrders, countedTickets, practiceOver, refundableOf, refundOnce, refundOrder, worthNothing, type Acting, type OrderRow } from './orders'
+import { countedOrders, countedTickets, FREE, practiceOver, refundableOf, refundOnce, refundOrder, worthNothing, type Acting, type OrderRow } from './orders'
 import { feverSold, followHall, OWN_HALL, setPlaces } from './places'
 
 // The back office's own rules and longer questions. Everything here is asked for one company (orgId) and never reaches into another's rows.
@@ -193,13 +193,14 @@ export async function listOrders(db: Db, orgId: string, f: OrderFilters, now: Da
   const total = (await db.one<{ n: number }>(sql`select count(*)::int as n ${from}`))?.n ?? 0
   const rows = await db.query<Omit<AdminOrderRow, 'created_at'> & { created_at: Date }>(sql`
     select o.id, o.number, o.kind, ${statusNow(now)} as status, o.channel, o.buyer_name, o.buyer_email, o.run_id, e.name as run_name, e.short as run_short, v.city, v.country, v.timezone,
-           o.currency, o.total, o.refunded, o.places, o.access, o.visit_date, o.visit_time, o.created_at, ${practiceOver(practice)} as practice_over
+           o.currency, o.total, o.refunded, o.access, o.visit_date, o.visit_time, o.created_at, ${practiceOver(practice)} as practice_over, ${FREE} as free,
+           case when o.status in ('paid', 'refunded') then (select coalesce(sum(t.admits), 0)::int from tickets t where t.order_id = o.id and t.status <> 'void') else o.places end as places
     ${from} order by o.created_at desc, o.id desc limit ${ORDERS_PER_PAGE} offset ${f.page * ORDERS_PER_PAGE}`)
   return { rows: rows.map(r => ({ ...r, created_at: iso(r.created_at)! })), page: f.page, per_page: ORDERS_PER_PAGE, total, has_more: (f.page + 1) * ORDERS_PER_PAGE < total }
 }
 
-export const activityRow = (a: { id: string; at: Date; actor: string; staff_id: string | null; action: string; entity: string | null; entity_id: string | null; detail: unknown; currency?: string | null }): ActivityRow =>
-  ({ id: a.id, at: iso(a.at)!, actor: a.actor, staff_id: a.staff_id, action: a.action, entity: a.entity, entity_id: a.entity_id, detail: a.detail ?? null, currency: a.currency ?? null })
+export const activityRow = (a: { id: string; at: Date; actor: string; staff_id: string | null; action: string; entity: string | null; entity_id: string | null; detail: unknown; currency?: string | null; run?: string | null }): ActivityRow =>
+  ({ id: a.id, at: iso(a.at)!, actor: a.actor, staff_id: a.staff_id, action: a.action, entity: a.entity, entity_id: a.entity_id, detail: a.detail ?? null, currency: a.currency ?? null, run: a.run ?? null })
 
 type OrderJoined = OrderRow & { run_slug: string; run_name: string; run_short: string; venue_name: string; city: string; country: string; timezone: string; staff_name: string | null; device_name: string | null; device_kind: string | null }
 
@@ -237,12 +238,13 @@ export async function orderDetail(db: Db, orgId: string, id: string, now: Date, 
   const place = (l: { kind: string; ref_id: string | null }) => { const i = pricing.lines.findIndex(p => p.kind === l.kind && p.id === l.ref_id); return i < 0 ? 999 : i }
   const live = tickets.filter(t => t.status === 'valid')
   const paid = o.status === 'paid'
+  const people = paid || o.status === 'refunded' ? tickets.reduce((n, t) => n + (t.status === 'void' ? 0 : t.admits), 0) : o.places
   const refundable = paid ? await refundableOf(db, o, practice) : 0
   return {
     id: o.id, number: o.number, token: o.token, kind: o.kind, status: o.status, channel: o.channel, locale: o.locale, currency: o.currency,
     buyer: { name: o.buyer_name, email: o.buyer_email, phone: o.buyer_phone, marketing: o.marketing },
     run: { id: o.run_id, slug: o.run_slug, name: o.run_name, short: o.run_short, venue: o.venue_name, city: o.city, country: o.country, timezone: o.timezone, today: todayIn(o.timezone, now) },
-    access: o.access, visit_date: o.visit_date, visit_time: o.visit_time, places: o.places, pricing,
+    access: o.access, visit_date: o.visit_date, visit_time: o.visit_time, places: people, pricing,
     paid: o.paid, refunded: o.refunded, refundable, promo_code: o.promo_code,
     created_at: iso(o.created_at)!, paid_at: iso(o.paid_at), closed_at: iso(o.closed_at), hold_expires_at: o.status === 'pending' ? iso(o.hold_expires_at) : null,
     practice_over: worthNothing(o, practice) && ['paid', 'refunded'].includes(o.status), moved: o.moved, notes: o.notes, sold_by: o.staff_name ?? (o.device_name ? `${o.device_kind}: ${o.device_name}` : null), group_booking_id: o.group_booking_id,
@@ -466,8 +468,11 @@ export async function capacityDay(db: Db, run: RunRow, date: string, now: Date, 
   }
 }
 
-/** closes or reopens one entry time (or the day tickets of one date), or changes how many people come in. Bookings are never touched, nor how many places fever sells of them */
-export async function setCapacity(db: Db, run: RunRow, change: CapacityChange): Promise<{ booked: number }> {
+/**
+ * Closes or reopens one entry time (or the day tickets of one date), or changes how many people come in. Bookings are never touched, nor how many places fever sells of them.
+ * hall: how many people came in before
+ */
+export async function setCapacity(db: Db, run: RunRow, change: CapacityChange): Promise<{ booked: number; hall: number }> {
   const { date, kind } = change
   const time = kind === 'slot' ? change.time ?? '' : ''
   const row = await checkTime(db, run, { kind, date, time })
@@ -475,7 +480,7 @@ export async function setCapacity(db: Db, run: RunRow, change: CapacityChange): 
   if (change.capacity !== undefined) await setPlaces(db, run, { kind, date, time }, change.capacity, row?.kept ?? null)
   if (change.closed !== undefined) await db.run(sql`insert into slots (id, run_id, kind, date, time, closed) values (${newId('slt')}, ${run.id}, ${kind}, ${date}, ${time}, ${change.closed})
     on conflict (run_id, kind, date, time) do update set closed = excluded.closed`)
-  return { booked: row?.sold ?? 0 }
+  return { booked: row?.sold ?? 0, hall: row?.hall ?? hallOf(run, kind) }
 }
 /** refuses a time that the run does not have; answers what is kept about it */
 export async function checkTime(db: Db, run: RunRow, at: { kind: SlotRow['kind']; date: string; time: string }): Promise<{ sold: number; hall: number | null; kept: number | null } | undefined> {

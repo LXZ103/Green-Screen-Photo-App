@@ -169,6 +169,8 @@ export interface Session {
   variant?: number
   /** taken off today's list (retaken); files stay until the retention period ends */
   removed?: boolean
+  /** its pictures were deleted because the venue keeps them no longer; it goes on counting */
+  purgedAt?: number
   /** what the guest bought, when the venue sells packages */
   sale?: Sale
   /** paid for with a ticket order (imagination station): the prepaid package that was used for this photo */
@@ -353,7 +355,7 @@ export interface BoothAPI {
   }
   settings: { get(): Promise<VenueSettings>; set(s: Partial<VenueSettings>): Promise<VenueSettings> }
   stats: {
-    summary(): Promise<{ sessions: number; prints: number; byScene: Record<string, number>; byDay: Record<string, number> }>
+    summary(): Promise<StatsSummary>
     /** everything about one day ('2026-12-22'; default today) */
     day(day?: string): Promise<DayReport>
     /** save that day's list as a spreadsheet file. null = cancelled */
@@ -396,6 +398,8 @@ export interface BoothAPI {
 export type SessionPatch = Partial<Pick<Session, 'sceneId' | 'frameId' | 'emailed' | 'test' | 'ticket' | 'label' | 'removed' | 'variant'>> & { sale?: Sale | null; prepaid?: TicketLink | null }
 export type SystemFolder = 'data' | 'prints' | 'exhibits' | 'photos' | 'logs' | 'hot'
 export interface SystemInfo { version: string; platform: string; screens: number; displayOpen: boolean; freeGb?: number; dataDir: string; hotFolder: string }
+/** Everything so far, counted like a day. `prints`: on paper; `pdfs`: only saved as a file. */
+export interface StatsSummary { sessions: number; prints: number; pdfs: number; byScene: Record<string, number>; byDay: Record<string, number> }
 export interface DayReport {
   day: string
   groups: number

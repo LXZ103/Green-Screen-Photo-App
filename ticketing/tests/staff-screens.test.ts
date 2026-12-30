@@ -6,8 +6,8 @@ import type { OrderView } from '../shared/api'
 import type { AdminEmailList, AdminOrder, AdminPromo, AdminRun, AdminRunRow, CapacityPool, MoveOptions, TodayView } from '../shared/api-admin'
 import type { DoorBoard } from '../shared/api-door'
 import type { CompanyPage } from '../shared/api-marketing'
-import type { OpsPartner, OpsVoucher, OpsVoucherList, VouchersReport } from '../shared/api-ops'
-import type { BoxOfficeDay, Me, OrderSearchResult, SaleDone, StaffOrder, StaffRun } from '../shared/api-staff'
+import type { OpsGroup, OpsGroupList, OpsPartner, OpsVoucher, OpsVoucherList, PaymentsReport, VouchersReport } from '../shared/api-ops'
+import type { BoxOfficeDay, DayTotals, Me, OrderSearchResult, SaleDone, StaffOrder, StaffRun } from '../shared/api-staff'
 import { sql } from '../server/db/index'
 import { runById, slotTimesOn } from '../server/domain/catalog'
 import { buyer, makeWorld, type World } from './helpers'
@@ -35,7 +35,7 @@ import { Broken } from '../web/App'
 import Admin from '../web/admin/index'
 import Groups from '../web/admin/ops/groups'
 import Reports from '../web/admin/ops/reports'
-import { mailed, moneyFrom as opsMoneyFrom } from '../web/admin/ops/ui'
+import { mailed, moneyFrom as opsMoneyFrom, reportDays } from '../web/admin/ops/ui'
 import Partners, { kindsIn } from '../web/admin/ops/partners'
 import Vouchers from '../web/admin/ops/vouchers'
 import { MoveDialog, RefundDialog, ResendDialog } from '../web/admin/orders/actions'
@@ -43,7 +43,9 @@ import OrderDetail from '../web/admin/orders/detail'
 import Orders from '../web/admin/orders/index'
 import Today from '../web/admin/overview/today'
 import { actionWords, Detail as LogDetail, linkFor } from '../web/admin/parts/log'
-import { emailKind, entryTimes, moneyFrom } from '../web/admin/parts/words'
+import { emailKind, entryTimes, moneyFrom, ROLE } from '../web/admin/parts/words'
+import Activity from '../web/admin/people/activity'
+import { switchedWords } from '../web/admin/people/devices'
 import Emails, { copyStays } from '../web/admin/people/emails'
 import RunCapacity from '../web/admin/setup/run-capacity'
 import RunPromos from '../web/admin/setup/run-promos'
@@ -58,6 +60,7 @@ import { PracticeStrip } from '../web/lib/session'
 import Staff from '../web/staff/index'
 import { Answer, Today as DoorToday, type Shown } from '../web/staff/door/parts'
 import { HEADLINE, logWords, undoneLine } from '../web/staff/door/words'
+import Day from '../web/staff/day/index'
 import { Move, Refund, Resend } from '../web/staff/orders/actions'
 import { Hit } from '../web/staff/orders/Search'
 import { Detail as BoxOfficeOrder } from '../web/staff/orders/Detail'
@@ -620,6 +623,24 @@ describe('gift vouchers in the back office', () => {
   })
 })
 
+describe('a time that belongs to no one venue', () => {
+  it('is on the reader’s own clock, and a gift voucher and an imported list say so', async () => {
+    const CLOCK = '\\d+ \\w+ 20\\d\\d, \\d\\d:\\d\\d \\(your clock\\)'
+    const sold = await send<SaleDone>('/api/staff/voucher-sales', { run_id: w.runId, amount: 5000, tenders: cash(5000) })
+    const { id } = (await w.api('GET', `/api/admin/ops/vouchers?q=${sold.order.view.voucher!.code}`)).data.rows[0]
+    await send(`/api/admin/ops/vouchers/${id}/status`, { status: 'void', reason: 'lost' })
+    await load<OpsVoucher>(`/api/admin/ops/vouchers/${id}`); await load('/api/admin/ops/vouchers')
+    const one = read(h(Vouchers, { me, rest: `/${id}` }))
+    for (const said of [`made ${CLOCK}`, `paid \\$50 on ${CLOCK}`, `switched off by Owner on ${CLOCK}: lost`, 'when \\(your clock\\) what']) expect(one).toMatch(new RegExp(said))
+    expect(read(h(Vouchers, { me, rest: '' }))).toContain('state made (your clock)')
+    const partner = await send<{ id: string }>('/api/admin/ops/partners', { name: 'Example Hotel', code: 'HOTEL', commission_bps: 0, active: true })
+    const list = await send<{ id: string }>('/api/admin/ops/partner-imports', { partner_id: partner.id, run_id: w.runId, csv: 'code\nCLOCK-01', filename: 'list.csv' })
+    await load(`/api/admin/ops/partner-imports/${list.id}`); await load('/api/admin/ops/partner-imports'); await load('/api/admin/ops/partners')
+    expect(read(h(Partners, { me, rest: `/imports/${list.id}` })).match(new RegExp(`imported ${CLOCK}`, 'g'))).toHaveLength(2)
+    expect(read(h(Partners, { me, rest: '/imports' }))).toContain('imported (your clock) partner')
+  })
+})
+
 describe('sending the email of an order again', () => {
   it('speaks of tickets only where there are some, in both places', async () => {
     const gift = await send<SaleDone>('/api/staff/voucher-sales', { run_id: w.runId, amount: 2500, buyer, tenders: cash(2500) })
@@ -633,6 +654,16 @@ describe('sending the email of an order again', () => {
   })
 })
 
+describe('the report on ways of paying', () => {
+  it('says what free tickets would have cost, and shows no money for them', async () => {
+    given.query = 'from=2027-03-01&to=2027-03-31'
+    await load('/api/admin/ops/runs')
+    const none = { taken: 0, refunds: 0, net: 0 }, total = { payments: 1, taken: 2200, refunds: 0, net: 2200, money_in: 2200 }
+    await load<PaymentsReport>('/api/admin/ops/reports/payments?from=2027-03-01&to=2027-03-31', r => ({ ...r, groups: [{ currency: 'USD', country: 'US', total, rows: [{ provider: 'cash', payments: 1, taken: 2200, refunds: 0, net: 2200 }, { provider: 'comp', payments: 3, ...none, worth: 3586 }, { provider: 'invoice', payments: 0, ...none }] }] }))
+    expect(read(h(Reports, { me, rest: '/payments' }))).toMatch(/way of paying payments taken refunds net cash 1 \$22 – \$22 free of charge 3 orders, would have cost \$35\.86 invoice – – – – every way of paying 1 \$22 \$0 \$22/)
+  })
+})
+
 describe('the report on gift vouchers', () => {
   it('has a place of its own for what went back to buyers', async () => {
     given.query = 'from=2027-03-01&to=2027-03-31'
@@ -642,6 +673,25 @@ describe('the report on gift vouchers', () => {
     const page = read(h(Reports, { me, rest: '/vouchers' }))
     expect(page).toContain('put back by refunds given back to buyers changed by hand')
     expect(page).toMatch(/\$40\b/)
+    // with a run chosen it is still about every voucher in that currency, and says so
+    const WHOSE = 'a gift voucher belongs to a currency, not to an exhibition: these are all vouchers in USD , wherever they were bought or spent.'
+    expect(page).not.toContain(WHOSE)
+    given.query += `&run=${w.runId}`
+    await load<VouchersReport>(`/api/admin/ops/reports/vouchers?run=${w.runId}&from=2027-03-01&to=2027-03-31`, r => ({ ...r, rows: [row] }))
+    expect(read(h(Reports, { me, rest: '/vouchers' }))).toContain(WHOSE)
+  })
+})
+
+describe('the days of a report', () => {
+  it('end with the latest today of the venues and count back from the earliest, so that no run covers more alone than every run', () => {
+    const west = { today: '2026-12-30' }, east = { today: '2026-12-31' }, days = (run: typeof west | null, from = '', to = '') => { const d = reportDays([east, west], run, { from, to }); return `${d.from} ${d.to} ${d.quick}` }
+    expect([days(null), days(west), days(east)]).toEqual(['2026-12-17 2026-12-31 14', '2026-12-17 2026-12-30 14', '2026-12-18 2026-12-31 14'])
+    for (const n of ['7', '14', '30', '90']) {
+      const all = reportDays([east, west], null, { from: '', to: '' }).lastDays(n), one = reportDays([east, west], west, { from: '', to: '' }).lastDays(n)
+      expect([all.from, days(null, all.from, all.to), days(west, one.from, one.to)]).toEqual([one.from, `${all.from} 2026-12-31 ${n}`, `${one.from} 2026-12-30 ${n}`])
+    }
+    // days chosen by hand stay as they are, and no length is marked for them
+    expect([days(null, '2026-12-01', '2026-12-14'), days(null, '', '2026-12-14'), days(null, '2026-12-18', '2026-12-31')]).toEqual(['2026-12-01 2026-12-14 ', '2026-12-01 2026-12-14 ', '2026-12-18 2026-12-31 '])
   })
 })
 
@@ -657,6 +707,14 @@ describe('groups in the back office', () => {
       expect(page(step, false)).toContain('no sending service is set up: the email is kept under emails, and the contact gets nothing.')
       expect(page(step, false)).not.toMatch(/emails (them to )?guest@example\.com/)
     }
+  })
+
+  it('say when somebody asked on the clock of the venue, as the notes beside it do, and name the place', async () => {
+    const there = { created_at: '2027-03-10T09:16:00.000Z', timezone: 'America/Chicago' }
+    const list = await load<OpsGroupList>('/api/admin/ops/groups', l => ({ ...l, rows: l.rows.map(g => ({ ...g, ...there })) }))
+    expect(read(h(Groups, { me: at({}), rest: '' }))).toMatch(/10 Mar( 2027)?, 03:16 Chicago time/)
+    await load<OpsGroup>(`/api/admin/ops/groups/${list.rows[0].id}`, g => ({ ...g, ...there }))
+    expect(read(h(Groups, { me: at({}), rest: `/${list.rows[0].id}` }))).toContain('asked on 10 mar 2027, 03:16 (chicago time)')
   })
 
   it('and afterwards whether it went out, for a sending service can refuse it', async () => {
@@ -756,6 +814,62 @@ describe('the activity log', () => {
     expect(read(h(LogDetail, { action: 'voucher.adjusted', detail: { code: 'GIFT-ABCD', tx: 'vtx_1' }, currency: 'USD' })).trim()).toBe('code: GIFT-ABCD')
     expect(read(h(LogDetail, { action: 'something.else', detail: { answer: 'yes' }, currency: 'USD' }))).toContain('answer: yes')
   })
+  it('says facts as people do: a share, money, several changes at once. What is empty is left out', () => {
+    const said = (action: string, detail: object, currency?: string) => `${actionWords(action, detail)} | ${read(h(LogDetail, { action, detail, currency })).trim()}`
+    expect(said('partner.created', { name: 'City Pass', code: 'CITY', commission_bps: 1000, active: true })).toBe('partner created | name: City Pass · code: CITY · commission: 10% · active: yes')
+    expect(said('partner.changed', { name: 'City Pass', changed: { active: { from: true, to: false }, commission_bps: { from: 1000, to: 1250 } } }))
+      .toBe('partner changed | name: City Pass · active: yes → no · commission: 10% → 12.5%')
+    expect(said('company.changed', { changed: ['privacy page', 'address'] })).toBe('changed what guests see about the company | changed: privacy page, address')
+    expect(said('voucher.adjusted', { code: 'GIFT-ABCD', amount: 500, currency: 'USD', to: 3000, from: 2500, reason: 'a mistake' })).toBe('voucher adjusted | code: GIFT-ABCD · amount: $5 · from: $25 · to: $30 · reason: a mistake')
+    expect(said('voucher.switched_off', { code: 'GIFT-ABCD', reason: null })).toBe('voucher switched off | code: GIFT-ABCD')
+    expect(said('order.refunded', { number: 'ABCD-EFGH', amount: 2000, tickets: 1, full: false }, 'USD')).toBe('order refunded | number: ABCD-EFGH · amount: $20 · tickets: 1')
+    expect(said('order.refunded', { number: 'ABCD-EFGH', full: true }, 'USD')).toBe('order refunded | number: ABCD-EFGH · the whole order: yes')
+    expect(said('order.comped', { number: 'ABCD-EFGH', amount: 2200, reason: 'a prize' }, 'USD')).toBe('gave an order free of charge | number: ABCD-EFGH · would have cost: $22 · reason: a prize')
+    expect(said('kiosk.revoked', { name: 'Entrance' })).toBe('stopped a kiosk | name: Entrance')
+    expect(said('ticket.admitted_anyway', { why: 'wrong_day', order: 'ABCD-EFGH' })).toBe('ticket admitted anyway | why: wrong day · order: ABCD-EFGH')
+    expect(said('group.confirmed', { reference: 'GRP-ABCD', pay: 'comp' })).toBe('group confirmed | reference: GRP-ABCD · pay: free of charge')
+    expect(said('ticket_type.updated', { code: 'child', name: { from: { en: 'Child', es: 'Niño' }, to: { en: 'Child', es: 'Infantil' } }, description: { from: null, to: { en: 'Up to 12', es: '' } } }))
+      .toBe('ticket type updated | code: child · name: Child / Niño → Child / Infantil · description: nothing → Up to 12')
+    expect(said('addon.updated', { code: 'photo', photo: { from: { prints: 1, digital: true }, to: null } })).toBe('addon updated | code: photo · photo: prints 1, digital yes → nothing')
+    expect(said('venue.updated', { name: 'Hall', tax: { from: { mode: 'none', rate_bps: 0, label: { en: '', es: '' } }, to: { mode: 'added', rate_bps: 950, label: { en: 'Tax', es: '' } } } }))
+      .toBe('venue updated | name: Hall · tax: mode none, rate 0%, label nothing → mode added, rate 9.5%, label Tax')
+  })
+  it('says what a promo code takes off as money or as a percentage, also when it turns from one into the other', async () => {
+    const code = { label: { en: 'friends', es: 'amigos' }, max_uses: null, starts_on: null, ends_on: null, scope: 'all', active: true }, all = `/api/admin/runs/${w.runId}/promos`
+    const { id } = await send(all, { ...code, code: 'FRIENDS', kind: 'amount', value: 500 })
+    for (const next of [{ kind: 'amount', value: 700 }, { kind: 'percent', value: 15 }, { kind: 'percent', value: 20 }, { kind: 'percent', value: 20, max_uses: 9 }]) expect((await w.api('PUT', `${all}/${id}`, { ...code, code: 'FRIENDS', ...next })).status).toBe(200)
+    await load('/api/admin/activity')
+    const page = read(h(Activity))
+    for (const line of ['promo created code: FRIENDS · kind: amount · scope: all · value: $5', 'code: FRIENDS · kind: amount · value: $5 → $7', 'code: FRIENDS · kind: amount → percent · value: $7 → 15%', 'code: FRIENDS · kind: percent · value: 15% → 20%', 'code: FRIENDS · max uses: nothing → 9']) expect(page).toContain(line)
+  })
+  it('names the run instead of its address, and says which places were changed or closed', async () => {
+    const at = { date: NEXT, kind: 'slot', time: '16:00' }, day = { date: NEXT, kind: 'day' }
+    for (const change of [{ ...at, capacity: 90 }, { ...at, capacity: 90 }, { ...at, capacity: null }, { ...at, capacity: null }, { ...at, closed: true }, { ...at, closed: false }, { ...day, closed: true }, { ...day, closed: false }]) await send(`/api/admin/runs/${w.runId}/capacity`, change)
+    for (const closed of [true, false]) await send(`/api/admin/runs/${w.runId}/capacity/day`, { date: NEXT, closed })
+    await load('/api/admin/activity')
+    const page = read(h(Activity)), here = 'run: Test, Testville · date: 12 mar 2027', booked = /booked: \d+ · /g
+    const lines = page.replace(/open the run /g, '').replace(booked, '').replace(/ · booked: \d+/g, '')
+    expect(lines.match(/changed how many people fit .{0,60}time: 4 pm/g)).toHaveLength(2)   // the same number once more is no change
+    for (const line of [`changed how many people fit ${here} · time: 4 pm · capacity: 90`, `changed how many people fit ${here} · time: 4 pm · capacity: back to the run's own`, `closed an entry time ${here} · time: 4 pm`, `opened an entry time again ${here} · time: 4 pm`,
+      `closed the day tickets of one day ${here}`, `opened the day tickets of one day again ${here}`, `closed a whole day ${here}`, `opened a whole day again ${here}`]) expect(lines).toContain(line)
+    expect(page).not.toContain(w.slug)
+  })
+})
+
+describe('people and devices', () => {
+  it('a role says all that it opens on the staff screens', async () => {
+    await load('/api/staff/runs')
+    const opens = (role: Me['role']) => { given.me = { ...me, role }; return [...draw(h(Staff)).matchAll(/staff-tile-label">([^<]*)</g)].map(m => words(m[1])) }
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(w.runId) })   // the exhibition this device works on
+    try {
+      expect([opens('door'), ROLE.door.can]).toEqual([['scan at the door'], 'scans tickets at the door'])
+      expect([opens('box_office'), ROLE.box_office.can]).toEqual([['sell tickets', 'find an order', 'scan at the door', 'today\'s totals'], 'sells at the counter, looks up and moves orders, scans at the door, sees the day\'s totals'])
+    } finally { given.me = me; vi.unstubAllGlobals() }
+  })
+  it('a kiosk that is switched on again may still have to be set up: only a photo booth simply works again', () => {
+    expect([switchedWords({ name: 'Exit', kind: 'booth' }, true), switchedWords({ name: 'Entrance', kind: 'kiosk' }, true), switchedWords({ name: 'Entrance', kind: 'kiosk' }, false)])
+      .toEqual(['Exit works again', 'Entrance is switched on. if it was stopped on its own screen, set it up there again.', 'Entrance is switched off'])
+  })
 })
 
 describe('a list from a partner', () => {
@@ -784,6 +898,89 @@ describe('refund sheets', () => {
     expect(counter).toContain('chosen tickets the 2 tickets that have not been used are cancelled.')
     expect(counter).not.toMatch(/goes back, and|an amount/)
   })
+
+  it('of an order that was free of charge gives no money back, and nothing on its page says that somebody paid', async () => {
+    const { order } = await sell({ time: '16:00', tickets: [{ id: w.ids.child, qty: 3 }], tenders: [{ type: 'comp', reason: 'press night' }] }), at = `/api/admin/orders/${order.id}`
+    const office = async () => { const o = await load<AdminOrder>(at); return { o, page: read(h(OrderDetail, { id: o.id, me })) } }
+    const sheet = async (o: AdminOrder, body: object) => {
+      given.answers.set(`${at}/refund-preview`, await send(`${at}/refund-preview`, body))
+      return read(h(RefundDialog, { order: o, mail: true, open: true, onDone: nothing, onClose: nothing }))
+    }
+    const { o, page } = await office()
+    expect(page).toContain('total $33 given free of charge: nobody paid $0')
+    expect(page).toMatch(/payments given free of charge .{0,40} · by Owner would have cost \$33/)
+    const before = await sheet(o, { mode: 'full' })
+    expect(before).toMatch(/everything chosen tickets given free of charge goes back to the guest nothing nobody paid for this order: it was given free of charge 3 tickets cancelled, and 3 places go back on sale .* cancel 3 tickets/)
+    expect(before).not.toMatch(/an amount|\$/)
+    await send(`${at}/refund`, { mode: 'tickets', ticket_ids: [o.tickets[0].id], reason: 'one stays at home' })
+    const after = await office()
+    expect(after.page).toContain('total $33 given free of charge: nobody paid $0 tickets')
+    expect(after.page).toMatch(/no money to give back: it was free of charge .{0,40} · by Owner why: one stays at home/)
+    expect(after.page).toContain('amount: $0 · reason: one stays at home · tickets: 1')
+    expect(after.page).not.toMatch(/given back|paid by|\$11/)
+    // the guest reads that a ticket was cancelled, and of no money
+    const mail = (await w.api('GET', `/api/admin/emails/${after.o.emails.find(m => m.kind === 'refund')!.id}`)).data
+    expect(mail.subject).toMatch(/^Your cancelled tickets for /)
+    expect(mail.html).not.toMatch(/refunded|\$/)
+    const own = (await w.api('GET', `/api/orders/${order.view.token}`)).data as OrderView
+    expect([own.refunded, own.payments.map(p => [p.kind, p.provider])]).toEqual([0, [['charge', 'comp']]])
+    await load('/api/admin/orders')
+    expect(read(h(Orders, { me, rest: '' }))).toMatch(new RegExp(`${o.number}.{0,90}2 people \\$33 free of charge`))
+  })
+
+  it('of an order that was free of charge gives no money back at the box office either, and the totals of the day count it apart', async () => {
+    const { order } = await sell({ time: '17:00', tickets: [{ id: w.ids.child, qty: 3 }], tenders: [{ type: 'comp', reason: 'a school prize' }] }), at = `/api/staff/orders/${order.id}`
+    const run = (await w.api('GET', '/api/staff/runs')).data[0] as StaffRun
+    const counter = async () => { await load(at); return read(h(BoxOfficeOrder, { me, run, id: order.id, onBack: nothing })) }
+    const sheet = async (o: StaffOrder, body: object) => {
+      given.answers.set(`${at}/refund-preview`, await send(`${at}/refund-preview`, body))
+      return read(h(Refund, { order: o, money: moneyFor('USD', 'US'), mail: true, once: sendOnce(), onDone: nothing, onClose: nothing }))
+    }
+    expect(await counter()).toMatch(/\$33 given free of charge guest .* money given free of charge .{0,40} · Owner “a school prize” would have cost \$33/)
+    const before = await sheet(order, { kind: 'full' })
+    expect(before).toContain('everything chosen tickets the 3 tickets that have not been used are cancelled.')
+    expect(before).not.toMatch(/an amount|goes back, and|\$/)
+    await send(`${at}/refund`, { kind: 'tickets', ticket_ids: [order.tickets[0].id], reason: 'one stays at home' })
+    const after = await counter()
+    expect(after).toMatch(/no money to give back: it was free of charge .{0,60} “one stays at home”/)
+    expect(after).toContain('1 ticket cancelled · “one stays at home”')
+    expect(after).not.toMatch(/refunded|−\$/)
+    // (the payments of this test were made on another day: here is what the server says of one that was free, among them)
+    await load<DayTotals>(`/api/staff/runs/${run.id}/totals`, t => ({ ...t, tenders: [...t.tenders.filter(x => x.provider !== 'comp'), { provider: 'comp', in: 0, in_count: 1, refunds: 0, refund_count: 0, net: 0, worth: 3300 }] }))
+    const day = read(h(Day, { me, run, rest: '', onExit: nothing }))
+    expect(day).toContain('free of charge 1 order, would have cost $33')
+    expect(day).toContain('with gift vouchers')
+    expect(day).not.toContain('with gift vouchers and free of charge')
+    // once nothing of it is left it is cancelled, also in the list of what was found
+    const found = async () => { const { status, refunded } = (await send<OrderSearchResult>('/api/staff/orders/search', { q: order.view.number })).orders[0]; return [status, refunded] }
+    expect(await found()).toEqual(['paid', 0])
+    await send(`${at}/refund`, { kind: 'full', reason: 'nobody comes' })
+    expect(await counter()).toMatch(/ cancelled practice \$33 given free of charge guest /)
+    expect(await found()).toEqual(['cancelled', 0])
+  })
+
+  it('of a gift voucher speaks of no tickets, and one that was given away is only cancelled: the guest is told so', async () => {
+    const gone = async (tenders: object[]) => {
+      const { order } = await send<SaleDone>('/api/staff/voucher-sales', { run_id: w.runId, amount: 2500, buyer, tenders }), at = `/api/admin/orders/${order.id}`
+      const o = await load<AdminOrder>(at)
+      given.answers.set(`${at}/refund-preview`, await send(`${at}/refund-preview`, { mode: 'full' }))
+      const sheet = read(h(RefundDialog, { order: o, mail: true, open: true, onDone: nothing, onClose: nothing }))
+      const { order: done } = await send(`${at}/refund`, { mode: 'full', reason: 'a mistake' })
+      const mail = (await w.api('GET', `/api/admin/emails/${(done as AdminOrder).emails.find(m => m.kind === 'refund')!.id}`)).data
+      return { sheet, subject: mail.subject as string, words: words(mail.html) }
+    }
+    const paid = await gone(cash(2500)), free = await gone([{ type: 'comp', reason: 'a prize' }])
+    for (const { sheet, words } of [paid, free]) {
+      expect(sheet).toContain('the guest gets an email saying so')
+      expect(sheet).not.toMatch(/no ticket is|every ticket/)
+      expect(words).toContain('What was on this order can no longer be used.')
+      expect(words).not.toMatch(/tickets on/i)
+    }
+    expect([paid.subject, paid.words]).toEqual([expect.stringMatching(/^Your refund for /), expect.stringContaining('We have refunded $25')])
+    expect([free.subject, free.words]).toEqual([expect.stringMatching(/^Your cancelled order for /), expect.stringContaining('Your order has been cancelled')])
+    expect(free.words).not.toMatch(/refunded|\$/)
+    expect(free.sheet).toMatch(/goes back to the guest nothing nobody paid for this order.* cancel the voucher/)
+  })
 })
 
 describe('marketing in the back office', () => {
@@ -810,7 +1007,8 @@ describe('marketing in the back office', () => {
     }
     const EXAMPLE = /practice mode: guests see an example ([^<]*)</
     const empty = await page({})
-    expect(words(empty)).toMatch(/what guests see about the company .*postal address .*privacy page .*keep the link for guests who have not answered/)
+    expect(words(empty)).toContain('guests see it under the news box and in emails that ask for news.')
+    expect(words(empty)).toMatch(/what guests see about the company .*postal address .*privacy page .*remember where a guest came from until they say no/)
     expect(EXAMPLE.exec(empty)![1]).toBe('address until you fill this in.')
     expect(EXAMPLE.exec(await page({ missing: ['support_email'] }))![1]).toBe('support email until you fill it in above.')   // the only one with its field in the form above
     expect(await page({ missing: [] })).not.toMatch(EXAMPLE)

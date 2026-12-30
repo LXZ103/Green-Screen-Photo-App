@@ -76,6 +76,12 @@ export function printerShort(p: { state: string; message?: string }): string {
   return p.message ?? (p.state === 'busy' ? 'printing' : p.state === 'unknown' ? 'chosen. print a test page to be sure' : 'ready')
 }
 
+/** The guest screen, the same words in the booth check and in admin. With one screen it lies over or under the staff window, so nobody is told that guests see it. */
+export function guestScreenSentence(open: boolean, screens = 1): string {
+  if (screens > 1) return open ? 'open. guests see themselves, the countdown and their finished photo.' : 'a second screen is connected but not in use.'
+  return open ? 'open in its own window on this screen. plug in a second screen and guests can see themselves.' : 'optional. plug in a second screen and guests can see themselves.'
+}
+
 /** Removes the wrapper Electron puts around an error that crossed from the main process. */
 export function cleanError(e: unknown, fallback = 'something went wrong. try again.'): string {
   const raw = e instanceof Error ? e.message : typeof e === 'string' ? e : ''

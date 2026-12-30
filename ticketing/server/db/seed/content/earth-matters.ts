@@ -22,14 +22,14 @@ const exhibition: SeedExhibition = {
   duration_minutes: 60,
   ages: { en: 'Best for ages 6 and up', es: 'Ideal desde los 6 años' },
   good_to_know: [
-    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan boleto.' },
+    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan entrada.' },
     {
       en: 'Please arrive during your 30-minute entry time. Once inside, stay as long as you like until closing.',
       es: 'Llega dentro de tu horario de entrada de 30 minutos. Una vez adentro, quédate todo lo que quieras hasta el cierre.',
     },
     {
       en: 'Show your ticket on your phone; there is no need to print it. Bring a refillable bottle for the water stations.',
-      es: 'Muestra tu boleto en el teléfono; no hace falta imprimirlo. Trae una botella reutilizable para las estaciones de agua.',
+      es: 'Muestra tu entrada en el teléfono; no hace falta imprimirla. Trae una botella reutilizable para las estaciones de agua.',
     },
     {
       en: 'The route is step-free and wide enough for wheelchairs and strollers, with a quiet seating area halfway round.',

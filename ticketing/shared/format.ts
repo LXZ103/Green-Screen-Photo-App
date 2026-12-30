@@ -31,6 +31,10 @@ export function moment(iso: string | Date, timezone: string, locale: Locale): st
   return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, { timeZone: timezone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
 }
 
+export const cityOf = (timezone: string): string => (timezone.split('/').pop() ?? timezone).replace(/_/g, ' ')
+/** the same where another clock is near, so it says whose it is: "15 jan 2027, 14:30 (chicago time)". In the back office's own lowercase */
+export const momentThere = (iso: string | Date, timezone: string): string => `${moment(iso, timezone, 'en')} (${cityOf(timezone)} time)`.toLowerCase()
+
 /** the same moment for guests, with the time written the way clock() writes it: "15 Jan 2027, 2:30 pm" · "15 ene 2027, 14:30" */
 export function guestMoment(iso: string | Date, timezone: string, locale: Locale): string {
   const at = new Date(iso)
@@ -40,3 +44,6 @@ export function guestMoment(iso: string | Date, timezone: string, locale: Locale
 }
 
 export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
+
+/** a street alone does not say in which city of a show it is */
+export const wholeAddress = (v: { address: string; city: string }): string => (v.address.toLowerCase().includes(v.city.toLowerCase()) ? v.address : [v.address, v.city].filter(Boolean).join(', '))

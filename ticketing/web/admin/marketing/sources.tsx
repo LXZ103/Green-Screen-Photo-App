@@ -5,7 +5,7 @@ import { api, qs } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useQuery } from '../../lib/router'
 import { Field, Note, Select, TextInput } from '../../ui/kit'
-import { addDays, atHere, Cash, Chips, count, daysBetween, dayYear, Empty, Kpis, LinkButton, money, OpsPage, plural, TableCard, Waiting } from '../ops/ui'
+import { Cash, Chips, count, dayYear, Empty, Kpis, LinkButton, money, OpsPage, plural, RANGES, reportDays, TableCard, Waiting, yourClock } from '../ops/ui'
 import type { AdminPageProps } from '../types'
 import { useFeverLatest } from './latest'
 
@@ -13,7 +13,6 @@ import { useFeverLatest } from './latest'
 
 
 const TITLE = 'where sales came from'
-const RANGES = ['7', '14', '30', '90'] as const
 const SELLER_WORDS: Record<Seller, string> = { all: 'everyone', ours: 'our own sales', fever: 'fever' }
 const HOUR_MS = 3_600_000
 
@@ -27,13 +26,10 @@ function Asked({ runs }: { runs: OpsRun[] }) {
   const query = useQuery(), word = (name: string) => query.get(name) ?? ''
   const asked = { run: word('run'), from: word('from'), to: word('to'), seller: word('seller'), which: word('which'), cur: word('cur') }
   const run = runs.find(r => r.id === asked.run) ?? null
-  // today is the venue's own day; for every run, the latest day it is anywhere
-  const today = run ? run.today : runs.map(r => r.today).sort().at(-1) ?? new Date().toISOString().slice(0, 10)
-  const to = asked.to || today, from = asked.from || addDays(to, -13), seller = SELLERS.find(s => s === asked.seller) ?? 'all'
+  const { from, to, lastDays, quick } = reportDays(runs, run, asked), seller = SELLERS.find(s => s === asked.seller) ?? 'all'
   const search = { run: run?.id, from, to, seller, which: asked.which }
   const report = useLoad(() => api.get<SourcesReport>(`/api/admin/marketing/sources${qs(search)}`), [qs(search)])
   const go = (change: Partial<typeof asked>) => navigate(`/admin/reports/sources${qs({ ...asked, ...change })}`, { replace: true, keepScroll: true })
-  const length = String(daysBetween(from, to) + 1), quick = to === today && (RANGES as readonly string[]).includes(length) ? length : ''
 
   // figures older than an hour are asked for again by themselves, and the report with them once they are there
   const fever = report.data?.fever, old = !!fever?.feed && (!fever.got || Date.now() - Date.parse(fever.got) > HOUR_MS)
@@ -60,7 +56,7 @@ function Asked({ runs }: { runs: OpsRun[] }) {
           <Field label="first day"><TextInput type="date" value={from} max={to} onChange={e => e.target.value && go({ from: e.target.value, to })} /></Field>
           <Field label="last day"><TextInput type="date" value={to} min={from} onChange={e => e.target.value && go({ from, to: e.target.value })} /></Field>
         </div>
-        <Chips label="how far back" value={quick} onChange={n => go({ from: addDays(today, 1 - Number(n)), to: today })} options={RANGES.map(n => ({ value: n, label: `last ${n} days` }))} />
+        <Chips label="how far back" value={quick} onChange={n => go(lastDays(n))} options={RANGES.map(n => ({ value: n, label: `last ${n} days` }))} />
         <div className="row wrapping" style={{ gap: '6px 12px' }}>
           <span className="muted small">sold by</span>
           <Chips label="sold by" value={seller} onChange={s => go({ seller: s === 'all' ? '' : s })} options={SELLERS.map(s => ({ value: s, label: SELLER_WORDS[s] }))} />
@@ -69,7 +65,7 @@ function Asked({ runs }: { runs: OpsRun[] }) {
       </div>
       <Waiting of={report}>
         {r => (
-          <div className="stack" style={{ gap: 20, opacity: report.loading ? .6 : 1 }}>
+          <div className="stack" style={{ gap: 20, opacity: report.loading || report.error ? .6 : 1 }}>
             {report.error ? <Note tone="bad">{report.error.message}</Note> : null}
             <Body report={r} cur={asked.cur} pick={cur => go({ cur })} words={latest.words} />
           </div>
@@ -113,8 +109,8 @@ function Body({ report: r, cur, pick, words }: { report: SourcesReport; cur: str
 
 /** how far fever's figures reach, and what is not in them */
 function FeverSays({ fever: f, words }: { fever: NonNullable<SourcesReport['fever']>; words: string }) {
-  const newest = f.newest_day ? dayYear(f.newest_day) : f.newest && atHere(f.newest)
-  const says = f.got ? `fever’s figures are from ${atHere(f.got)}. ${newest ? `the newest sale in them was made on ${newest}.` : 'there is no sale in them yet.'}`
+  const newest = f.newest_day ? dayYear(f.newest_day) : f.newest && yourClock(f.newest)   // (these are the sales of every venue)
+  const says = f.got ? `fever’s figures are from ${yourClock(f.got)}. ${newest ? `the newest sale in them was made on ${newest}.` : 'there is no sale in them yet.'}`
     : newest ? `the newest sale at fever was made on ${newest}.` : 'fever has not sent us anything yet.'
   return (
     <>

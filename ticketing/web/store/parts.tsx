@@ -27,11 +27,11 @@ export function useNoMail(): string | null {
   return config.mail || config === NO_CONFIG ? null : t(config.practice ? 'mail.practice' : 'mail.none')
 }
 
-/** the browser tab's name for a page */
-export function useTitle(title: string | undefined): void {
+/** the browser tab's name for a page. null: still loading, so the name the page came with stays */
+export function useTitle(title: string | null | undefined): void {
   const { t } = useI18n()
   const brand = `imagine ${t('app.tickets')}`
-  useEffect(() => { document.title = title ? `${title} · ${brand}` : brand }, [title, brand])
+  useEffect(() => { if (title !== null) document.title = title ? `${title} · ${brand}` : brand }, [title, brand])
 }
 
 /** the heading a visit began with. It never takes the focus: nobody has pressed anything yet. */

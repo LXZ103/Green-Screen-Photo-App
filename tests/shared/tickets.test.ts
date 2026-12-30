@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   keyEnding, MAX_TICKET_CODE, noAnswer, normalizeTicketCode, packageContents, packageLeft, parseLookup, parsePackage, parsePing, parseRedemption, parseUnredeemed,
-  pingSentence, SCANNER_GAP_MS, scannerKeys, ticketsAddress, ticketsFailureOf, ticketsLine, ticketsMessage, ticketsSetup, visitLabel, type TicketsAction, type TicketsFailure
+  pingSentence, SCANNER_GAP_MS, scannerKeys, ticketsAddress, ticketsFailureOf, ticketsLine, ticketsMessage, ticketsSetup, visitLabel, visitLine, type TicketsAction, type TicketsFailure
 } from '../../src/shared/tickets'
 
 describe('what a scanner or a person types becomes one code', () => {
@@ -247,6 +247,11 @@ describe('words on the ticket panel', () => {
     // whatever is not a plain date or time is shown the way the server wrote it
     expect(visitLabel({ date: '2026-02-30', time: 'afternoon' })).toBe('2026-02-30, afternoon')
     expect(visitLabel({ date: 'any day in december', time: null })).toBe('any day in december')
+    // flex and vip tickets have no date: any day is fine. "no date" is only said where there is no ticket at all (photos sold on their own)
+    expect(visitLine({ visit: { date: '2026-12-27', time: '14:30' }, tickets: { total: 2, used: 0 } })).toBe('sun 27 dec 2026, 14:30')
+    expect(visitLine({ visit: { date: null, time: null }, tickets: { total: 1, used: 0 } })).toBe('any day')
+    expect(visitLine({ visit: { date: null, time: null }, tickets: { total: 2, used: 2 } })).toBe('any day')
+    expect(visitLine({ visit: { date: null, time: null }, tickets: { total: 0, used: 0 } })).toBe('no date booked')
     expect(ticketsLine({ total: 3, used: 1 })).toBe('3 tickets, 1 used')
     expect(ticketsLine({ total: 1, used: 0 })).toBe('1 ticket')
     expect(ticketsLine({ total: 2, used: 2 })).toBe('2 tickets, all used')

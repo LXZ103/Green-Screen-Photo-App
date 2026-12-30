@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
 import { vi } from 'vitest'
-import type { PublicConfig } from '../shared/api'
+import type { PublicConfig, RunCard, RunDetail, ShowCard, ShowDetail } from '../shared/api'
 import type { PrivacyView } from '../shared/api-marketing'
 
 // A browser tab small enough for these tests: an address bar, a history, storage and scripts that are written down but never loaded.
@@ -15,7 +15,7 @@ export interface Tab {
   asked: Opened[]
   /** what the store sent to our own server */
   sent: { method: string; path: string; body: unknown }[]
-  /** what our server answers, by "GET /api/config" */
+  /** what our server answers, by "GET /api/config", or by the whole address with its question where the answers differ */
   answers: Record<string, unknown>
   /** and with which status when it cannot: 503, 429, or 0 for no connection at all */
   status: Record<string, number>
@@ -58,7 +58,7 @@ export function newTab(host = 'shop.example'): Tab {
       tab.sent.push({ method: init.method, path, body: init.body ? JSON.parse(init.body) : null })
       const what = `${init.method} ${path.split('?')[0]}`, status = tab.status[what] ?? 200
       if (!status) throw new TypeError('no connection')
-      return new Response(JSON.stringify(status < 400 ? tab.answers[what] ?? { ok: true } : { error: { code: 'x', message: 'not now' } }), { status, headers: { 'content-type': 'application/json' } })
+      return new Response(JSON.stringify(status < 400 ? tab.answers[`${init.method} ${path}`] ?? tab.answers[what] ?? { ok: true } : { error: { code: 'x', message: 'not now' } }), { status, headers: { 'content-type': 'application/json' } })
     })
     tab.pop = path => { url = new URL(path, url); pops.forEach(f => f({})) }
   }
@@ -122,3 +122,14 @@ export const configWith = (privacy: Partial<PrivacyView>, practice = false): Pub
   org: 'x', practice, mail: false, hold_minutes: 10, company: { name: 'x', postal_address: '', support_email: '', privacy_url: '' }, news: null, waiting: null,
   privacy: { answer: null, signal: false, ask: 'yes', stats: true, ads: ['Google', 'Meta'], until_no: [], kept: false, words: BOTH, choices: BOTH, ...privacy },
 })
+
+// ---- shows ----
+
+const showCard = (cities: RunCard[]): ShowCard => { const { exhibition: slug, name, short, tagline, tint, art, is_example } = cities[0]; return { slug, name, short, tagline, tint, art, is_example, cities } }
+/** cities as the front page gets them: each show once, with its own */
+export const showsOf = (cities: RunCard[]): ShowCard[] => [...new Set(cities.map(c => c.exhibition))].map(slug => showCard(cities.filter(c => c.exhibition === slug)))
+/** a show as its page gets it. chosen: the city its address names, or its only one */
+export function showWith(all: RunDetail, cities: RunCard[] = [all], chosen: RunDetail | null = all): ShowDetail {
+  const { description, highlights, ages, duration_minutes, good_to_know, faq } = all
+  return { ...showCard(cities), description, highlights, ages, duration_minutes, good_to_know, faq, chosen }
+}

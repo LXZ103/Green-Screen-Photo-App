@@ -174,6 +174,8 @@ function SendToGuest({ item, pipe, venue, suggest, onSuggestUsed }: { item: Item
   const [email, setEmail] = useState('')
   const [consent, setConsent] = useState(false)
   const [news, setNews] = useState(false)
+  /** the address that was just sent is kept, for the news the guest wants */
+  const [kept, setKept] = useState(false)
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | string>('idle')
   const [filled, setFilled] = useState(false)
   /** how many times an address was filled in from a ticket */
@@ -192,7 +194,7 @@ function SendToGuest({ item, pipe, venue, suggest, onSuggestUsed }: { item: Item
   const send = async () => {
     if (!ok) return
     setState('sending')
-    try { await pipe.email(item.key, email.trim(), news); setState('sent'); setEmail(''); setConsent(false); setNews(false); setFilled(false) }
+    try { await pipe.email(item.key, email.trim(), news); setState('sent'); setKept(news); setEmail(''); setConsent(false); setNews(false); setFilled(false) }
     catch (e) { setState(cleanError(e, 'that didn’t send. check the address and try again.')) }
   }
   return (
@@ -206,7 +208,7 @@ function SendToGuest({ item, pipe, venue, suggest, onSuggestUsed }: { item: Item
           <label className="st-tick"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /><span>the guest agrees to get this photo by email</span></label>
           <label className="st-tick"><input type="checkbox" checked={news} onChange={e => setNews(e.target.checked)} /><span>and wants news from {venue}</span></label>
           <button className="st-btn ghost sm" disabled={!ok}><Icon name="mail" size={18} /> {state === 'sending' ? 'sending…' : 'send the link'}</button>
-          {state === 'sent' ? <p className="st-ok" role="status">on its way. the address is not kept.</p>
+          {state === 'sent' ? <p className="st-ok" role="status">on its way. the address is {kept ? 'only kept for the news' : 'not kept'}.</p>
             : state !== 'idle' && state !== 'sending' ? <p className="st-err" role="alert">{state}</p>
             : item.emailed ? <p className="st-dim">emailed before. you can send it again.</p> : null}
         </form>

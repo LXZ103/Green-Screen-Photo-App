@@ -1,10 +1,10 @@
 // Lays the built app out the way Vercel reads it (Build Output API, version 3), ready for "vercel deploy --prebuilt":
 //   .vercel/output/static              the pages, pictures and fonts from dist/
-//   .vercel/output/functions/api.func  the whole API as one function
+//   .vercel/output/functions/api.func  the whole API as one function, which also sends the pages about a show: their shared links look like the show
 //   .vercel/output/config.json         which address goes where, and the security headers
 // It is built on this computer, not on Vercel, because the exhibition pictures are made here and are not in the repository.
 import { build } from 'esbuild'
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const stop = why => { console.error(why); process.exit(1) }
@@ -20,9 +20,13 @@ if (!host || closed.includes(host)) {
   stop(`PUBLIC_URL is ${address ? `"${address}"` : 'not set'}${host ? ', an address that VERCEL_CLOSED_HOSTS closes' : ''}. Links in emails and QR codes are made from it: set it to the address people open, with nothing after it, like https://tickets.example.com, here and in the project's settings on Vercel. Then build again.`)
 }
 
-// The headers come from the file the self-hosted server reads (server/lib/headers.ts): it is put together here and read, so that nothing is written down twice.
-const { outputFiles } = await build({ entryPoints: ['server/lib/headers.ts'], bundle: true, write: false, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning' })
-const { CLOSED_PAGES, OPEN_PAGES, pageHeaders, SECURITY_HEADERS, trackerCompanies } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+// The headers and the words of a shared link come from the files the self-hosted server reads: they are put together here and read, so that nothing is written down twice.
+async function read(file) {
+  const { outputFiles } = await build({ entryPoints: [file], bundle: true, write: false, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning' })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+const { CLOSED_PAGES, OPEN_PAGES, pageHeaders, SECURITY_HEADERS, trackerCompanies } = await read('server/lib/headers.ts')
+const { SHOP, SHOW_PAGES, withPreview } = await read('server/lib/head.ts')
 // AD_TRACKERS is read now and stands in the hosted rules from then on: a change needs a new build
 const trackers = trackerCompanies(process.env.AD_TRACKERS)
 if (!trackers) stop(`AD_TRACKERS is "${process.env.AD_TRACKERS}": use google, meta and tiktok, with commas between them`)
@@ -34,6 +38,11 @@ const out = '.vercel/output'
 rmSync(out, { recursive: true, force: true })
 mkdirSync(join(out, 'functions/api.func'), { recursive: true })
 cpSync('dist', join(out, 'static'), { recursive: true })
+// The page that is a plain file says how the shop itself looks. The function gets the same one, and the names of the pictures, because it cannot see the other files
+const page = withPreview(readFileSync('dist/index.html', 'utf8'), SHOP, address.replace(/\/+$/, ''))
+for (const folder of ['static', 'functions/api.func']) writeFileSync(join(out, folder, 'index.html'), page)
+const pictures = readdirSync('dist', { recursive: true }).map(f => `/${f.replaceAll('\\', '/')}`).filter(f => /\.(jpe?g|png|webp)$/i.test(f)).sort()
+writeFileSync(join(out, 'functions/api.func/pictures.json'), JSON.stringify(pictures))
 
 await build({
   entryPoints: ['server/vercel.ts'],
@@ -83,6 +92,7 @@ writeFileSync(join(out, 'config.json'), JSON.stringify({
     { src: '/(exhibits|fonts|logo)/(.*)', headers: { 'cache-control': 'public, max-age=86400' }, continue: true },
     { src: '/api/(.*)', dest: '/api' },
     { src: '/go/(.*)', dest: '/api' },   // named links: posters, newsletters, ads
+    { src: SHOW_PAGES, dest: '/api' },   // a show's pages: the function writes into them how a shared link looks
     { handle: 'filesystem' },
     // A script or picture that is not there (its name changed with the last build) must say so. Shown the page instead, a browser would keep
     // that page under the script's name for a year. What is said here goes over what was said about these addresses above.

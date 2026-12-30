@@ -106,9 +106,9 @@ export async function ownNumbers(db: Db, run: RunRow, now: Date): Promise<(At & 
 
 /**
  * Which of fever's sales count, for an event "w" and its orders "o". With practice mode off the invented ones are gone.
- * In practice mode they give way as soon as there is a real sale for the same exhibition: the two are never added up.
+ * In practice mode they give way as soon as there is a real sale for the same exhibition: the two are never added up. 'examples': only the invented ones, for a page that shows them by themselves.
  */
-const counted = (practice: boolean): Sql => (practice
+const counted = (practice: boolean | 'examples'): Sql => (practice === 'examples' ? sql`and o.is_example` : practice
   ? sql`and (not o.is_example or not exists (select 1 from fever_shows rw join fever_orders ro on ro.show_id = rw.id where rw.org_id = w.org_id and rw.run_id is not distinct from w.run_id and not rw.ignored and not ro.is_example))`
   : sql`and not o.is_example`)
 
@@ -127,7 +127,7 @@ export interface FeverSold extends At { run_id: string; people: number }
  * tickets, when fever told only a day; with the open tickets, when it told none. A run without entry times has only days or open tickets, so there the time fever tells says nothing.
  * A ticket counts one person until somebody has said how many it lets in.
  */
-export async function feverSold(db: Db, runs: RunRow[], days: { from: string; to?: string }, practice: boolean): Promise<FeverSold[]> {
+export async function feverSold(db: Db, runs: RunRow[], days: { from: string; to?: string }, practice: boolean | 'examples'): Promise<FeverSold[]> {
   if (!runs.length) return []
   const rows = await db.query<{ run_id: string; date: string; time: string; people: number }>(sql`
     select w.run_id, coalesce(t.visit_date, '') as date, coalesce(t.visit_time, '') as time, sum(t.qty * coalesce((w.people->>t.name)::int, 1))::int as people

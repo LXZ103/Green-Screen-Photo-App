@@ -5,6 +5,7 @@ import { EXHIBITIONS } from '../server/db/seed/content/index'
 import { seedOne } from '../server/db/seed/index'
 import { createDevice } from '../server/domain/auth'
 import { refundOrder } from '../server/domain/orders'
+import { es } from '../shared/i18n/es'
 import { buyer, FIXTURE, makeWorld, type World } from './helpers'
 
 // Tickets that come with something: a VIP ticket has a photo at the booth inside its price.
@@ -179,6 +180,11 @@ describe('the examples', () => {
       // a ticket that draws on a pool the run has
       if (it!.access !== 'timed') expect(it!.access === 'open' ? ex.run.open_capacity : ex.run.day_capacity, ex.slug).toBeGreaterThan(0)
     }
+  })
+
+  it('say tickets, fees and the phone in Spanish as the shop around them does', () => {
+    expect([es['show.tickets'], es['sum.fees'], es['form.phoneOptional']]).toEqual(['Entradas', 'Gastos de gestión', 'Teléfono (opcional)'])
+    for (const ex of EXHIBITIONS) expect(JSON.stringify(ex).match(/[^"]*(\bbolet[oa]s?\b|boletería|cargos? por servicio|\bcelular|\bmóvil\b)[^"]*/gi), ex.slug).toBeNull()
   })
 })
 

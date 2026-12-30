@@ -1,7 +1,7 @@
 import type { SeedExhibition } from './types'
 
 // Example content. The exhibition is real; the venue, dates, prices, add-ons and programmes are invented so the platform can be tried.
-// This venue's store opens in Spanish, so the Spanish here is Spain's: entradas, móvil, taquilla.
+// This venue's store opens in Spanish, so the Spanish here is Spain's: fotomatón, auriculares, taquilla.
 const exhibition: SeedExhibition = {
   slug: 'king-tut',
   name: "Discovering King Tut's Tomb",
@@ -43,7 +43,7 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'Please arrive 10 minutes before your entry time, with your ticket ready on your phone.',
-      es: 'Llega 10 minutos antes de tu hora de acceso, con la entrada lista en el móvil.',
+      es: 'Llega 10 minutos antes de tu hora de acceso, con la entrada lista en el teléfono.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
@@ -224,7 +224,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'The day of the discovery audio guide', es: 'Audioguía El día del hallazgo' },
       description: {
         en: 'The story of the discovery, room by room, on your own phone. Bring headphones.',
-        es: 'La historia del hallazgo, sala a sala, en tu propio móvil. Trae auriculares.',
+        es: 'La historia del hallazgo, sala a sala, en tu propio teléfono. Trae auriculares.',
       },
       price: 400,
     },

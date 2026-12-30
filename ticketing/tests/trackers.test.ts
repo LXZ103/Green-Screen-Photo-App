@@ -555,7 +555,7 @@ async function opens(as: Pick<World, 'api'> = w, role: Me['role'] = 'owner') {
       b.props.onClick()
       await over()
     },
-    words: () => draw().replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, '\'').replace(/&amp;/g, '&').replace(/\s+/g, ' ').replace(/ ([.,])/g, '$1'),
+    words: () => draw().replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, '\'').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').replace(/ ([.,])/g, '$1'),
   }
 }
 const AGAIN = 'saved. visitors who already said yes are asked again, because the list of companies changed.'
@@ -667,7 +667,7 @@ describe('the page "ad trackers" as people see it', () => {
     expect(at.words()).not.toContain('example')
     await w.db.run(sql`update runs set is_example = true`)
     const folded = await opens()
-    expect(folded.words()).toContain('1 example. it never has trackers.')
+    expect(folded.words()).toContain('1 example. no tracker ever starts on it, whatever is chosen here.')
     expect(folded.words()).not.toContain('Test Show')
     await folded.press('show')
     expect(folded.words()).toMatch(/Test Show Testville example/)
@@ -695,13 +695,39 @@ describe('the page "ad trackers" as people see it', () => {
     expect((await opens()).words()).toContain('in the last 30 days 3 answers were given. 67 % let us remember the link, 33 % allow visit counters, 33 % allow ads.')
   })
 
-  it('hands the person who runs the ads every switch that has to be off, and keeps those words off the page', async () => {
+  it('says "copied" only when it was', async () => {
+    const at = await opens(), tried: string[] = []
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new Error('not allowed') } } })
+    for (const works of [false, true]) {
+      vi.stubGlobal('document', { createElement: () => ({ value: '', style: {}, select: () => undefined, remove: () => undefined }), body: { appendChild: (area: { value: string }) => { tried.push(area.value) } }, execCommand: () => works })
+      const which = at.buttons('copy this list').length ? 'copy this list' : 'could not copy'
+      await at.press(which)
+      expect([works, at.buttons('copied').length, at.buttons('could not copy').length]).toEqual([works, works ? 1 : 0, works ? 0 : 1])
+    }
+    expect(tried.map(t => t.slice(0, 9))).toEqual(['thank you', 'thank you'])
+  })
+
+  it('answers a second press on a copy button for as long as the first', async () => {
+    const at = await opens(), waits: (() => void)[] = []
+    const later = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((f: () => void, ms?: number) => (ms === 2500 ? waits.push(f) : (setImmediate(f), 0))) as never)
+    const off = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((n?: number) => { if (n) waits[n - 1] = () => undefined }) as never)
+    try {
+      await at.press('copy this list'); await at.press('copied')
+      waits[0]()   // the time of the first press is over
+      expect([waits.length, at.buttons('copied').length]).toEqual([2, 1])
+      waits[1]()
+      expect(at.buttons('copy this list').length).toBe(1)
+    } finally { later.mockRestore(); off.mockRestore() }
+  })
+
+  it('hands the person who runs the ads every switch that has to be off, shows the same list on the page, and keeps those words out of the rest of it', async () => {
     const at = await opens()
     await at.press('copy this list')
-    expect(at.words()).toContain('copied')
+    const list = at.page.copied.replace(/\s+/g, ' ').trim()
+    expect(at.words()).toContain(`copied ${list}`)
     expect(at.page.copied.match(/^\d\. /gm)).toEqual(['1. ', '2. ', '3. ', '4. ', '5. ', '6. ', '7. ', '8. '])
     for (const name of ['enhanced measurement', 'user-provided data', 'manage automatic event detection', 'customer data use', 'enhanced conversions', 'manually using code', 'automatic advanced matching', 'automatic events', 'event setup tool', 'traffic permissions', 'enhanced data postback', 'auto event setup', 'event builder', 'GTM-']) expect(at.page.copied, name).toContain(name)
     await at.press('its own')
-    for (const words of [at.words(), (await opens(await manager(), 'manager')).words()]) expect(words).not.toMatch(/utm|source\/medium|attribution|last click|conversion|pixel|\btags?\b|container|consent mode|opt-in|\bfeed\b|\bsync|endpoint|token|\bapi\b|allotment|override|column mapping/i)
+    for (const words of [at.words(), (await opens(await manager(), 'manager')).words()]) expect(words.replace(list, '')).not.toMatch(/utm|source\/medium|attribution|last click|conversion|pixel|\btags?\b|container|consent mode|opt-in|\bfeed\b|\bsync|endpoint|token|\bapi\b|allotment|override|column mapping/i)
   })
 })

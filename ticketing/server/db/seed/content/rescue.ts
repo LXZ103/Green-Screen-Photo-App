@@ -48,7 +48,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'Can I change my date?', es: '¿Puedo cambiar la fecha?' },
       a: {
         en: 'Yes. You can move your booking yourself up to 24 hours before your visit, using the link in your confirmation email. For refunds, please ask our box office team.',
-        es: 'Sí. Puedes cambiar tu reserva por tu cuenta hasta 24 horas antes de la visita, desde el enlace del correo de confirmación. Para devoluciones, consulta con el equipo de boletería.',
+        es: 'Sí. Puedes cambiar tu reserva por tu cuenta hasta 24 horas antes de la visita, desde el enlace del correo de confirmación. Para devoluciones, consulta con el equipo de taquilla.',
       },
     },
     {
@@ -165,7 +165,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Radio call audio guide', es: 'Audioguía por radio' },
       description: {
         en: 'Follow one rescue from the first call to the return to base, told as radio messages that play on your own phone. In Spanish and English.',
-        es: 'Sigue un rescate desde el primer llamado hasta el regreso a la base, contado como mensajes de radio que escuchas en tu celular. En español e inglés.',
+        es: 'Sigue un rescate desde el primer llamado hasta el regreso a la base, contado como mensajes de radio que escuchas en tu teléfono. En español e inglés.',
       },
       price: 3500,
     },

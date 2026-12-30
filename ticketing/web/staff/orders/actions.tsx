@@ -8,7 +8,7 @@ import { useAction } from '../../lib/hooks'
 import { mailWords } from '../../lib/mail'
 import type { sendOnce } from '../../lib/once'
 import { Button, Field, Loading, Note, Segmented, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
-import { DatePick, en, plural, SlotGrid, useDay, wayWords, whenWords, type Money } from '../sell/parts'
+import { DatePick, en, plural, SlotGrid, useDay, wasFree, wayWords, whenWords, type Money } from '../sell/parts'
 
 // What staff can do with an order. Each is a panel over the order with one thing to confirm.
 
@@ -135,6 +135,9 @@ function counted(tickets: RefundPlan['tickets']): string {
   return [...by].map(([name, n]) => (n > 1 ? `${n} × ${name}` : name)).join(', ')
 }
 
+/** what is cancelled where no money goes back */
+const cancelled = (plan: RefundPlan, order: string): string => (plan.tickets.length ? plural(plan.tickets.length, 'ticket') : order)
+
 type RefundKind = RefundInput['kind']
 type Unreasoned = { kind: 'full' } | { kind: 'tickets'; ticket_ids: string[] } | { kind: 'amount'; amount: number }
 
@@ -159,7 +162,7 @@ function usePlan(orderId: string, what: Unreasoned | null): { plan: RefundPlan |
 
 /** gives money back: everything, chosen tickets, or an amount. What goes back and where to is shown before anything is done. */
 export function Refund({ order, money, mail, once, onDone, onClose }: Mailing & { money: Money; once: ReturnType<typeof sendOnce> }) {
-  const v = order.view
+  const v = order.view, free = wasFree(order.payments)
   const valid = order.tickets.filter(t => t.status === 'valid')
   const [kind, setKind] = useState<RefundKind>('full')
   const [ids, setIds] = useState<string[]>([])
@@ -176,7 +179,7 @@ export function Refund({ order, money, mail, once, onDone, onClose }: Mailing & 
   const refund = useAction(async () => {
     try {
       const done = await once(key => api.post<RefundDone>(`/api/staff/orders/${order.id}/refund`, { ...what!, reason: reason.trim(), key } satisfies RefundInput))
-      onDone(done.order, done.plan.amount > 0 ? `refunded ${money(done.plan.amount)}` : plural(done.plan.tickets.length, 'ticket') + ' cancelled')
+      onDone(done.order, done.plan.amount > 0 && !free ? `refunded ${money(done.plan.amount)}` : `${cancelled(done.plan, 'order')} cancelled`)
     } catch (e) {
       if (!(e instanceof ApiFailure && e.code === 'refund_made')) throw e
       // the one before was made, only its answer got lost: away with the sheet, so that the order can be looked at again
@@ -184,13 +187,13 @@ export function Refund({ order, money, mail, once, onDone, onClose }: Mailing & 
     }
   })
   const all = [
-    order.refundable > 0 ? 'everything that is left on this order goes back' : '',
+    order.refundable > 0 && !free ? 'everything that is left on this order goes back' : '',
     valid.length ? `${valid.length === 1 ? 'the ticket that has not been used is' : `the ${valid.length} tickets that have not been used are`} cancelled` : '',
   ].filter(Boolean).join(', and ')
   const kinds: { value: RefundKind; label: string }[] = [
     { value: 'full', label: 'everything' },
     ...(valid.length > 1 || (valid.length === 1 && order.tickets.length > 1) ? [{ value: 'tickets' as const, label: 'chosen tickets' }] : []),
-    ...(order.refundable > 0 ? [{ value: 'amount' as const, label: 'an amount' }] : []),
+    ...(order.refundable > 0 && !free ? [{ value: 'amount' as const, label: 'an amount' }] : []),
   ]
   const toggle = (id: string) => setIds(list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]))
   return (
@@ -229,14 +232,14 @@ export function Refund({ order, money, mail, once, onDone, onClose }: Mailing & 
             : !plan ? <p className="muted">working out what goes back…</p>
             : (
               <>
-                <div className="staff-orders-back"><span>goes back</span><strong className="num">{money(plan.amount)}</strong></div>
+                <div className="staff-orders-back"><span>goes back</span><strong className="num">{free ? 'nothing' : money(plan.amount)}</strong></div>
                 <ul className="staff-orders-to">
-                  {plan.to.map((t, i) => <li key={i} className="num">{backTo(t, money)}.</li>)}
-                  {!plan.to.length ? <li>no money goes back.</li> : null}
+                  {free ? <li>nobody paid for this order: it was given free of charge.</li> : plan.to.map((t, i) => <li key={i} className="num">{backTo(t, money)}.</li>)}
+                  {!free && !plan.to.length ? <li>no money goes back.</li> : null}
                   <li>{plan.tickets.length ? `${plural(plan.tickets.length, 'ticket')} will stop working: ${counted(plan.tickets)}.` : 'no ticket is cancelled.'}</li>
                   {plan.photos ? <li>{plural(plan.photos, 'photo')} not taken yet {plan.photos === 1 ? 'is' : 'are'} cancelled too.</li> : null}
                   {plan.places ? <li>{plural(plan.places, 'place')} {plan.places === 1 ? 'goes' : 'go'} back on sale.</li> : null}
-                  <li className="num">{plan.closes ? 'the order is closed after this.' : `the order stays open${plan.refundable_after > 0 ? `, with ${money(plan.refundable_after)} that could still be refunded` : ''}.`}</li>
+                  <li className="num">{plan.closes ? 'the order is closed after this.' : `the order stays open${plan.refundable_after > 0 && !free ? `, with ${money(plan.refundable_after)} that could still be refunded` : ''}.`}</li>
                   {v.buyer.email ? <li>{mail ? 'the guest is emailed about it.' : 'emails are kept, not sent: tell the guest yourself.'}</li> : null}
                 </ul>
               </>
@@ -248,7 +251,7 @@ export function Refund({ order, money, mail, once, onDone, onClose }: Mailing & 
         </Field>
         {refund.error ? <Note tone="bad">{refund.error.message}</Note> : null}
         <Button variant="primary" size="big" block busy={refund.busy} disabled={!fresh || !reasoned} onClick={() => void refund.run()}>
-          {plan ? (plan.amount > 0 ? <span className="num">refund {money(plan.amount)}</span> : `cancel ${plural(plan.tickets.length, 'ticket')}`) : 'refund'}
+          {plan ? (plan.amount > 0 && !free ? <span className="num">refund {money(plan.amount)}</span> : `cancel ${cancelled(plan, 'the order')}`) : 'refund'}
         </Button>
         {fresh && !reasoned ? <p className="small muted" style={{ textAlign: 'center' }}>say why, in a few words.</p> : null}
       </div>

@@ -39,6 +39,20 @@ it was built: it says what was chosen for it, and why.
 - **Guests need a name and an email to buy online.** At the box office both are optional. At a kiosk the email is optional
   and there is no name.
 
+## One page per show
+
+- **A show has one page, and the guest chooses the city on it.** Nothing is chosen for them, so nobody buys for the wrong city by
+  accident. A city keeps its own address, so every link and printed code works on.
+- **Tickets are only sold for a city that is on sale.** One that is coming takes email addresses for its waiting list. One where the
+  sale was stopped says so, also to a guest who has had the page open since before.
+- **Whoever ordered before a sale was stopped can still pay while their places are held** (ten minutes), and not after that.
+- **Group requests and gift vouchers follow the same rule** as tickets. A gift voucher counts in every city with its currency, so the
+  page with all vouchers shows a show once for each currency.
+- **Wherever an order, a kiosk or a waiting list is named, its city stands beside the show**: in emails to guests, in the staff's
+  lists and on what the box office prints. A gift voucher is for no city, so there none is named.
+- **"From" prices of several cities are only compared when they have one currency.**
+- **Before a city is chosen, the strictest rule of all of them counts** for what we remember and for ad trackers.
+
 ## Keeping the store fair *(review)*
 
 These are counted per internet address. A venue's guest wifi is one address for everybody in the queue, so 25 families can buy
@@ -158,6 +172,16 @@ made for that.
   us how much, so that share still is.
 - **Where a buyer came from is on no page a guest can open**, in no email and not in the activity log.
 
+**What a shared link looks like**
+
+- **A link to a show carries its name, city, short line, dates and picture**, in the language of the city. When the show is in several
+  cities and none was chosen, it names them all, in English unless all of them speak the same language.
+- **Every other address says only the name of the shop.** An order's address is as good as the ticket, so its card names neither the
+  show nor the buyer. A show that is still a secret looks like the shop too, also when somebody shares its address too early.
+- **The programs that make such cards may read the shop's pages; search engines still may not.** They are not counted as visits, but a
+  person who taps a link inside Instagram, LinkedIn or Telegram is.
+- **An example says that it is one**, there as everywhere.
+
 **Asking guests**
 
 - **Visitors are asked before their link is remembered, in every country.** That is one rule that is safe everywhere. The owner can
@@ -246,6 +270,6 @@ say which), connections to newsletter tools, showing the shop inside other sites
 ## The practice copy online
 
 - **It is unlisted, not locked.** Anyone who has the address can open the store; the staff screens need a sign-in.
-- **Search engines are told to stay away.**
+- **Search engines are told to stay away.** Only the programs that make the card of a shared link may read the shop's pages.
 - **The project's own guessable address answers "nothing here".**
 - **The address is not written anywhere in this repository**, because the repository is public.

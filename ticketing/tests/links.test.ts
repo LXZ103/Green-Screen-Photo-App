@@ -175,7 +175,11 @@ describe('somebody opens a link', () => {
     const link = await both()
     const looks: [string, Record<string, string>, string?][] = [
       ['a question about the page only', {}, 'HEAD'], ['fetched ahead', { 'sec-purpose': 'prefetch' }], ['drawn ahead', { 'sec-purpose': 'prefetch;prerender' }], ['fetched ahead, the old word', { purpose: 'prefetch' }],
-      ...['Mozilla/5.0 (compatible; Googlebot/2.1)', 'facebookexternalhit/1.1', 'WhatsApp/2.23', 'TelegramBot (like TwitterBot)', 'Slackbot-LinkExpanding 1.0', 'curl/8.7.1', 'python-requests/2.32', 'Mozilla/5.0 HeadlessChrome/130.0', 'SkypeUriPreview']
+      ...['Mozilla/5.0 (compatible; Googlebot/2.1)', 'facebookexternalhit/1.1', 'WhatsApp/2.23', 'TelegramBot (like TwitterBot)', 'Slackbot-LinkExpanding 1.0', 'curl/8.7.1', 'python-requests/2.32', 'Mozilla/5.0 HeadlessChrome/130.0', 'SkypeUriPreview',
+        // imessage asks from the phone of whoever sends the link, under the names of three others
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0',
+        'LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)', 'Twitterbot/1.0', 'Mozilla/5.0 (Macintosh) Version/17.4 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)',
+        'Slack-ImgProxy (+https://api.slack.com/robots)', 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)', 'meta-externalagent/1.1', 'Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)', 'Mastodon/4.3.0 (http.rb/5.2.0; +https://social.example/)']
         .map((agent): [string, Record<string, string>] => [agent, { 'user-agent': agent }]),
     ]
     for (const [who, headers, method] of looks) {
@@ -186,6 +190,9 @@ describe('somebody opens a link', () => {
     expect(await visits(link.id)).toEqual([])
     await open(link.own, { cookie: 'is_session=somebody-who-left' })   // a sign-in that opens nothing does not make anybody staff
     expect(await counted(link.id)).toBe(1)
+    // and somebody who taps it inside such an app is a person
+    for (const app of ['Instagram 360.0.0.30.109 (iPhone16,2; iOS 18_0)', '[FBAN/FBIOS;FBAV/490.0.0.41.105]', '[LinkedInApp]/9.30.1', 'Telegram-Android/11.4.2 (Samsung SM-S921B)', 'musical_ly_37.0.0']) await open(link.own, { 'user-agent': `${PHONE['user-agent']} ${app}` })
+    expect(await counted(link.id)).toBe(6)
   })
 
   it('and sixty visits of one internet address in ten minutes count, the next ones do not', async () => {
@@ -585,6 +592,20 @@ describe('the pages, as a manager sees them', () => {
     expect(await read('/new')).not.toContain('Second Show')
     await w.db.run(sql`update runs set status = 'ended'`)
     expect(chosen(await draw('/new'))).toEqual(['front', 'our own page', undefined])
+  })
+
+  it('a link\'s page shows how it looks when somebody shares it, when it opens a page of ours', async () => {
+    const shared = (html: string) => { const m = /<figure class="bo-shared"><img src="([^"]*)"[^>]*\/><figcaption class="keep"><strong>(.*?)<\/strong><span class="muted">(.*?)<\/span><span class="faint">(.*?)<\/span>/.exec(html); return m && m.slice(1) }
+    const mine = await make(), page = await draw(`/${mine.id}`), NOT_YET = 'this is how it will look. until guests can see this exhibition, a shared link looks like the front page.'
+    expect(shared(page)).toEqual(['/exhibits/test-show/share.jpg', 'Test Show · Testville', 'A show for tests. Until 9 Jun 2027 · Test Hall, Testville · Example', 'test'])
+    expect(words(page)).toContain('how it looks when somebody shares it')
+    expect(words(page)).not.toContain(NOT_YET)
+    const front = await make({ run_id: null, name: 'flyer' }), theirs = await make({ name: 'hotel', opens: 'fever', fever_url: FEVER })
+    expect(shared(await draw(`/${front.id}`))).toEqual(['/exhibits/shop.jpg', 'imagine tickets', expect.stringMatching(/^Tickets for /), 'test'])
+    expect(shared(await draw(`/${theirs.id}`))).toBeNull()   // how that one looks is up to fever
+    await w.db.run(sql`update runs set status = 'draft'`)
+    expect(shared(await draw(`/${mine.id}`))![1]).toBe('Test Show · Testville')
+    expect(await read(`/${mine.id}`)).toContain(NOT_YET)
   })
 
   it('a link\'s page says which code can be printed now, and how wide', async () => {

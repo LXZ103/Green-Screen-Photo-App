@@ -1,7 +1,8 @@
 // Pure helpers for the admin UI (no DOM / no window.booth) — unit tested in tests/admin.
 import { DEFAULT_KEY, DEFAULT_SETTINGS } from '../../shared/types'
 import { orderKey, sameKey } from '../../shared/lighting'
-import { printerSentence } from '../../shared/friendly'
+import { guestScreenSentence, printerSentence } from '../../shared/friendly'
+import { counted, paperPrints } from '../../shared/report'
 import { keyEnding, ticketsAddress } from '../../shared/tickets'
 import type { BackgroundScene, Exhibit, KeyParams, KeyProfile, PaperCount, PhotoPackage, PrintLayout, PrintSize, PrinterHealth, RemovedPack, VenueSettings, Session, ShareSettings, TicketsSettings } from '../../shared/types'
 
@@ -46,6 +47,11 @@ export function sessionLabel(s: Session): string {
 }
 /** '1 print', '3 prints' */
 export const count = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
+/** what became of a photo, in the words of the staff list: '2 prints', 'saved as pdf ×2', '1 print, saved as pdf' */
+export function printsLabel(s: Pick<Session, 'printed' | 'pdfs'>): string {
+  const paper = paperPrints(s), pdfs = s.pdfs ?? 0
+  return [paper || !pdfs ? count(paper, 'print') : '', pdfs ? `saved as pdf${pdfs > 1 ? ` ×${pdfs}` : ''}` : ''].filter(Boolean).join(', ')
+}
 
 // ─── saving settings: only what changed ───
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -491,10 +497,7 @@ export function spaceLine(freeGb?: number, waitingOnline = 0): StatusLine {
   }
 }
 export function screenLine(displayOpen: boolean, screens = 1): StatusLine {
-  return {
-    light: displayOpen ? 'ok' : 'off',
-    text: displayOpen ? 'open. guests see themselves, the countdown and their finished photo.' : screens > 1 ? 'a second screen is connected but not in use.' : 'optional. plug in a second screen and guests can see themselves.'
-  }
+  return { light: displayOpen ? 'ok' : 'off', text: guestScreenSentence(displayOpen, screens) }
 }
 export function verdictLine(lights: Light[]): string {
   const bad = lights.filter(l => l === 'bad').length, soon = lights.filter(l => l === 'warn').length
@@ -760,8 +763,8 @@ export const defaultSettings = (): VenueSettings => structuredClone(DEFAULT_SETT
 export const rgbToHex = ([r, g, b]: number[]) => '#' + [r, g, b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')
 export const SIZE_PX: Record<string, [number, number]> = { '4x6': [1200, 1800], '2x6-strip': [600, 1800], '5x7': [1500, 2100], '6x8': [1800, 2400] }
 
-/** Photos staff should see in lists: test photos and ones taken off the list are hidden. */
-export const realSessions = (l: Session[]): Session[] => l.filter(s => !s.test && !s.removed)
+/** Photos staff should see in lists: the ones that count. Practice, photos taken off the list and records without a picture are hidden. */
+export const realSessions = (l: Session[]): Session[] => l.filter(counted)
 
 
 // ─── operating mode (staff console vs self-serve kiosk) ───

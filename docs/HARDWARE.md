@@ -77,7 +77,7 @@ barcodes) that works as a **keyboard** will do, by cable or Bluetooth; there is 
 ## Where data lives
 `<userData>` (Windows `%APPDATA%\imagine booth`, macOS `~/Library/Application Support/imagine booth`, Linux `~/.config/imagine booth`): `settings.json`, `library.json`, `backgrounds/`, `frames/`, `exhibits/` (exhibit folders you add), `sessions/<id>/{raw,keyed,composite}`, `prints/`, `logs/`, `models/`.
 The photo backdrops that come with the app are inside the app itself (`resources/exhibits`), not in this folder; see `EXHIBITS.md`.
-`settings.json` also accepts `retentionDays` (default 30, `0` = keep forever): a daily job deletes session image files older than that (session metadata/stats are kept).
+`settings.json` also accepts `retentionDays` (default 30, `0` = keep forever): a daily job deletes session image files and the pdf printer's files in `prints/` older than that (session metadata/stats are kept).
 
 ## AI cutout model
 Runs on `onnxruntime-node` with a permissive model, lazy-loaded on first use. A bundled **u2netp.onnx** is in `resources/models/`. To use a better model, drop one of these into `<userData>/models/` (or set `BOOTH_CUTOUT_MODEL=<path>`):

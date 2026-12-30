@@ -8,6 +8,10 @@ import { ago } from '../parts/words'
 
 const KIND: Record<AdminDevice['kind'], string> = { booth: 'photo booth', kiosk: 'kiosk' }
 
+/** a kiosk that was stopped on its own screen has forgotten its key: the switch alone does not bring it back, and nobody can tell from here */
+export const switchedWords = (d: Pick<AdminDevice, 'name' | 'kind'>, active: boolean): string =>
+  !active ? `${d.name} is switched off` : d.kind === 'kiosk' ? `${d.name} is switched on. if it was stopped on its own screen, set it up there again.` : `${d.name} works again`
+
 /** the machines that talk to this system with a key of their own: photo booths and kiosks */
 export default function Devices() {
   const list = useLoad(() => api.get<AdminDevice[]>('/api/admin/devices'), [])
@@ -20,7 +24,7 @@ export default function Devices() {
 
   const setActive = async (d: AdminDevice, active: boolean): Promise<boolean> => {
     setBusy(d.id); setFailed(null)
-    try { put(await api.patch<AdminDevice>(`/api/admin/devices/${d.id}`, { active })); toast(active ? `${d.name} works again` : `${d.name} is switched off`); return true }
+    try { put(await api.patch<AdminDevice>(`/api/admin/devices/${d.id}`, { active })); toast(switchedWords(d, active)); return true }
     catch (e) { const said = e instanceof ApiFailure ? e.message : 'that could not be saved'; setFailed(said); if (active) toast(said, true); return false }
     finally { setBusy('') }
   }

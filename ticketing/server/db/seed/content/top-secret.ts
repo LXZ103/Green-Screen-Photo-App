@@ -46,7 +46,7 @@ const exhibition: SeedExhibition = {
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'All bags pass a quick check at the door. Large bags and luggage cannot come inside.',
@@ -69,7 +69,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'Is tax included in the price?', es: '¿El precio incluye impuestos?' },
       a: {
         en: 'No. Sales tax is added at checkout, and you always see the full total before you pay. There is no booking fee.',
-        es: 'No. El impuesto sobre las ventas se suma al pagar, y siempre ves el total completo antes de confirmar. No hay cargo por servicio.',
+        es: 'No. El impuesto sobre las ventas se suma al pagar, y siempre ves el total completo antes de confirmar. No hay gastos de gestión.',
       },
     },
     {
@@ -202,7 +202,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Mission briefing audio guide', es: 'Audioguía Informe de misión' },
       description: {
         en: 'A voice in your ear gives you hints and background at each stage of the mission. It plays on your own phone, so bring headphones.',
-        es: 'Una voz al oído te da pistas y contexto en cada etapa de la misión. Se escucha en tu propio celular. Trae audífonos.',
+        es: 'Una voz al oído te da pistas y contexto en cada etapa de la misión. Se escucha en tu propio teléfono. Trae audífonos.',
       },
       price: 500,
     },

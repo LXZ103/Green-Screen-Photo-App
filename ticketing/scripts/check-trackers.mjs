@@ -233,9 +233,15 @@ async function orderHere(v) {
   for (const t of d.tickets) secret.set(t.code, 'a ticket code')
   return d
 }
+/** from the front page to an exhibition. A show in several cities has one card there, and the city is chosen on its page */
+async function goesTo(v, slug) {
+  const { d: show } = await api('GET', `/api/shows/${slug}`), one = show.cities.length === 1
+  await v.click(`a[href^="/e/${one ? slug : show.slug}"]`)
+  if (!one) await v.click(`.store-city:nth-child(${show.cities.findIndex(c => c.slug === slug) + 1})`)
+}
 /** buys the way a guest does, press by press, and ends at the tickets */
 async function buys(v, slug) {
-  await v.click(`a[href^="/e/${slug}"]`)
+  await goesTo(v, slug)
   await v.click('.store-side-book')
   await fillsIn(v)
   await sleep(700)   // (the page takes no press right after a step, in case it was a double tap)
@@ -318,7 +324,7 @@ async function run() {
   const silent = await visitor('says nothing')
   await quiet(silent, 'somebody comes with an ad, says nothing, opens an exhibition and presses "book": nothing goes out', async () => {
     await silent.open(AD)
-    await silent.click(`a[href^="/e/${show}"]`)
+    await goesTo(silent, show)
     await silent.still()
     await silent.click('.store-side-book')
   })
@@ -355,7 +361,7 @@ async function run() {
   heard = await during(yes, () => yes.open(AD))
   check('the front page: each company hears that it was opened', same('they heard', lines(heard), FRONT))
   check('google hears first that nothing is allowed, and then what is', same('google heard', told(heard).filter(t => t.who === 'google').slice(0, 2).map(t => [t.name, ...new Set(Object.values(t.more[0]))]), [['default', 'denied'], ['update', 'granted']]))
-  heard = await during(yes, () => yes.click(`a[href^="/e/${show}"]`))
+  heard = await during(yes, () => goesTo(yes, show))
   check('an exhibition: they hear which one', [...same('they heard', lines(heard), SHOW), ...same('the exhibitions', showsIn(heard), [show]), ...same('the ids', idsOf(heard), [OURS.google, OURS.google_ads.split('/')[0], OURS.meta, OURS.tiktok].sort())])
   heard = await during(yes, () => yes.click('.store-side-book'))
   check('"book" is pressed: they hear that, and then the page is left', [...same('they heard', lines(heard), BOOK), ...same('the exhibitions', showsIn(heard), [show]), ...same('the page', await yes.where(), `/e/${show}/book`)])

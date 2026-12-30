@@ -43,7 +43,7 @@ function Loaded({ settings, owner, onSaved }: { settings: OrgSettings; owner: bo
           <Field label="company name" error={form.say('name')} hint="the name of the company that runs these exhibitions">
             <TextInput value={name} bad={!!form.err('name')} disabled={!owner} onChange={e => setName(e.target.value)} />
           </Field>
-          <Field label="support email" error={form.say('support_email')} hint="guests see it under the news box and in those emails. for real guests, news, waiting lists and ad trackers stay off until it is there.">
+          <Field label="support email" error={form.say('support_email')} hint="guests see it under the news box and in emails that ask for news. for real guests, news, waiting lists and ad trackers stay off until it is there.">
             <TextInput type="email" value={email} bad={!!form.err('support_email')} disabled={!owner} placeholder="help@example.com" onChange={e => setEmail(e.target.value)} />
           </Field>
         </div>

@@ -11,7 +11,7 @@ import {
 } from '../domain/admin'
 import { actorOf, audit } from '../domain/audit'
 import { checkPassword, createDevice, createStaff, SESSION_COOKIE } from '../domain/auth'
-import { dayView, runById } from '../domain/catalog'
+import { dayView, hallOf, runById } from '../domain/catalog'
 import { flushEmails, onlyOnce, queueEmail, REFUSED } from '../domain/emails'
 import { countedOrders, countedTickets, moveOrder, orderById, resendConfirmation } from '../domain/orders'
 import { lockRun } from '../domain/places'
@@ -258,8 +258,8 @@ type StaffRow = Omit<AdminStaff, 'created_at' | 'last_login_at' | 'you'> & { cre
 const staffView = (c: Ctx, s: StaffRow): AdminStaff => ({ ...s, created_at: iso(s.created_at)!, last_login_at: iso(s.last_login_at), you: s.id === c.staff?.id })
 
 // the key's hash is never read here: only the last four characters that were kept for recognising it
-const DEVICE = sql`select d.id, d.kind, d.name, d.token_hint as key_hint, d.run_id, e.name as run_name, d.active, d.last_seen_at, d.created_at
-  from devices d left join runs r on r.id = d.run_id and r.org_id = d.org_id left join exhibitions e on e.id = r.exhibition_id`
+const DEVICE = sql`select d.id, d.kind, d.name, d.token_hint as key_hint, d.run_id, e.name || ', ' || v.city as run_name, d.active, d.last_seen_at, d.created_at
+  from devices d left join runs r on r.id = d.run_id and r.org_id = d.org_id left join exhibitions e on e.id = r.exhibition_id left join venues v on v.id = r.venue_id`
 type DeviceRow = Omit<AdminDevice, 'created_at' | 'last_seen_at'> & { created_at: Date; last_seen_at: Date | null }
 const deviceView = (d: DeviceRow): AdminDevice => ({ ...d, created_at: iso(d.created_at)!, last_seen_at: iso(d.last_seen_at) })
 
@@ -563,7 +563,7 @@ export const adminRoutes: Route[] = [
     await c.db.tx(async tx => {
       await tx.run(sql`insert into promo_codes (id, org_id, run_id, code, label, kind, value, currency, max_uses, starts_at, ends_at, active)
         values (${id}, ${c.orgId}, ${b.scope === 'run' ? run.id : null}, ${b.code}, ${sql.json(b.label)}, ${b.kind}, ${b.value}, ${b.kind === 'amount' ? run.currency : null}, ${b.max_uses}, ${starts_at}, ${ends_at}, ${b.active})`)
-      await audit(tx, actorOf(c), 'promo.created', 'promo_code', id, { code: b.code, kind: b.kind, value: b.value, scope: b.scope, run: b.scope === 'run' ? run.slug : null })
+      await audit(tx, actorOf(c), 'promo.created', 'promo_code', id, { code: b.code, kind: b.kind, value: b.value, ...(b.kind === 'amount' ? { currency: run.currency } : {}), scope: b.scope, run: b.scope === 'run' ? run.slug : null })
     })
     return promoView((await promos(c, run.id, id))[0], run)
   }),
@@ -579,7 +579,9 @@ export const adminRoutes: Route[] = [
       await tx.run(sql`update promo_codes set run_id = ${b.scope === 'run' ? run.id : null}, code = ${b.code}, label = ${sql.json(b.label)}, kind = ${b.kind}, value = ${b.value},
         currency = ${b.kind === 'amount' ? run.currency : null}, max_uses = ${b.max_uses}, starts_at = ${starts_at}, ends_at = ${ends_at}, active = ${b.active}
         where org_id = ${c.orgId} and id = ${before.id}`)
-      await audit(tx, actorOf(c), 'promo.updated', 'promo_code', before.id, { code: b.code, ...changes(before as unknown as Record<string, unknown>, b) })
+      const changed = changes(before as unknown as Record<string, unknown>, b), amount = b.kind === 'amount' || before.kind === 'amount'
+      // a number alone does not say whether it is a percentage or money
+      await audit(tx, actorOf(c), 'promo.updated', 'promo_code', before.id, { code: b.code, ...(changed.value ? { kind: b.kind, ...(amount ? { currency: run.currency } : {}) } : {}), ...changed })
     })
     return promoView((await promos(c, run.id, before.id))[0], run)
   }),
@@ -609,10 +611,10 @@ export const adminRoutes: Route[] = [
     const run = await runById(c.db, c.orgId, c.params.id)
     await c.db.tx(async tx => {
       await lockRun(tx, { id: run.id, org_id: c.orgId })   // first of all: fever's number for this time is read next, and has to be the last one that was saved
-      const { booked } = await setCapacity(tx, run, b)
+      const { booked, hall } = await setCapacity(tx, run, b)
       const what = { run: run.slug, date: b.date, ...(b.kind === 'slot' ? { time: b.time } : { day_tickets: true }), booked }
       if (b.closed !== undefined) await audit(tx, actorOf(c), b.closed ? 'capacity.closed' : 'capacity.reopened', 'run', run.id, what)
-      if (b.capacity !== undefined) await audit(tx, actorOf(c), 'capacity.changed', 'run', run.id, { ...what, capacity: b.capacity ?? 'back to the run\'s own' })
+      if (b.capacity !== undefined && (b.capacity ?? hallOf(run, b.kind)) !== hall) await audit(tx, actorOf(c), 'capacity.changed', 'run', run.id, { ...what, capacity: b.capacity ?? 'back to the run\'s own' })
     })
     return capacityDay(c.db, run, b.date, c.now, c.config.practice)
   }),
@@ -750,12 +752,14 @@ export const adminRoutes: Route[] = [
     if (f.to) where.push(sql`a.at < ${zonedToUtc(addDays(f.to, 1), '00:00', tz)}`)
     const cond = sql.join(where, sql` and `)
     const total = (await c.db.one<{ n: number }>(sql`select count(*)::int as n from audit_log a where ${cond}`))?.n ?? 0
-    // the currency of an entry's amounts: the order's own, or that of the venue of the run it is about (each join finds one row at most)
-    const rows = await c.db.query<Parameters<typeof activityRow>[0]>(sql`select a.id, a.at, a.actor, a.staff_id, a.action, a.entity, a.entity_id, a.detail, coalesce(o.currency, v.currency) as currency
+    // the currency of an entry's amounts: the order's own, or that of the venue of the run whose prices it is about. And the name of that run, or of another the entry knows by its address (each join finds one row at most)
+    const rows = await c.db.query<Parameters<typeof activityRow>[0]>(sql`select a.id, a.at, a.actor, a.staff_id, a.action, a.entity, a.entity_id, a.detail,
+        coalesce(o.currency, case when a.entity in ('run', 'ticket_type', 'addon', 'programme', 'promo_code') then v.currency end) as currency, e.short || ', ' || v.city as run
       from audit_log a
       left join orders o on a.entity = 'order' and o.id = a.entity_id and o.org_id = a.org_id
-      left join runs r on r.org_id = a.org_id and ((a.entity = 'run' and r.id = a.entity_id) or (a.entity in ('ticket_type', 'addon', 'programme', 'promo_code') and r.slug = a.detail->>'run'))
+      left join runs r on r.org_id = a.org_id and ((a.entity = 'run' and r.id = a.entity_id) or (a.entity is distinct from 'run' and r.slug = a.detail->>'run'))
       left join venues v on v.id = r.venue_id and v.org_id = a.org_id
+      left join exhibitions e on e.id = r.exhibition_id and e.org_id = a.org_id
       where ${cond} order by a.at desc, a.ctid desc limit ${PER_PAGE} offset ${f.page * PER_PAGE}`)   // rows are only ever added, so among entries of one moment the later one is the one written later
     const [actors, actions] = await Promise.all([
       c.db.query<{ actor: string }>(sql`select distinct actor from audit_log where org_id = ${c.orgId} order by actor limit 300`),

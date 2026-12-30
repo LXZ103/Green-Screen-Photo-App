@@ -351,7 +351,7 @@ describe('finding orders', () => {
     const number = a.order.view.number
     const byNumber = await search(w, { q: number })
     expect(byNumber.orders).toHaveLength(1)
-    expect(byNumber.orders[0]).toMatchObject({ id: a.order.id, number, exact: true, status: 'paid', kind: 'tickets', channel: 'box_office', buyer_name: 'Example Guest', buyer_email: 'guest@example.com', visit_date: DAY, visit_time: '11:00', total: 4400, refunded: 0, tickets: 2, used: 0, run_id: w.runId, run_short: 'Test', currency: 'USD' })
+    expect(byNumber.orders[0]).toMatchObject({ id: a.order.id, number, exact: true, status: 'paid', kind: 'tickets', channel: 'box_office', buyer_name: 'Example Guest', buyer_email: 'guest@example.com', visit_date: DAY, visit_time: '11:00', total: 4400, refunded: 0, tickets: 2, used: 0, run_id: w.runId, run_short: 'Test · Testville', currency: 'USD' })
     expect(byNumber.more).toBe(false)
     expect(await ids({ q: ' ' + number.replace('-', '').toLowerCase() + ' ' })).toEqual([a.order.id])
     expect(await ids({ q: number.slice(0, 4) })).toContain(a.order.id)
@@ -725,9 +725,9 @@ describe("the day's totals", () => {
     expect(tender(t, 'card_terminal')).toMatchObject({ in: 1100, in_count: 1, refunds: 0, net: 1100 })
     expect(tender(t, 'practice')).toMatchObject({ in: 2420, in_count: 1, net: 2420 })
     expect(tender(t, 'voucher')).toMatchObject({ in: 2500, in_count: 1, net: 2500 })
-    expect(tender(t, 'comp')).toMatchObject({ in: 2200, in_count: 1, net: 2200 })
+    expect(tender(t, 'comp')).toEqual({ provider: 'comp', in: 0, in_count: 1, refunds: 0, refund_count: 0, net: 0, worth: 2200 })   // counted, and no money
     expect(tender(t, 'invoice')).toMatchObject({ in: 0, in_count: 0, refunds: 0, refund_count: 0, net: 0 })
-    expect(t).toMatchObject({ in: 15370, refunds: 2200, net: 13170 })
+    expect(t).toMatchObject({ in: 13170, refunds: 2200, net: 10970 })
     expect(t.money).toEqual({ in: 10670, refunds: 2200, net: 8470 })
     // every line adds up to the totals
     expect(t.tenders.reduce((n, x) => n + x.in, 0)).toBe(t.in)
@@ -735,7 +735,7 @@ describe("the day's totals", () => {
     expect(t.in - t.refunds).toBe(t.net)
     expect(t).toMatchObject({ orders: 6, tickets: 6, people: 5 })
     expect(t.ticket_types).toEqual([{ name: { en: 'Adult', es: 'Adult (es)' }, sold: 5, cancelled: 1 }, { name: { en: 'Child', es: 'Child (es)' }, sold: 1, cancelled: 0 }])
-    expect(t.channels).toEqual([{ channel: 'box_office', orders: 5, tickets: 5, value: 12950 }, { channel: 'online', orders: 1, tickets: 1, value: 2420 }])
+    expect(t.channels).toEqual([{ channel: 'box_office', orders: 5, tickets: 5, value: 10750 }, { channel: 'online', orders: 1, tickets: 1, value: 2420 }])
     expect(t.channels.reduce((n, x) => n + x.value, 0)).toBe(t.in)
     expect(t.addons).toEqual([{ name: { en: 'Audio guide', es: 'Audio guide (es)' }, qty: 1, value: 500 }])
     expect(t.vouchers_sold).toEqual({ count: 1, value: 2500 })

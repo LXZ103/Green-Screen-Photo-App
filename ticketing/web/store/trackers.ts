@@ -1,11 +1,11 @@
-import type { OrderView, PublicConfig, RunDetail } from '../../shared/api'
-import { AD_MARKS, type SaleFacts, type SaleTold, type TrackersToRun } from '../../shared/api-marketing'
+import type { OrderView, PublicConfig, RunCard } from '../../shared/api'
+import { AD_MARKS, TRACKER_MAKERS, type SaleFacts, type SaleTold, type TrackersToRun } from '../../shared/api-marketing'
 import { isOpenPage } from '../../shared/pages'
 import { api, qs } from '../lib/api'
 import { matchPath } from '../lib/router'
 import { bareAddress, loadAgain } from './arrival'
 
-// Google, Meta and TikTok. This is the only file that starts them, and it starts them once while a page loads, never later:
+// Google, Meta and TikTok. This is the only file that starts them, and it starts them once while a page loads, or when a city is chosen on the page of a show, never later:
 // only on the pages in shared/pages.ts, only after a yes, and only where nothing personal can be read. They are told which exhibition was opened, that
 // "book" was pressed, and each sale once. Never a name, an address, a phone number, a ticket code or the address of an order.
 
@@ -158,13 +158,16 @@ function startTiktok(code: string): void {
 
 /** what runs on this page, {} for nothing. Whoever has something to say waits for it: an exhibition can be there before the settings are */
 let begin: (ids: TrackersToRun) => void = () => undefined
-const running = new Promise<TrackersToRun>(done => { begin = done })
+let running = new Promise<TrackersToRun>(done => { begin = done })
 /** from the moment the server is asked for the ids, this page has to do with outsiders */
 let live = false
 
 /** called by the shell once, when the store's settings have arrived */
-export function startTrackers(config: PublicConfig): void { void start(config).then(begin, () => begin({})) }
-async function start(config: PublicConfig): Promise<TrackersToRun> {
+export function startTrackers(config: PublicConfig): void { settings = config; void start(config, about).then(begin, () => begin({})) }
+let settings: PublicConfig | null = null
+/** the exhibition whose rule counts for what runs here: the one this page was loaded for, or a city that was chosen on it since */
+let about = matchPath('/e/:slug', location.pathname)?.slug
+async function start(config: PublicConfig, show: string | undefined): Promise<TrackersToRun> {
   const { answer, signal } = config.privacy
   const stats = !!answer?.stats && config.privacy.stats && sale?.stats !== false
   const ads = !!answer?.ads && config.privacy.ads.length > 0 && sale?.ads !== false
@@ -181,7 +184,7 @@ async function start(config: PublicConfig): Promise<TrackersToRun> {
   if (odd || bareAddress() !== location.pathname + location.search) { loadAgain(); return {} }
 
   live = true
-  const ids = await idsFor(sale?.sale.show ?? matchPath('/e/:slug', location.pathname)?.slug, sale ? [1000, 3000, 10_000] : [])
+  const ids = await idsFor(sale?.sale.show ?? show, sale ? [1000, 3000, 10_000] : [])
   if (!ids) { live = false; return {} }
   const mine: TrackersToRun = { ...(stats && ids.google ? { google: ids.google } : {}), ...(ads ? { google_ads: ids.google_ads, meta: ids.meta, tiktok: ids.tiktok } : {}) }
   if (!mine.google_ads && !mine.meta && !mine.tiktok) {
@@ -266,16 +269,35 @@ function tell(ids: TrackersToRun, s: SaleFacts): void {
     }, { event_id: s.order })
   }
 }
-function step(ids: TrackersToRun, run: RunDetail, google: string, others: string): void {
+/** all that a tracker hears about a show */
+type Seen = Pick<RunCard, 'slug' | 'name'>
+const elsewhere = new Map<string, Promise<TrackersToRun>>()
+/** who may hear of a city that is chosen on this page */
+async function listening(slug: string): Promise<TrackersToRun> {
+  let asked = running, ids = await asked
+  while (asked !== running) ids = await (asked = running)   // another city was chosen in the meantime, and they start only once
+  if (slug === about) return ids
+  // nothing runs here, perhaps because one of the show's other cities does not allow it. From now on only the chosen one counts
+  if (!Object.values(ids).some(Boolean)) {
+    if (!settings) return ids
+    about = slug
+    return running = start(settings, slug).catch(() => ({}))
+  }
+  // whoever runs already hears of it only if they count there too
+  if (!elsewhere.has(slug)) elsewhere.set(slug, idsFor(slug, []).then(there => there ?? {}))
+  const there = await elsewhere.get(slug)!
+  return Object.fromEntries(TRACKER_MAKERS.filter(m => ids[m] && ids[m] === there[m]).map(m => [m, ids[m]]))
+}
+function step(ids: TrackersToRun, run: Seen, google: string, others: string): void {
   if (ids.google) { gtag('set', { page_title: document.title }); gtag('event', google, { send_to: ids.google, items: [{ item_id: run.slug, item_name: run.name }] }) }
   if (ids.meta) window.fbq?.('track', others, { content_type: 'product', content_ids: [run.slug] })
   if (ids.tiktok) window.ttq?.track(others, { content_type: 'product', contents: [{ content_id: run.slug, content_name: run.name }] })
 }
-/** an exhibition's page is shown. Called by that page once, when the exhibition is there */
-export const showSeen = (run: RunDetail): void => { void running.then(ids => step(ids, run, 'view_item', 'ViewContent')) }
+/** an exhibition's page is shown. Called by that page once for each city that is chosen on it, when it is there */
+export const showSeen = (run: Seen): void => { void listening(run.slug).then(ids => step(ids, run, 'view_item', 'ViewContent')) }
 /** "book" was pressed: a moment for the scripts to say so, then the page may go. No wait at all when nothing runs */
-export async function bookPressed(run: RunDetail): Promise<void> {
-  const ids = await Promise.race([running, wait(50).then((): TrackersToRun => ({}))])
+export async function bookPressed(run: Seen): Promise<void> {
+  const ids = await Promise.race([listening(run.slug), wait(50).then((): TrackersToRun => ({}))])
   if (!Object.values(ids).some(Boolean)) return
   step(ids, run, 'begin_checkout', 'InitiateCheckout')
   await wait(300)

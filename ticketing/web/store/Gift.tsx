@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { OrderView, RunCard, RunDetail } from '../../shared/api'
+import type { OrderView, RunCard, ShowCard } from '../../shared/api'
 import { api, ApiFailure } from '../lib/api'
 import { useAction, useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
@@ -7,21 +7,26 @@ import { Link, navigate } from '../lib/router'
 import { Button, Failed, Field, Note, TextArea, TextInput } from '../ui/kit'
 import { visit } from './arrival'
 import { loadGift, rememberGift, saveGift } from './cart'
+import { NotHere, saleStopped, useCity, useCityNames } from './Cities'
 import { BackLink, Cur, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, mixed, moveInGroup, Num, Picture, tint, Title, useConfig, useErrorText, useNoMail, useProblem, useTitle } from './parts'
 
 // Gift vouchers. Every exhibition has its own design; a voucher can be spent on any exhibition priced in the same currency.
 
 export function Gift() {
   const { t } = useI18n()
-  const errorText = useErrorText()
-  const runs = useLoad(() => api.get<RunCard[]>('/api/runs'), [])
+  const errorText = useErrorText(), names = useCityNames()
+  const shows = useLoad(() => api.get<ShowCard[]>('/api/shows'), [])
   const [code, setCode] = useState('')
   const [found, setFound] = useState<{ code: string; currency: string; balance: number } | null>(null)
   useTitle(t('nav.gift'))
   const check = useAction(async () => { setFound(null); setFound(await api.post<{ code: string; currency: string; balance: number }>('/api/vouchers/check', { code: code.trim().toUpperCase() })) })
-  if (runs.error && !runs.data) return <Failed error={new Error(errorText(runs.error))} retry={runs.reload} label={t('common.tryAgain')} />
-  if (!runs.data) return <Loading />
-  const list = runs.data.filter(r => r.gift && r.on_sale)
+  if (shows.error && !shows.data) return <Failed error={new Error(errorText(shows.error))} retry={shows.reload} label={t('common.tryAgain')} />
+  if (!shows.data) return <Loading />
+  // a voucher can be spent in every city with its currency, so a show is there once for each currency it sells in
+  const list = shows.data.flatMap(s => {
+    const on = s.cities.filter(c => c.gift && c.can_buy)
+    return [...new Set(on.map(c => c.currency))].map(currency => ({ show: s, currency, cities: on.filter(c => c.currency === currency) }))
+  })
   const letters = mixed(list)
   return (
     <div className="wrap store-section" style={{ paddingTop: 32 }}>
@@ -31,13 +36,13 @@ export function Gift() {
       </div>
       {list.length ? (
         <div className="store-grid gifts">
-          {list.map(r => (
-            <Link key={r.slug} to={`/e/${r.slug}/gift`} className="store-giftcard" style={tint(r.tint)}>
-              <Picture src={r.art.voucher} />
+          {list.map(({ show, currency, cities }) => (
+            <Link key={cities[0].slug} to={`/e/${cities[0].slug}/gift`} className="store-giftcard" style={tint(show.tint)}>
+              <Picture src={show.art.voucher} />
               <div className="store-giftcard-in">
-                <span className="eyebrow">{t('gift.voucher')}{letters ? ` · ${r.currency}` : ''}{r.is_example ? ` · ${t('run.example')}` : ''}</span>
-                <span className="store-giftcard-title">{r.short}</span>
-                <span className="muted small">{r.venue.city}</span>
+                <span className="eyebrow">{t('gift.voucher')}{letters ? ` · ${currency}` : ''}{show.is_example ? ` · ${t('run.example')}` : ''}</span>
+                <span className="store-giftcard-title">{show.short}</span>
+                <span className="muted small">{names(cities)}</span>
               </div>
             </Link>
           ))}
@@ -51,7 +56,7 @@ export function Gift() {
           <Button type="submit" busy={check.busy} disabled={code.trim().length < 4}>{t('gift.check')}</Button>
         </form>
         {check.error ? <p className="small store-bad">{errorText(check.error)}</p> : null}
-        {found ? <Balance voucher={found} runs={runs.data} /> : null}
+        {found ? <Balance voucher={found} runs={shows.data.flatMap(s => s.cities)} /> : null}
       </section>
     </div>
   )
@@ -68,14 +73,13 @@ export function GiftBuy({ slug }: { slug: string }) {
   const { t, tx, tl, money, locale, suggest } = useI18n()
   const { practice, mail } = useConfig(), noMail = useNoMail()
   const errorText = useErrorText()
-  const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
-  const run = load.data
+  const load = useCity(slug, 'gift'), run = load.run
   const [f, setF] = useState(() => loadGift(slug))
   useEffect(() => saveGift(slug, f), [slug, f])
   const amounts = run?.voucher?.amounts ?? []
   const amount = f.amount != null && amounts.includes(f.amount) ? f.amount : amounts[Math.min(1, amounts.length - 1)] ?? null
   const [problems, setProblems] = useState<Record<string, string | undefined>>({})
-  useTitle(run ? `${t('gift.voucher')} · ${run.short}` : undefined)
+  useTitle(run ? `${t('gift.voucher')} · ${run.short}` : load.error ? undefined : null)
   useEffect(() => { if (run) suggest(run.locale) }, [run, suggest])
 
   const buy = useAction(async () => {
@@ -94,19 +98,20 @@ export function GiftBuy({ slug }: { slug: string }) {
       rememberGift(slug, order.token)   // what is filled in stays until the voucher is paid for, for a guest who comes back
       navigate(`/o/${order.token}`)
     } catch (e) {
-      if (e instanceof ApiFailure && ['amount', 'no_vouchers'].includes(e.code)) load.reload()   // the amounts have changed since the page was opened
+      if (e instanceof ApiFailure && (['amount', 'no_vouchers'].includes(e.code) || saleStopped(e))) load.reload()   // something has changed since the page was opened
       if (e instanceof ApiFailure && e.fields) setProblems({ recipient_name: fieldProblem(e.fields, 'recipient_name', t), recipient_email: fieldProblem(e.fields, 'recipient_email', t), name: fieldProblem(e.fields, 'name', t), email: fieldProblem(e.fields, 'email', t) })
       throw e
     }
   })
   useProblem(buy.error)
 
-  if (load.error && !run) {
+  if (load.error && (!run || load.error.status === 404)) {
     if (load.error.status === 404) return <Message icon="search" title={t('missing.exhibition')}><Link to="/gift" className="btn">{t('nav.gift')}</Link></Message>
     return <Failed error={new Error(errorText(load.error))} retry={load.reload} label={t('common.tryAgain')} />
   }
   if (!run) return <Loading />
-  if (!run.voucher || !run.on_sale) return <Message icon="gift" title={t('gift.noneHere')}><Link to="/gift" className="btn">{t('gift.others')}</Link></Message>
+  if (!run.can_buy) return <NotHere run={run} several={load.several} />
+  if (!run.voucher) return <Message icon="gift" title={t('gift.noneHere')}><Link to="/gift" className="btn">{t('gift.others')}</Link></Message>
   const m = (a: number) => money(a, run.currency, run.venue.country)
   /** practice mode writes to nobody but the buyer */
   const kept = practice && !(mail && isEmail(f.email) && f.recipient_email.trim().toLowerCase() === f.email.trim().toLowerCase())

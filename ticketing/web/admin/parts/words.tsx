@@ -22,7 +22,7 @@ export const at = (iso: string, timezone: string): string => moment(iso, timezon
 export const hereZone: string = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } })()
 /** an exact moment, on the reader's own clock */
 export const atHere = (iso: string): string => moment(iso, hereZone, 'en')
-export const cityOf = (timezone: string): string => (timezone.split('/').pop() ?? timezone).replace(/_/g, ' ')
+export { cityOf } from '../../../shared/format'
 
 /** "3 minutes ago", "2 days ago": for when something was last seen */
 export function ago(iso: string | null): string {
@@ -57,7 +57,7 @@ export const CHANNEL: Record<OrderChannel, string> = { online: 'online', box_off
 export const ROLE: Record<Role, { label: string; can: string }> = {
   owner: { label: 'owner', can: 'everything, including staff accounts and settings' },
   manager: { label: 'manager', can: 'the back office: set up, orders, refunds, devices' },
-  box_office: { label: 'box office', can: 'sells tickets and looks up orders at the counter' },
+  box_office: { label: 'box office', can: 'sells at the counter, looks up and moves orders, scans at the door, sees the day\'s totals' },
   door: { label: 'door', can: 'scans tickets at the door' },
 }
 export const ADDON_KIND: Record<AddonKind, string> = { photo_package: 'photo package', audio_guide: 'audio guide', souvenir: 'souvenir', parking: 'parking', experience: 'experience', other: 'something else' }
@@ -92,8 +92,8 @@ export function entryTimes(hours: [string, string][], slotMinutes: number, lastE
 export const hoursText = (hours: [string, string][]): string => (hours.length ? hours.map(([a, b]) => `${time(a)} to ${time(b)}`).join(', ') : 'closed')
 
 /** today's date somewhere, as 2027-01-15 */
-export function todayIn(timezone: string): string {
-  try { return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) } catch { return new Date().toISOString().slice(0, 10) }
+export function todayIn(timezone: string, now = new Date()): string {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now) } catch { return now.toISOString().slice(0, 10) }
 }
 export function addDays(date: string, n: number): string {
   const [y, m, d] = date.split('-').map(Number)

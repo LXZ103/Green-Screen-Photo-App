@@ -20,6 +20,9 @@ const mailed = (order: AdminOrder, mail: boolean): string => {
   return !m ? '' : now === 'sent' ? `sent to ${m.to_email}` : `email to ${m.to_email}: ${now}`
 }
 
+/** given away: nobody paid, so no money goes back. Free of charge is never mixed with another way of paying */
+export const wasFree = (order: AdminOrder): boolean => order.payments.some(p => p.provider === 'comp' && p.kind === 'charge')
+
 /** a value that only changes once it has stopped changing for a moment */
 function useSettled<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value)
@@ -132,6 +135,9 @@ export function RefundDialog({ order, mail, open, onClose, onDone }: Props) {
   useEffect(() => { if (open) { setMode('full'); setPicked([]); setAmount(''); setReason(''); form.clear() } }, [open])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const fmt = (n: number) => money(n, order.currency, order.run.country)
+  const free = wasFree(order)
+  /** what is done where no money goes back */
+  const cancels = (r: RefundPreview) => (r.tickets_cancelled ? plural(r.tickets_cancelled, 'ticket') : order.kind === 'voucher' ? 'the voucher' : 'the order')
   // what the choices so far ask for, or why they ask for nothing yet
   const typing: Errors = {}
   let typed = mode === 'amount' && amount.trim() ? moneyFrom(amount, order.currency, 'amount', typing, { min: 1 }) : null
@@ -148,7 +154,7 @@ export function RefundDialog({ order, mail, open, onClose, onDone }: Props) {
     try {
       const done = await once(key => api.post<RefundDone>(`/api/admin/orders/${order.id}/refund`, { ...ask, reason: reason.trim(), expect: current.amount, key }))
       onDone(done.order)
-      toast(done.refund.amount > 0 ? `${fmt(done.refund.amount)} given back` : `${plural(done.refund.tickets_cancelled, 'ticket')} cancelled`)
+      toast(done.refund.amount > 0 && !free ? `${fmt(done.refund.amount)} given back` : `${cancels(done.refund)} cancelled`)
       onClose()
     } catch (e) {
       // the one before was made, only its answer got lost: away with the dialog, so that the order can be looked at again
@@ -162,8 +168,8 @@ export function RefundDialog({ order, mail, open, onClose, onDone }: Props) {
     <Dialog open={open} onClose={onClose} title="refund" wide>
       <div className="row wrapping between">
         <Segmented<Mode> label="what to refund" value={mode} onChange={setMode}
-          options={[{ value: 'full', label: order.refunded ? 'everything left' : 'everything' }, ...(live.length > 1 ? [{ value: 'tickets' as const, label: 'chosen tickets' }] : []), ...(order.refundable > 0 ? [{ value: 'amount' as const, label: 'an amount' }] : [])]} />
-        <span className="muted small num">paid {fmt(order.paid)}{order.refunded ? ` · ${fmt(order.refunded)} already given back` : ''}</span>
+          options={[{ value: 'full', label: order.refunded ? 'everything left' : 'everything' }, ...(live.length > 1 ? [{ value: 'tickets' as const, label: 'chosen tickets' }] : []), ...(order.refundable > 0 && !free ? [{ value: 'amount' as const, label: 'an amount' }] : [])]} />
+        <span className="muted small num">{free ? 'given free of charge' : `paid ${fmt(order.paid)}${order.refunded ? ` · ${fmt(order.refunded)} already given back` : ''}`}</span>
       </div>
 
       {mode === 'tickets' ? (
@@ -174,7 +180,7 @@ export function RefundDialog({ order, mail, open, onClose, onDone }: Props) {
               <span className="grow"><span className="strong">{t.label.en}{t.admits > 1 ? ` · admits ${t.admits}` : ''}</span><span className="mono faint tiny">{t.code}</span></span>
             </label>
           ))}
-          <span className="bo-help">each ticket gives back its share of what was paid, with its share of fees, tax and any discount.</span>
+          {free ? null : <span className="bo-help">each ticket gives back its share of what was paid, with its share of fees, tax and any discount.</span>}
         </div>
       ) : mode === 'amount' ? (
         <MoneyField label="amount to give back" currency={order.currency} value={amount} onChange={setAmount} error={typing.amount}
@@ -188,12 +194,12 @@ export function RefundDialog({ order, mail, open, onClose, onDone }: Props) {
           : (
             <>
               <span className="eyebrow">goes back to the guest</span>
-              <span className="amount num">{fmt(current.amount)}</span>
+              <span className="amount num">{free ? 'nothing' : fmt(current.amount)}</span>
               <ul>
-                {current.back_to.map((b, i) => <li key={i} className="num">{fmt(b.amount)} to {provider(b.provider)}{b.reference && b.provider === 'voucher' ? <> <span className="mono">{b.reference}</span></> : null}</li>)}
-                <li>{current.tickets_cancelled ? `${plural(current.tickets_cancelled, 'ticket')} cancelled${current.places_freed ? `, and ${plural(current.places_freed, 'place')} go${current.places_freed === 1 ? 'es' : ''} back on sale` : ''}` : 'no ticket is cancelled: every ticket stays valid'}</li>
+                {free ? <li>nobody paid for this order: it was given free of charge</li> : current.back_to.map((b, i) => <li key={i} className="num">{fmt(b.amount)} to {provider(b.provider)}{b.reference && b.provider === 'voucher' ? <> <span className="mono">{b.reference}</span></> : null}</li>)}
+                {order.tickets.length ? <li>{current.tickets_cancelled ? `${plural(current.tickets_cancelled, 'ticket')} cancelled${current.places_freed ? `, and ${plural(current.places_freed, 'place')} go${current.places_freed === 1 ? 'es' : ''} back on sale` : ''}` : 'no ticket is cancelled: every ticket stays valid'}</li> : null}
                 {current.packages_cancelled ? <li>{plural(current.packages_cancelled, 'photo package')} cancelled</li> : null}
-                <li className="num">{current.closes_order ? 'the order is then closed as refunded' : `the order stays open${current.left_after > 0 ? `, with ${fmt(current.left_after)} that could still be refunded` : ''}`}</li>
+                <li className="num">{current.closes_order ? 'the order is then closed as refunded' : `the order stays open${current.left_after > 0 && !free ? `, with ${fmt(current.left_after)} that could still be refunded` : ''}`}</li>
                 {order.buyer.email ? <li>{mail ? 'the guest gets an email saying so' : 'emails are kept, not sent: tell the guest yourself'}</li> : null}
               </ul>
             </>
@@ -206,7 +212,7 @@ export function RefundDialog({ order, mail, open, onClose, onDone }: Props) {
       <div className="bo-dialog-foot">
         <Says form={form} />
         <Button variant="ghost" onClick={onClose}>cancel</Button>
-        <MainButton onClick={refund} busy={form.busy} disabled={!current || (current.amount <= 0 && !current.tickets_cancelled)}>{!current ? 'refund' : current.amount > 0 ? <span className="num">refund {fmt(current.amount)}</span> : `cancel ${plural(current.tickets_cancelled, 'ticket')}`}</MainButton>
+        <MainButton onClick={refund} busy={form.busy} disabled={!current || (current.amount <= 0 && !current.tickets_cancelled)}>{!current ? 'refund' : current.amount > 0 && !free ? <span className="num">refund {fmt(current.amount)}</span> : `cancel ${cancels(current)}`}</MainButton>
       </div>
     </Dialog>
   )

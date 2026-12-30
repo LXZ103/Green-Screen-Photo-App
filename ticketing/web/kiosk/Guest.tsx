@@ -197,6 +197,8 @@ function Visit({ run, day, rules, practice, skew, paused, reopens, check, refres
         },
         e => {
           if (dropped) return
+          // the sale was stopped while somebody stands here: nobody chooses extras and types an address for nothing
+          if (e instanceof ApiFailure && e.code === 'not_on_sale') return backToWhen('pay.changed')
           setUnpriced(askingKey)
           setProblem(e instanceof ApiFailure && e.status === 429 ? 'err.slow' : e instanceof ApiFailure && e.status === 0 ? 'err.offline' : null)
         },

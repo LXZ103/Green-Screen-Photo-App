@@ -13,8 +13,10 @@ import { staffWithExamplePassword } from './domain/auth'
 import { keepSending } from './domain/emails'
 import { latestFever } from './domain/fever-feed'
 import { sweepMarketing } from './domain/marketing'
+import { knowPictures, previewAt, previewFor, tidied } from './domain/preview'
 import { forgetAddresses } from './domain/ratelimit'
 import { openDb, sql } from './db/index'
+import { SHOP, withPreview } from './lib/head'
 import { pageHeaders } from './lib/headers'
 import { decoded, errorResponse, forLog, HttpError } from './lib/http'
 import { sendResponse, toRequest } from './lib/nodehttp'
@@ -86,6 +88,8 @@ async function main(): Promise<void> {
   const db = await openDb({ url: config.databaseUrl, dataDir: resolve(config.dataDir) })
   const app = createApp(db, config)
   const dist = resolve('dist')
+  // (while developing the pictures are still where they were made)
+  knowPictures(path => [dist, ...(developing ? [resolve('public')] : [])].some(folder => fileAt(folder, path)))
   const servers: Server[] = []
   const answering = new Set<ServerResponse>()
   let stopping = 0
@@ -93,12 +97,17 @@ async function main(): Promise<void> {
   /** what ends the work that goes on beside the requests: emails, fever's sales, the daily clean-up */
   let ends: (() => Promise<void>)[] = []
 
-  const page = async (path: string, res: ServerResponse): Promise<void> => {
+  /** the address of this site as the visitor asked for it, unless it is set. One that nobody can read is no reason to keep a page back: it then goes without its picture */
+  const siteOf = async (req: IncomingMessage): Promise<string> =>
+    config.publicUrl || (/^(GET|HEAD)$/.test(req.method!) ? toRequest(req, config.proxies).then(r => new URL(r.request.url).origin, () => '') : '')
+  const page = async (path: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    for (const [k, v] of Object.entries(pageHeaders(path, config.adTrackers))) res.setHeader(k, v)
+    const clean = tidied(req.url!)
+    if (clean) return void res.writeHead(302, { location: clean, 'cache-control': 'no-store' }).end()
     const own = FILES.test(path)
     const file = fileAt(dist, path) ?? (own ? null : fileAt(dist, 'index.html'))   // every other address is a page of the app
     // opened before anything is promised: while "npm run build" runs, the old files are gone and the new ones not there yet
     const opened = file ? await open(file).catch(() => null) : null
-    for (const [k, v] of Object.entries(pageHeaders(path, config.adTrackers))) res.setHeader(k, v)
     if (!file || !opened) {
       res.writeHead(own ? 404 : 503, { 'content-type': TYPES['.txt'], 'cache-control': 'no-store', ...(own ? {} : { 'retry-after': '2' }) })
       res.end(own ? 'there is no such file' : 'try again in a moment. (If it stays like this, the web app is not built: run "npm run build", or use "npm run dev".)')
@@ -107,7 +116,10 @@ async function main(): Promise<void> {
     const ext = extname(file)
     res.setHeader('content-type', TYPES[ext] || 'application/octet-stream')
     res.setHeader('cache-control', path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : ext === '.html' ? 'no-cache' : 'public, max-age=3600')
-    await handOut(opened, res)
+    if (ext !== '.html') return await handOut(opened, res)
+    const html = await opened.readFile('utf8').finally(() => opened.close())
+    const preview = await previewFor(path, async slug => previewAt(db, await app.ready(), slug, new Date()))
+    res.end(withPreview(html, preview ?? SHOP, await siteOf(req)))
   }
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     answering.add(res)
@@ -115,7 +127,7 @@ async function main(): Promise<void> {
     if (stopping) res.setHeader('connection', 'close')
     try {
       const path = (req.url || '/').split('?')[0]
-      if (!path.startsWith('/api/') && !/^\/go\//i.test(path)) return await page(path, res)
+      if (!path.startsWith('/api/') && !/^\/go\//i.test(path)) return await page(path, req, res)
       const { request, ip, local } = await toRequest(req, config.proxies)
       await sendResponse(res, await app.fetch(request, { ip, local }))
     } catch (e) {

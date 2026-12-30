@@ -26,6 +26,7 @@ import {
 } from '../web/admin/marketing/fever-file'
 import { ToastHost } from '../web/ui/kit'
 import { seedOne } from '../server/db/seed/index'
+import { bookingMoney, moneyOrder } from '../server/domain/fever-money'
 import { FIXTURE, makeWorld, type World } from './helpers'
 
 beforeAll(() => { Reflect.deleteProperty(globalThis, 'window') })   // the database in here would take us for a browser
@@ -316,13 +317,13 @@ describe('from rows to orders', () => {
         { ref: '2', name: 'Child', kind: 'ticket', free: false, qty: 1, price: 1600, discount: 0, fee: 200, visit_date: '2027-03-28', visit_time: '14:00', state: 'valid', door_code: null },
       ],
     })
-    expect([r.orders[1].tickets[0].state, r.orders[1].tickets[0].visit_time, r.sums]).toEqual(['used', null, [{ currency: 'USD', orders: 2, tickets: 4, paid: 11200, fee: 1250, back: 0 }]])
+    expect([r.orders[1].tickets[0].state, r.orders[1].tickets[0].visit_time, r.sums]).toEqual(['used', null, [{ currency: 'USD', orders: 2, tickets: 4, paid: 11200, fee: 1250, back: 0, back_fee: 0 }]])
   })
 
   it('takes a file with one row for each order just the same, and one that says the day only once', () => {
     const one = read(csv('Order,Date,Event,Tickets,Amount paid', '7001,2027-03-01,Titanic,3,96.00', '7002,2027-03-02,Titanic,1,32.00'))
     expect(one.orders.map(o => [o.ref, o.paid, o.tickets.map(t => [t.name, t.qty, t.price, t.fee])])).toEqual([['7001', 9600, [['ticket', 3, null, null]]], ['7002', 3200, [['ticket', 1, null, null]]]])
-    expect(one.sums).toEqual([{ currency: 'USD', orders: 2, tickets: 4, paid: 12800, fee: 0, back: 0 }])
+    expect(one.sums).toEqual([{ currency: 'USD', orders: 2, tickets: 4, paid: 12800, fee: 0, back: 0, back_fee: 0 }])
     const blank = read(csv('Order,Date,Event,Type,Price', '7001,2027-03-01,Titanic,adult,32.00', '7001,,,child,16.00', '7002,2027-03-02,Titanic,adult,32.00'))
     expect([blank.left_out, blank.orders.map(o => [o.show.ref, o.sold_at.slice(0, 10), o.tickets.length])]).toEqual([[], [['n:titanic', '2027-03-01', 2], ['n:titanic', '2027-03-02', 1]]])
   })
@@ -352,7 +353,7 @@ describe('from rows to orders', () => {
   it('takes a row that is called fever\'s fee for the fee, and for no ticket', () => {
     const r = read(csv('Order,Date,Ticket type,Price', '1,2027-03-01,adult,32.00', '1,2027-03-01,Booking fee,3.50', '2,2027-03-01,adult,32.00', '2,2027-03-01,Gastos de gestión,3.50', '3,2027-03-01,Service fee,3.50', '4,2027-03-01,Entry fee,12.00'))
     expect([r.orders.map(o => o.tickets.map(x => [x.kind, x.price, x.fee])), reasons(r), r.sums]).toEqual([
-      [[['ticket', 3200, null], ['fee', 0, 350]], [['ticket', 3200, null], ['fee', 0, 350]], [['ticket', 1200, null]]], ['6: there is no ticket in it'], [{ currency: 'USD', orders: 3, tickets: 3, paid: 7600, fee: 700, back: 0 }],
+      [[['ticket', 3200, null], ['fee', 0, 350]], [['ticket', 3200, null], ['fee', 0, 350]], [['ticket', 1200, null]]], ['6: there is no ticket in it'], [{ currency: 'USD', orders: 3, tickets: 3, paid: 7600, fee: 700, back: 0, back_fee: 0 }],
     ])
   })
 
@@ -619,6 +620,21 @@ describe('money that went back', () => {
     expect(back(r)).toEqual([[[{ at: '2027-03-05T18:00:00.000Z', amount: 3550 }], ['cancelled']], [[{ at: null, amount: 2700 }], ['cancelled']], [[{ at: '2027-03-06T18:00:00.000Z', amount: 1000 }], ['valid']], [[{ at: null, amount: 3200 }], ['cancelled']], [[], ['valid']], [[{ at: null, amount: 1000 }], ['valid']]])
   })
 
+  it('can hold fever\'s fee or not, and the sums of the file say how much of it is in there: the rest is what the report shows', () => {
+    const sums = (header: string, rows: string[], said: Partial<Said> = { holds: HOLDS.none, price_is: 'each', each: { fee: 'each', discount: 'each' } }): string => {
+      const r = read(csv(header, ...rows as [string, ...string[]]), said), [s] = r.sums, report = r.orders.flatMap(o => bookingMoney([moneyOrder({ id: o.ref, ref: o.ref, parent_ref: null, day: 0, paid: o.paid, back: o.paid_back.map(b => ({ day: 1, amount: b.amount })) }, o.tickets)]).back)
+      expect([r.open, s.back - s.back_fee]).toEqual([[], report.reduce((n, b) => n + b.amount, 0)])
+      return `${s.back} ${s.back_fee}`
+    }
+    const HEAD = 'Order,Date,Type,Quantity,Price,Fee,Status,Refund amount', all = '1,2027-03-01,adult,1,32.00,3.20,refunded,35.20', kept = '2,2027-03-01,adult,1,32.00,3.20,refunded,32.00', word = '3,2027-03-01,adult,1,32.00,3.20,refunded,', favour = '4,2027-03-01,adult,1,32.00,3.20,active,5.00'
+    expect([[all], [kept], [word], [favour], [all, kept, word, favour]].map(rows => sums(HEAD, rows))).toEqual(['3520 320', '3200 0', '3200 0', '500 0', '10420 320'])
+    // two of three tickets, a part of the fee, a file with one amount for the whole order, and a fee in a row of its own
+    expect(sums(HEAD, ['1,2027-03-01,adult,2,32.00,3.20,refunded,70.40', '1,2027-03-01,child,1,16.00,1.60,active,'])).toBe('7040 640')
+    expect(sums(HEAD, ['1,2027-03-01,adult,1,32.00,3.20,refunded,33.00'])).toBe('3300 100')
+    expect(sums('Order,Date,Type,Order total,Fee,Status,Refund amount', ['1,2027-03-01,adult,64.00,3.20,refunded,32.00', '1,2027-03-01,adult,64.00,3.20,active,'], { whole: 'Order total', holds: HOLDS.fee })).toBe('3200 320')
+    expect(sums('Order,Date,Type,Price,Status,Refund amount', ['1,2027-03-01,adult,32.00,refunded,32.00', '1,2027-03-01,Booking fee,3.50,refunded,3.50'])).toBe('3550 350')
+  })
+
   it('counts once when it stands in every row of an order', () => {
     const r = read(csv('Order,Date,Type,Price,Refund amount', '1,2027-03-01,adult,32.00,48.00', '1,2027-03-01,child,16.00,48.00', '2,2027-03-01,adult,32.00,30.00', '2,2027-03-01,child,16.00,30.00', '3,2027-03-01,adult,32.00,32.00', '3,2027-03-01,child,16.00,16.00', '4,2027-03-01,adult,32.00,10.00', '4,2027-03-01,child,16.00,10.00'))
     // ten back for each of two tickets are twenty: both together are less than was paid
@@ -841,12 +857,12 @@ describe('how the fever page says when', () => {
   it('and how new the figures are, whatever has happened', () => {
     // noon, so that the reader's own zone does not change the day
     const now = new Date('2027-03-10T12:00:00Z'), quiet = { busy: false, words: '' }, says = (p: Partial<FeverPage>, latest = quiet) => { const s = standsAt({ ...EMPTY, ...p }, latest, now); return [s.head, s.sub, ...s.notes.map(n => `${n.tone ?? ''}: ${n.text}`)] }
-    const clock = (iso: string) => whenSaid(iso, now), file = { has_any: true, newest: '2027-03-09T18:40:00Z', got: '2027-03-09T18:45:00Z', files: [FILE] }
+    const clock = (iso: string) => whenSaid(iso, now), head = (iso: string) => `fever's sales up to ${clock(iso)} (your clock).`, file = { has_any: true, newest: '2027-03-09T18:40:00Z', got: '2027-03-09T18:45:00Z', files: [FILE] }
     expect(says({})).toEqual(['no fever sales here yet.', 'download the list of orders from fever\'s partner site, then load it here.'])
-    expect(says(file)).toEqual([`fever's sales up to ${clock(file.newest)}.`, `Alma loaded Orders March.csv ${whenSaid(FILE.at, now, ' at ')}: 12 new orders, 1 changed.`])
+    expect(says(file)).toEqual([head(file.newest), `Alma loaded Orders March.csv ${whenSaid(FILE.at, now, ' at ')}: 12 new orders, 1 changed.`])
     // a list that has only days said nothing about a time, and noon is none that anybody told us. Once fever has answered itself, its moment counts
     const days = { ...file, newest: '2027-03-08T17:00:00Z', newest_day: '2027-03-08' }
-    expect([says(days)[0], says({ ...days, newest_day: '2027-03-09' })[0], says({ ...days, feed: true, feed_state: STATE })[0]]).toEqual(['fever\'s sales up to 8 march.', 'fever\'s sales up to yesterday.', `fever's sales up to ${clock(STATE.ok_at!)}.`])
+    expect([says(days)[0], says({ ...days, newest_day: '2027-03-09' })[0], says({ ...days, feed: true, feed_state: STATE })[0]]).toEqual(['fever\'s sales up to 8 march.', 'fever\'s sales up to yesterday.', head(STATE.ok_at!)])
     // nine days later the figures are old. Invented ones never are, and eight days are not nine
     expect(says({ ...file, got: '2027-03-01T10:00:00Z' })[2]).toBe('warn: these figures are 9 days old. load a newer file.')
     expect([says({ ...file, got: '2027-03-03T10:00:00Z' })[2], says({ ...file, got: '2027-03-01T10:00:00Z', files: [{ ...FILE, by: null, is_example: true }] })]).toEqual([undefined, [says(file)[0], `Orders March.csv was loaded ${whenSaid(FILE.at, now, ' at ')}: 12 new orders, 1 changed.`]])
@@ -854,14 +870,14 @@ describe('how the fever page says when', () => {
     expect(says({ feed: true, feed_state: { ...STATE, first_day: null, ok_at: null } })).toEqual(['no fever sales here yet.', null])
     // fever's own answer holds everything up to that moment, also when the last sale was days before. Newer figures out of a file go further
     const feed = { ...file, feed: true, feed_state: STATE, shows: [SHOW], newest: '2027-03-09T20:00:00Z' }, ASKS = 'we ask fever once a day, and each time you open this page.'
-    expect(says(feed)).toEqual([`fever's sales up to ${clock(STATE.ok_at!)}.`, ASKS])
-    expect(says({ ...feed, newest: '2027-03-10T09:00:00Z' })[0]).toBe(`fever's sales up to ${clock('2027-03-10T09:00:00Z')}.`)
+    expect(says(feed)).toEqual([head(STATE.ok_at!), ASKS])
+    expect(says({ ...feed, newest: '2027-03-10T09:00:00Z' })[0]).toBe(head('2027-03-10T09:00:00Z'))
     expect(says({ ...feed, newest: '2027-03-07T10:00:00Z' })[2]).toBe('warn: fever answered, but its newest sale is from 7 march. ask fever if something is wrong.')
     // an exhibition that is over sells nothing any more, and that is nothing to wonder about
     expect(says({ ...feed, newest: '2027-03-07T10:00:00Z', runs: RUNS.map(r => ({ ...r, ended: true })) })[2]).toBeUndefined()
     expect(says({ ...feed, newest: null, has_any: false })[2]).toBe('warn: fever answered, but it has no order since 1 january. ask your contact at fever whether our login may see all your events.')
     // while it is being asked, only that. What was wrong the last time is not said again
-    expect(says({ ...feed, feed_state: { ...STATE, error: 'no_answer' } }, { busy: true, words: 'page 3 of 8…' })).toEqual([`fever's sales up to ${clock(STATE.ok_at!)}.`, ASKS, ': page 3 of 8…'])
+    expect(says({ ...feed, feed_state: { ...STATE, error: 'no_answer' } }, { busy: true, words: 'page 3 of 8…' })).toEqual([head(STATE.ok_at!), ASKS, ': page 3 of 8…'])
     const wrong = (error: NonNullable<FeverPage['feed_state']>['error']) => says({ ...feed, feed_state: { ...STATE, error } }).slice(2)
     expect([wrong('login'), wrong('no_access'), wrong('our_mistake'), wrong('no_answer'), wrong('too_many')]).toEqual([
       ['bad: fever did not accept our name and password. ask the person who runs this site to check them.'], ['bad: fever does not let us see the orders yet. ask your contact at fever.'],
@@ -993,6 +1009,9 @@ describe('the page that loads a file', () => {
     expect([outcomeWords({ ...r, orders: [], left_out: [] }, NONE)[0], outcomeWords({ ...r, orders: [] }, NONE)[0]]).toEqual(['nothing in this file is for one of your exhibitions.', 'there is no order in this file that could be loaded.'])
     const said = check(draw(h(Outcome, { reading: r, sum, column: 'Order ID' })), 0)
     expect(said).toMatch(/in this file sold 1 march 2027 to 4 march 2027 orders 2 tickets 3 paid for them \$96 fever's fee \$9\.60 paid back \$0 compare this with fever's own report for the same days\./)
+    // the report counts no fee of fever's, so here it says how much of the money was that, when there was any
+    const back = (back: number, back_fee: number) => check(draw(h(Outcome, { reading: { ...r, sums: r.sums.map(s => ({ ...s, back, back_fee })) }, sum, column: 'Order ID' })), 0)
+    expect([back(3520, 320), back(3200, 0)]).toEqual([expect.stringContaining('paid back $35.20, with fever\'s fee of $3.20 compare'), expect.stringContaining('paid back $32 compare')])
     expect(said).toMatch(/row by row row 3: nobody has said what its state means$/)
     // a long list is cut, and can be opened
     const many = check(draw(h(Outcome, { reading: { ...r, left_out: Array.from({ length: 12 }, (_, i) => ({ row: i + 2, reason: `reason ${i}` })) }, sum, column: 'Order ID' })), 0)
@@ -1001,7 +1020,7 @@ describe('the page that loads a file', () => {
 
   it('ends with how far the figures go now, and says when something is still to sort out', () => {
     const done = (page: Partial<FeverPage> | null) => check(draw(h(Done, { done: { sum: { ...NONE, orders: 12, fresh: 1, changed: 2, same: 9 }, page: page && { ...EMPTY, newest: '2027-03-09T12:00:00Z', ...page }, left_out: 3 }, again() {} })))
-    expect(done({ shows: [SHOW] })).toMatch(/^4\. done done\. fever's sales are in up to 9 march( 2027)?, \d\d:\d\d\. 1 new order, 2 changed, 3 left out\. see where sales came from to the fever page load one more$/)
+    expect(done({ shows: [SHOW] })).toMatch(/^4\. done done\. fever's sales are in up to 9 march( 2027)?, \d\d:\d\d \(your clock\)\. 1 new order, 2 changed, 3 left out\. see where sales came from to the fever page load one more$/)
     // when the page cannot be read just now, the sales are in all the same
     expect(done(null)).toMatch(/^4\. done done\. fever's sales are in\. 1 new order/)
     const SORT = 'something is still to sort out on the fever page.'
@@ -1273,7 +1292,7 @@ describe('one list after another', () => {
     await load('days.csv', ['Order,Date,Event,Ticket type,Price', '1,2026-12-14,Other Show,Adult,20.00', '2,2026-12-15,Other Show,Adult,20.00'])
     expect(await pages()).toEqual(['2026-12-15', 'fever\'s sales up to 15 december 2026.', expect.stringMatching(/^done\. fever's sales are in up to 15 december( 2026)?\. 0 new orders$/)])
     await load('times.csv', ['Order,Date,Event,Ticket type,Price', '3,2026-12-16 09:20,Other Show,Adult,20.00'], { said: { zone: 'venue' } })
-    expect(await pages()).toEqual([null, expect.stringMatching(/up to 1[67] december 2026, \d\d:20\.$/), expect.stringMatching(/up to 1[67] december( 2026)?, \d\d:20\. 0 new orders$/)])
+    expect(await pages()).toEqual([null, expect.stringMatching(/up to 1[67] december 2026, \d\d:20 \(your clock\)\.$/), expect.stringMatching(/up to 1[67] december( 2026)?, \d\d:20 \(your clock\)\. 0 new orders$/)])
   })
 
   it('says everything there is to look at above the button, and nothing in words that staff do not know', () => {

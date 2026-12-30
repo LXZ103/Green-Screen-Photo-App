@@ -148,7 +148,7 @@ function RunCard({ run: r }: { run: TodayRun }) {
         <div><span className="n">{open ? r.left : '—'}</span><span className="l">places left today</span></div>
         <div><span className="n keep" title={fmt(r.taken)}>{fmt(r.taken)}</span><span className="l">taken today</span></div>
       </div>
-      <FeverLine runId={r.id} />
+      <FeverLine runId={r.id} zone={r.timezone} />
       <div className="stack" style={{ gap: 8 }}>
         <span className="tiny faint">people booked, the next seven days</span>
         <ol className="bo-week">

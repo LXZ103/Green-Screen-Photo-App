@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { QrTile } from '../theme/Qr'
 import OnScreenKeyboard from './OnScreenKeyboard'
+import { emailNote } from './flow'
 import type { Cfg } from './types'
 
 export type Reservation = { shareId: string; guestUrl: string }
@@ -17,6 +18,8 @@ export default function ShareScreen({ cfg, reservation, onDone }: {
   const [email, setEmail] = useState('')
   const [consent, setConsent] = useState(false)
   const [marketing, setMarketing] = useState(false)
+  /** the address that was just sent is kept, for the news they ticked */
+  const [kept, setKept] = useState(false)
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
   const [left, setLeft] = useState(IDLE_SECONDS)
   const touched = useRef(Date.now())
@@ -48,7 +51,7 @@ export default function ShareScreen({ cfg, reservation, onDone }: {
     setStatus('sending')
     try {
       const r = await window.booth.share.email(res.shareId, email.trim(), true, marketing)
-      if (r?.queued) { setStatus('sent'); setEmail(''); setConsent(false); setMarketing(false) } else setStatus('error')
+      if (r?.queued) { setStatus('sent'); setKept(marketing); setEmail(''); setConsent(false); setMarketing(false) } else setStatus('error')
     } catch { setStatus('error') }
   }
   const type = (k: string) => { if (status === 'sent') return; setStatus(s => (s === 'error' ? 'idle' : s)); setEmail(e => (e + k).slice(0, 120)) }
@@ -74,7 +77,7 @@ export default function ShareScreen({ cfg, reservation, onDone }: {
               <div className="share-ok" role="status" aria-live="polite">
                 <div className="tick" aria-hidden="true">✓</div>
                 <h3>check your inbox</h3>
-                <p>we've sent your link and we've forgotten your address.</p>
+                <p>{emailNote(kept)}</p>
               </div>
             ) : (
               <>

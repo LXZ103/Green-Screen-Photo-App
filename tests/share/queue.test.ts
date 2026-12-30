@@ -155,12 +155,24 @@ describe('ShareQueue', () => {
     expect(await b.app.ctx.db.listMarketingOptins('demo')).toHaveLength(1)
   })
 
-  it('email jobs fail if their upload failed permanently', async () => {
-    const { mk } = await rig({ apiKey: 'bad' }); const q = mk()
+  it('email jobs fail if their upload failed permanently, and the address is forgotten then', async () => {
+    const { b, cfg, fsx, mk } = await rig({ apiKey: 'bad' }); const q = mk()
     const { shareId } = q.enqueueUpload({ sessionId: 's1', filePath: FILE })
-    q.enqueueEmail({ shareId, email: 'a@example.com', consent: true })
-    await settle(10)
-    expect(q.status().failed).toBe(2)
+    q.enqueueEmail({ shareId, email: 'a@example.com', consent: true }); await q.flush()
+    const file = () => fsx.m.get('/q/share-queue.json') as string
+    expect(file()).toContain('a@example.com')
+    await settle(10); await q.flush()
+    expect(q.status().failed).toBe(2); expect(file()).not.toContain('a@example.com')
+    cfg.apiKey = b.venue.apiKey; q.retryFailed(); await settle(10)
+    expect(b.app.email.sent).toHaveLength(0); expect(q.status()).toMatchObject({ pending: 0, failed: 1 }) // the photo went up; without an address no email
+  })
+
+  it('an address that an earlier version kept with a failed email is forgotten at the next start', async () => {
+    const { fsx, mk } = await rig()
+    const job = { id: 'j', kind: 'email', shareId: newShareId(), stage: 'session', attempts: 1, nextAttemptAt: 0, status: 'failed', createdAt: Date.now(), email: { email: 'a@example.com', consent: true, marketingOptIn: false } }
+    await fsx.fs.writeText('/q/share-queue.json', JSON.stringify({ version: 1, jobs: [job] }))
+    const q = mk(); await q.start(); q.enqueueUpload({ sessionId: 's1', filePath: FILE }); await settle(10); await q.flush()
+    expect(q.status().failed).toBe(1); expect(fsx.m.get('/q/share-queue.json')).not.toContain('a@example.com')
   })
 
   it('a throwing event listener never breaks the queue', async () => {

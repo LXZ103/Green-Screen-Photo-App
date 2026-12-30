@@ -28,13 +28,15 @@ const WORDS_KEY = sql`lower(coalesce(s.campaign, s.medium, '') || '|' || coalesc
 const OUR_KEY = sql`case ${OUR_KIND} when 'link' then coalesce(l.id, p.id) when 'words' then ${WORDS_KEY} when 'ad' then s.ad when 'site' then s.site when 'heard' then s.heard else '' end`
 const FEVER_KEY = sql`case ${FEVER_KIND} when 'link' then coalesce(l.id, p.id) when 'words' then ${WORDS_KEY} when 'site' then s.site else '' end`
 
-const OUR_PLACE = sql`join runs r on r.id = o.run_id and r.org_id = o.org_id join venues v on v.id = r.venue_id left join order_sources s on s.order_id = o.id ${LINKS(sql`o.org_id`, sql`o.promo_code`, sql`o.practice`)}`
+// An order of ours has a run of ours. Both are asked for by their id alone: with the company as well, a database without statistics reads all runs, or all payments, again for every order.
+const OUR_PLACE = sql`join runs r on r.id = o.run_id join venues v on v.id = r.venue_id left join order_sources s on s.order_id = o.id ${LINKS(sql`o.org_id`, sql`o.promo_code`, sql`o.practice`)}`
 /** an event of fever's counts once somebody has said which exhibition it is */
-const FEVER_PLACE = sql`fever_orders s join fever_shows w on w.id = s.show_id and not w.ignored join runs r on r.id = w.run_id and r.org_id = s.org_id join venues v on v.id = r.venue_id ${LINKS(sql`s.org_id`, sql`s.promo`, sql`s.is_example`)}`
+const FEVER_PLACE = sql`fever_orders s join fever_shows w on w.id = s.show_id and not w.ignored join runs r on r.id = w.run_id join venues v on v.id = r.venue_id ${LINKS(sql`s.org_id`, sql`s.promo`, sql`s.is_example`)}`
 
 const dayOf = (at: Sql): Sql => sql`to_char(${at} at time zone v.timezone, 'YYYY-MM-DD')`
-/** null = all days there are */
-export interface SourceScope { orgId: string; runId: string | null; days: { from: string; to: string } | null; practice: boolean; seller: Seller; since: string | null }
+/** days: null = all there are. runs: some of them, instead of the one or all of them */
+export interface SourceScope { orgId: string; runId: string | null; runs?: string[]; days: { from: string; to: string } | null; practice: boolean; seller: Seller; since: string | null }
+const ofRuns = (run: Sql, s: SourceScope): Sql => (s.runs ? sql`and ${run} in ${sql.in(s.runs)}` : s.runId ? sql`and ${run} = ${s.runId}` : sql``)
 const inDays = (at: Sql, s: SourceScope): Sql => (s.days ? sql`and ${at} >= ${addDays(s.days.from, -1) + 'T00:00:00Z'}::timestamptz and ${at} < ${addDays(s.days.to, 2) + 'T00:00:00Z'}::timestamptz and ${dayOf(at)} between ${s.days.from} and ${s.days.to}` : sql``)
 /** since: when we began to ask buyers where they came from. Practice sales and examples reach back further than that, and "before we began to ask" would hide why nobody knows */
 export const sourceScope = (s: Scope, seller: Seller, practice: boolean, since: string | null): SourceScope => ({ orgId: s.orgId, runId: s.run?.id ?? null, days: { from: s.from, to: s.to }, practice, seller, since: practice ? null : since })
@@ -55,34 +57,38 @@ export async function whichSales(db: Db, orgId: string, practiceMode: boolean, a
   return { which: asked ?? (there.sold ? 'real' : 'practice'), both: (there.sold || there.opened) && there.invented }
 }
 
-/** one part of a line: what one seller sold, or paid back, under one answer. reason: why it is not known, when it is not */
-export interface SourcePart { seller: 'ours' | 'fever'; kind: SourceKind; key: string; currency: string; reason: 'desk' | 'online' | 'before' | 'fever'; orders: number; tickets: number; taken: number; back: number }
+/** one part of a line: what one seller sold, or paid back, for one run under one answer. reason: why it is not known, when it is not. untold: tickets among them that came without a price */
+export interface SourcePart {
+  seller: 'ours' | 'fever'; run_id: string; kind: SourceKind; key: string; currency: string; reason: 'desk' | 'online' | 'before' | 'fever'; orders: number; tickets: number; untold: number; taken: number; back: number
+}
 
 /** exactly the sums of channelsReport: paid orders on the day they were paid, refunds on the day they went back, free orders without money, no gift vouchers */
 async function ourParts(db: Db, s: SourceScope, onlyLinks: boolean): Promise<SourcePart[]> {
-  const mine = sql`o.org_id = ${s.orgId} ${s.runId ? sql`and o.run_id = ${s.runId}` : sql``} and o.practice = ${s.practice} and o.kind <> 'voucher' ${onlyLinks ? sql`and (l.id is not null or p.id is not null)` : sql``}`
+  const mine = sql`o.org_id = ${s.orgId} ${ofRuns(sql`o.run_id`, s)} and o.practice = ${s.practice} and o.kind <> 'voucher' ${onlyLinks ? sql`and (l.id is not null or p.id is not null)` : sql``}`
   const reason = sql`case when ${s.since}::timestamptz is not null and o.created_at < ${s.since}::timestamptz then 'before' when o.channel <> 'online' then 'desk' else 'online' end`
   const [sold, back] = await Promise.all([
-    db.query<SourcePart>(sql`select 'ours' as seller, kind, key, currency, reason, count(*)::int as orders, sum(tickets)::int as tickets, sum(taken)::float8 as taken, 0::float8 as back from (
-        select ${OUR_KIND} as kind, ${OUR_KEY} as key, o.currency, ${reason} as reason,
+    db.query<SourcePart>(sql`select 'ours' as seller, run_id, kind, key, currency, reason, count(*)::int as orders, sum(tickets)::int as tickets, 0 as untold, sum(taken)::float8 as taken, 0::float8 as back from (
+        select o.run_id, ${OUR_KIND} as kind, ${OUR_KEY} as key, o.currency, ${reason} as reason,
           (select coalesce(sum(i.qty), 0) from order_items i where i.order_id = o.id and i.kind = 'ticket') as tickets,
-          case when exists (select 1 from payments f where f.order_id = o.id and f.org_id = o.org_id and f.provider = 'comp' and f.kind = 'charge' and f.status = 'succeeded') then 0 else o.total end as taken
-        from orders o ${OUR_PLACE} where ${mine} and o.paid_at is not null ${inDays(sql`o.paid_at`, s)}) x group by kind, key, currency, reason`),
-    db.query<SourcePart>(sql`select 'ours' as seller, kind, key, currency, reason, 0 as orders, 0 as tickets, 0::float8 as taken, sum(amount)::float8 as back from (
-        select ${OUR_KIND} as kind, ${OUR_KEY} as key, o.currency, ${reason} as reason, y.amount from payments y join orders o on o.id = y.order_id and o.org_id = y.org_id ${OUR_PLACE}
-        where ${mine} and y.kind = 'refund' and y.provider <> 'comp' and y.status = 'succeeded' ${inDays(sql`y.created_at`, s)}) x group by kind, key, currency, reason`),
+          case when exists (select 1 from payments f where f.order_id = o.id and f.provider = 'comp' and f.kind = 'charge' and f.status = 'succeeded') then 0 else o.total end as taken
+        from orders o ${OUR_PLACE} where ${mine} and o.paid_at is not null ${inDays(sql`o.paid_at`, s)}) x group by run_id, kind, key, currency, reason`),
+    db.query<SourcePart>(sql`select 'ours' as seller, run_id, kind, key, currency, reason, 0 as orders, 0 as tickets, 0 as untold, 0::float8 as taken, sum(amount)::float8 as back from (
+        select o.run_id, ${OUR_KIND} as kind, ${OUR_KEY} as key, o.currency, ${reason} as reason, y.amount from payments y join orders o on o.id = y.order_id and o.org_id = y.org_id ${OUR_PLACE}
+        where ${mine} and y.kind = 'refund' and y.provider <> 'comp' and y.status = 'succeeded' ${inDays(sql`y.created_at`, s)}) x group by run_id, kind, key, currency, reason`),
   ])
   return [...sold, ...back]
 }
 /** a booking of fever's stands on its first order: its money, its tickets, its day, its words. settleFever has worked them out, so no ticket is read here */
 async function feverParts(db: Db, s: SourceScope, onlyLinks: boolean): Promise<SourcePart[]> {
-  const theirs = sql`s.org_id = ${s.orgId} ${s.runId ? sql`and w.run_id = ${s.runId}` : sql``} and s.is_example = ${s.practice} and s.first_id is null ${onlyLinks ? sql`and (l.id is not null or p.id is not null)` : sql``}`
+  const theirs = sql`s.org_id = ${s.orgId} ${ofRuns(sql`w.run_id`, s)} and s.is_example = ${s.practice} and s.first_id is null ${onlyLinks ? sql`and (l.id is not null or p.id is not null)` : sql``}`
   const [sold, back] = await Promise.all([
-    db.query<SourcePart>(sql`select 'fever' as seller, kind, key, currency, 'fever' as reason, (count(*) filter (where lines > 0))::int as orders, sum(tickets)::int as tickets, sum(taken)::float8 as taken, 0::float8 as back from (
-        select ${FEVER_KIND} as kind, ${FEVER_KEY} as key, s.currency, s.taken, s.lines, s.tickets from ${FEVER_PLACE} where ${theirs} ${inDays(sql`s.sold_at`, s)}) x where lines > 0 or taken > 0 group by kind, key, currency`),
-    db.query<SourcePart>(sql`select 'fever' as seller, kind, key, currency, 'fever' as reason, 0 as orders, 0 as tickets, 0::float8 as taken, sum(amount)::float8 as back from (
-        select ${FEVER_KIND} as kind, ${FEVER_KEY} as key, s.currency, (b.value->>'amount')::float8 as amount from ${FEVER_PLACE} cross join lateral jsonb_array_elements(s.back) b
-        where ${theirs} ${s.days ? sql`and b.value->>'day' between ${s.days.from} and ${s.days.to}` : sql``}) x group by kind, key, currency`),
+    db.query<SourcePart>(sql`select 'fever' as seller, run_id, kind, key, currency, 'fever' as reason, (count(*) filter (where lines > 0))::int as orders, sum(tickets)::int as tickets,
+          coalesce(sum(tickets) filter (where no_amount), 0)::int as untold, sum(taken)::float8 as taken, 0::float8 as back from (
+        select w.run_id, ${FEVER_KIND} as kind, ${FEVER_KEY} as key, s.currency, s.taken, s.lines, s.tickets, s.no_amount from ${FEVER_PLACE} where ${theirs} ${inDays(sql`s.sold_at`, s)}) x
+        where lines > 0 or taken > 0 group by run_id, kind, key, currency`),
+    db.query<SourcePart>(sql`select 'fever' as seller, run_id, kind, key, currency, 'fever' as reason, 0 as orders, 0 as tickets, 0 as untold, 0::float8 as taken, sum(amount)::float8 as back from (
+        select w.run_id, ${FEVER_KIND} as kind, ${FEVER_KEY} as key, s.currency, (b.value->>'amount')::float8 as amount from ${FEVER_PLACE} cross join lateral jsonb_array_elements(s.back) b
+        where ${theirs} and s.back <> '[]'::jsonb ${s.days ? sql`and b.value->>'day' between ${s.days.from} and ${s.days.to}` : sql``}) x group by run_id, kind, key, currency`),
   ])
   return [...sold, ...back]
 }
@@ -94,7 +100,7 @@ export async function sourceParts(db: Db, s: SourceScope, onlyLinks = false): Pr
 export async function feverNotes(db: Db, s: SourceScope): Promise<{ currency: string; fee: number; fee_unknown: number; without_amount: number }[]> {
   if (s.seller === 'ours') return []
   return db.query(sql`select s.currency, coalesce(sum(s.fee), 0)::float8 as fee, (count(*) filter (where s.fee is null and not s.no_amount))::int as fee_unknown, (count(*) filter (where s.no_amount))::int as without_amount
-    from fever_orders s join fever_shows w on w.id = s.show_id and not w.ignored join runs r on r.id = w.run_id and r.org_id = s.org_id join venues v on v.id = r.venue_id
+    from fever_orders s join fever_shows w on w.id = s.show_id and not w.ignored join runs r on r.id = w.run_id join venues v on v.id = r.venue_id
     where s.org_id = ${s.orgId} ${s.runId ? sql`and w.run_id = ${s.runId}` : sql``} and s.is_example = ${s.practice} and s.first_id is null and s.lines > 0 ${inDays(sql`s.sold_at`, s)} group by s.currency`)
 }
 
@@ -202,7 +208,7 @@ async function linesOf(db: Db, s: Scope, scope: SourceScope): Promise<Group[]> {
 const askedSince = async (db: Db): Promise<string | null> => (await db.one<{ at: string }>(sql`select value #>> '{}' as at from meta where key = 'sources_since'`))?.at ?? null
 
 /** how far fever's figures reach, and how many of its orders, from any day, are in no report until somebody says which exhibition they belong to */
-async function feverState(db: Db, s: Scope, practice: boolean, feed: boolean): Promise<SourcesReport['fever']> {
+export async function feverState(db: Db, s: Scope, practice: boolean, feed: boolean): Promise<SourcesReport['fever']> {
   const r = (await db.one<{ newest: Date | null; newest_day: string | null; loaded: Date | null; heard: Date | null; waiting: number }>(sql`select y.newest, ${dayAlone(s.orgId, sql`${practice}`, sql`y.newest`)} as newest_day,
     (select max(finished_at) from fever_files where org_id = ${s.orgId} and is_example = ${practice}) as loaded,
     (select last_ok_at from fever_feed where org_id = ${s.orgId} and not ${practice}) as heard,

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { PrinterDevice, PrinterDriver, PrintSize } from '@shared/types'
@@ -23,5 +23,13 @@ export class VirtualPdfPrinter implements PrinterDriver {
     await writeFile(join(this.printsDir, `${jobId}.pdf`), pdf)
     if (opts.copies > 1) await writeFile(join(this.printsDir, `${jobId}.copies.txt`), `copies=${opts.copies}\n`)
     return { jobId }
+  }
+  /** These files are photos of guests, so they go after as many days as the photos do (0 = never). Only files this printer wrote. Returns how many were deleted. */
+  async purgeOlderThan(days: number, now = Date.now()): Promise<number> {
+    if (!(days > 0)) return 0
+    const names = await readdir(this.printsDir).catch(() => [] as string[])
+    const old = names.filter(n => { const at = /^vpdf-([0-9a-z]+)-[0-9a-f]{4}\.(png|pdf|copies\.txt)$/.exec(n)?.[1]; return !!at && parseInt(at, 36) < now - days * 86_400_000 })
+    for (const n of old) await rm(join(this.printsDir, n), { force: true })
+    return old.length
   }
 }

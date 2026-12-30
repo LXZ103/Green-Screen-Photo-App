@@ -188,6 +188,8 @@ export const worthNothing = (order: Pick<OrderRow, 'practice'>, practice: boolea
 /** for queries with orders as "o", or tickets as "t": with practice mode off, what was only ordered in it does not count */
 export const countedOrders = (practice: boolean): Sql => (practice ? sql`` : sql`and not o.practice`)
 export const countedTickets = (practice: boolean): Sql => (practice ? sql`` : sql`and not exists (select 1 from orders po where po.id = t.order_id and po.practice)`)
+/** for queries with orders as "o": was this one given away free of charge? It keeps its prices, so that its papers can say what was given, but nobody paid them */
+export const FREE: Sql = sql`exists (select 1 from payments f where f.order_id = o.id and f.org_id = o.org_id and f.provider = 'comp' and f.kind = 'charge' and f.status = 'succeeded')`
 /** for lists of orders "o": was this one only practice? */
 export const practiceOver = (practice: boolean): Sql => (practice ? sql`false` : sql`(o.practice and o.status in ('paid', 'refunded'))`)
 
@@ -526,7 +528,7 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
     }
 
     // money back: vouchers first, then the other ways it was paid, newest first
-    let back = amount
+    let back = amount, money = 0   // (what was given free of charge is taken back as well, but no money goes anywhere)
     const charges = await tx.query<{ provider: string; reference: string | null; amount: number }>(sql`
       select provider, reference, (sum(case when kind = 'charge' then amount else -amount end))::int as amount
       from payments where order_id = ${order.id} and status = 'succeeded' group by provider, reference
@@ -544,11 +546,12 @@ export async function refundOrder(db: Db, orderId: string, input: { ticket_ids?:
       await tx.run(sql`insert into payments (id, org_id, order_id, kind, provider, amount, currency, reference, detail, staff_id)
         values (${newId('pay')}, ${order.org_id}, ${order.id}, 'refund', ${c.provider}, ${part}, ${order.currency}, ${c.reference}, ${sql.json({ reason: input.reason })}, ${o.staffId ?? null})`)
       back -= part
+      if (c.provider !== 'comp') money += part
     }
     await tx.run(sql`update orders set refunded = refunded + ${amount - back}, status = ${closing ? 'refunded' : 'paid'}, closed_at = ${closing ? o.now : null} where id = ${order.id}`)
-    await audit(tx, { orgId: order.org_id, staffId: o.staffId, actor: o.actor }, 'order.refunded', 'order', order.id, { number: order.number, amount: amount - back, tickets: cancel.length, reason: input.reason, full })
+    await audit(tx, { orgId: order.org_id, staffId: o.staffId, actor: o.actor }, 'order.refunded', 'order', order.id, { number: order.number, amount: money, tickets: cancel.length, reason: input.reason, full })
     const after = (await tx.one<OrderRow>(sql`select * from orders where id = ${order.id}`))!
-    if (after.buyer_email && (amount > 0 || cancel.length)) await queueEmail(tx, after.org_id, { ...orderRefunded(await mailOrder(tx, after, run, o), amount - back, closing, o.baseUrl, o.practice || after.practice), order_id: after.id })
+    if (after.buyer_email && (money > 0 || cancel.length || closing)) await queueEmail(tx, after.org_id, { ...orderRefunded(await mailOrder(tx, after, run, o), money, closing, o.baseUrl, o.practice || after.practice, !!cancel.length), order_id: after.id })
     return after
   })
 }

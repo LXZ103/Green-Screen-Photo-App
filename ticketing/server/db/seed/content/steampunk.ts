@@ -42,11 +42,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'Your ticket is for a day, not a time. Come in whenever you like until last entry, one hour before closing.',
-      es: 'Tu boleto es para un día, no para una hora. Entra cuando quieras hasta el último acceso, una hora antes del cierre.',
+      es: 'Tu entrada es para un día, no para una hora. Ven cuando quieras hasta el último acceso, una hora antes del cierre.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Many stations are at child height. Closed shoes are a good idea for busy hands and feet.',
@@ -62,11 +62,11 @@ const exhibition: SeedExhibition = {
       q: { en: 'Do I need to choose an entry time?', es: '¿Tengo que elegir una hora de entrada?' },
       a: {
         en: 'No. Every ticket is a day ticket. Choose your day and come in at any time before last entry.',
-        es: 'No. Todos los boletos son de día. Elige tu día y entra a cualquier hora antes del último acceso.',
+        es: 'No. Todas las entradas son de día. Elige tu día y entra a cualquier hora antes del último acceso.',
       },
     },
     {
-      q: { en: 'Can I change the day on my ticket?', es: '¿Puedo cambiar el día de mi boleto?' },
+      q: { en: 'Can I change the day on my ticket?', es: '¿Puedo cambiar el día de mi entrada?' },
       a: {
         en: 'Yes. You can move it yourself up to 24 hours before opening time on the day of your visit. After that, ask our box office team.',
         es: 'Sí. Puedes cambiarlo por tu cuenta hasta 24 horas antes de la hora de apertura del día de tu visita. Después, consulta con el equipo de taquilla.',

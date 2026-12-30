@@ -3,7 +3,7 @@
 // box the console already sends photos from. A handheld scanner types the code and presses enter.
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { cleanError } from '../../shared/friendly'
-import { noAnswer, packageContents, packageLeft, ticketsLine, ticketsMessage, visitLabel, type TicketLookup, type TicketPackage } from '../../shared/tickets'
+import { noAnswer, packageContents, packageLeft, ticketsLine, ticketsMessage, visitLine, type TicketLookup, type TicketPackage } from '../../shared/tickets'
 import { isEmail } from '../kiosk/ShareScreen'
 import { Icon } from '../theme/Icon'
 import { Modal } from './Panels'
@@ -154,7 +154,7 @@ export function TicketPanel({ item, pipe, shareEnabled, scanned, onClose, onSend
             <div><dt>order</dt><dd className="st-tk-num">{order.number}</dd></div>
             <div><dt>email</dt><dd className="st-tk-plain">{email || 'none on this order'}</dd></div>
             <div><dt>exhibition</dt><dd>{[order.exhibition, order.venue].filter(Boolean).join(' · ') || 'not said'}</dd></div>
-            <div><dt>visit</dt><dd>{visitLabel(order.visit) || 'no date booked'}</dd></div>
+            <div><dt>visit</dt><dd>{visitLine(order)}</dd></div>
             <div><dt>tickets</dt><dd>{ticketsLine(order.tickets)}</dd></div>
           </dl>
           {STATUS[order.status] && <p className="st-tk-msg bad"><Icon name="warn" size={18} /><span>{STATUS[order.status]}</span></p>}

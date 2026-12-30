@@ -1,6 +1,6 @@
 import type { Access, L, Locale } from '../../shared/api'
 import { GROUP_STATUSES, type GroupConfirmInput, type GroupQuoteInput, type GroupStatus, type OpsGroup, type OpsGroupList, type OpsGroupRow } from '../../shared/api-ops'
-import { clock, escapeHtml as h, longDate, moment } from '../../shared/format'
+import { clock, escapeHtml as h, longDate, momentThere } from '../../shared/format'
 import { formatMoney } from '../../shared/money'
 import { computePricing, MOST_MONEY } from '../../shared/pricing'
 import { sql, type Db } from '../db/index'
@@ -21,18 +21,18 @@ interface GroupRow {
   id: string; reference: string; kind: 'school' | 'group'; status: GroupStatus; group_name: string; contact_name: string; contact_email: string; contact_phone: string | null
   size: number; locale: Locale; preferred_date: string | null; preferred_time: string | null; notes: string | null; price_per_head: number | null; staff_notes: string | null
   order_id: string | null; programme_id: string | null; run_id: string; created_at: Date; updated_at: Date
-  run: string; city: string; currency: string; country: string
+  run: string; city: string; currency: string; country: string; timezone: string
   /** where whoever asked came from (source.ts); it is for the order that this becomes, and on no screen of the group's */
   came_from: OrderFrom | null
 }
 const GROUPS = sql`
   select g.id, g.reference, g.kind, g.status, g.group_name, g.contact_name, g.contact_email, g.contact_phone, g.size, g.locale, g.preferred_date, g.preferred_time,
-         g.notes, g.price_per_head, g.staff_notes, g.order_id, g.programme_id, g.run_id, g.created_at, g.updated_at, g.came_from, e.name as run, v.city, v.currency, v.country
+         g.notes, g.price_per_head, g.staff_notes, g.order_id, g.programme_id, g.run_id, g.created_at, g.updated_at, g.came_from, e.name as run, v.city, v.currency, v.country, v.timezone
   from group_bookings g join runs r on r.id = g.run_id and r.org_id = g.org_id join venues v on v.id = r.venue_id join exhibitions e on e.id = r.exhibition_id`
 
 const rowView = (g: GroupRow): OpsGroupRow => ({
   id: g.id, reference: g.reference, kind: g.kind, status: g.status, group_name: g.group_name, contact_name: g.contact_name, contact_email: g.contact_email,
-  size: g.size, preferred_date: g.preferred_date, preferred_time: g.preferred_time, run_id: g.run_id, run: g.run, city: g.city, currency: g.currency, country: g.country,
+  size: g.size, preferred_date: g.preferred_date, preferred_time: g.preferred_time, run_id: g.run_id, run: g.run, city: g.city, currency: g.currency, country: g.country, timezone: g.timezone,
   price_per_head: g.price_per_head, created_at: g.created_at.toISOString(), updated_at: g.updated_at.toISOString(),
 })
 
@@ -81,7 +81,7 @@ export async function getGroup(db: Db, orgId: string, id: string, now: Date): Pr
   ])
   return {
     ...rowView(g), contact_phone: g.contact_phone, locale: g.locale, notes: g.notes, staff_notes: g.staff_notes,
-    programme: programme ?? null, venue: run.venue_name, timezone: run.timezone, today: todayIn(run.timezone, now), starts_on: run.starts_on, ends_on: run.ends_on, tax: run.tax,
+    programme: programme ?? null, venue: run.venue_name, today: todayIn(run.timezone, now), starts_on: run.starts_on, ends_on: run.ends_on, tax: run.tax,
     booking: pick ? { access: pick.access, ticket: pick.type.name } : null,
     order: order ?? null,
   }
@@ -137,7 +137,7 @@ ${g.message ? `<p style="background:#f6f6f6;border-radius:14px;padding:14px 16px
 // ---- what staff do with a request ----
 
 /** a line for the notes: when (the venue's own time), who, what. Written the way the order page writes its notes. */
-const stamp = (now: Date, timezone: string, who: Who, what: string) => `${moment(now, timezone, 'en')} · ${who.actor}: ${what}`
+const stamp = (now: Date, timezone: string, who: Who, what: string) => `${momentThere(now, timezone)} · ${who.actor}: ${what}`
 const addNote = (before: string | null, line: string) => (before ? `${before}\n${line}` : line)
 
 async function locked(db: Db, orgId: string, id: string): Promise<GroupRow> {

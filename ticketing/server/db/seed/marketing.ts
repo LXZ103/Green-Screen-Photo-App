@@ -13,6 +13,7 @@ import { forLog } from '../../lib/http'
 import { newId, newOrderToken } from '../../lib/ids'
 import { addDays, minutesOf, todayIn, utcToZoned, weekdayOf, zonedToUtc } from '../../lib/tz'
 import { sql, type Db, type Sql } from '../index'
+import { openDay } from './index'
 
 // Invented marketing for the example exhibitions, so that every page about it has something to show: links, where the example orders came from, fever's sales, places kept
 // for fever, people on the news list, a show that is coming soon with people waiting for it, and answers to the privacy question. A season as it could be: some links sell
@@ -38,7 +39,7 @@ function seeded(seed: string): () => number {
   }
 }
 type Shares<T> = readonly (readonly [T, number])[]
-function dice(seed: string) {
+export function dice(seed: string) {
   const r = seeded(seed)
   const int = (min: number, max: number): number => min + Math.floor(r() * (max - min + 1))
   const weighted = <T>(shares: Shares<T>): T => {
@@ -369,11 +370,11 @@ async function feverSales(tx: Db, orgId: string, shows: RunRow[], links: Links, 
 async function comingShow(tx: Db, orgId: string, examples: RunRow[], shows: RunRow[], now: Date): Promise<string | null> {
   const like = examples.find(r => r.ex_slug === 'mars') ?? examples.find(r => !shows.includes(r)) ?? shows[0], slug = `${like.ex_slug}-denver`, id = newId('run'), venue = newId('ven')
   if (await tx.one(sql`select 1 as yes from runs where org_id = ${orgId} and slug = ${slug}`)) return null
-  const starts = addDays(todayIn('America/Denver', now), 60)
+  const starts = openDay(like.weekly, addDays(todayIn('America/Denver', now), 60), 1), ends = openDay(like.weekly, addDays(starts, 120), -1)
   await tx.run(sql`insert into venues (id, org_id, name, city, region, country, address, timezone, currency, locale, tax)
     values (${venue}, ${orgId}, 'Foothill Exhibition Hall', 'Denver', 'Colorado', 'US', 'Five Points, Denver', 'America/Denver', 'USD', 'en', ${sql.json({ mode: 'none', rate_bps: 0, label: { en: 'tax', es: 'impuesto' } })})`)
   await tx.run(sql`insert into runs (id, org_id, exhibition_id, venue_id, slug, status, starts_on, ends_on, weekly, slot_minutes, slot_capacity, last_entry_minutes, day_capacity, open_capacity, fee_per_ticket, fee_display, reschedule_cutoff_hours, early_minutes, late_minutes, is_example, announced)
-    values (${id}, ${orgId}, ${like.exhibition_id}, ${venue}, ${slug}, 'draft', ${starts}, ${addDays(starts, 120)}, ${sql.json(like.weekly)}, ${like.slot_minutes}, ${like.slot_capacity}, ${like.last_entry_minutes}, ${like.day_capacity}, ${like.open_capacity},
+    values (${id}, ${orgId}, ${like.exhibition_id}, ${venue}, ${slug}, 'draft', ${starts}, ${ends}, ${sql.json(like.weekly)}, ${like.slot_minutes}, ${like.slot_capacity}, ${like.last_entry_minutes}, ${like.day_capacity}, ${like.open_capacity},
       ${like.fee_per_ticket}, ${like.fee_display}, ${like.reschedule_cutoff_hours}, ${like.early_minutes}, ${like.late_minutes}, true, true)`)
   const addons = await addonsOf(tx, like.id, true), twin = new Map(addons.map(a => [a.id, newId('add')])), types = await ticketTypesOf(tx, like.id, true)
   await insertAll(tx, sql`insert into addons (id, org_id, run_id, code, kind, name, description, price, photo, active, sort)`,

@@ -43,11 +43,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'With a timed ticket, arrive a few minutes early. With a day ticket, come when you like on the day you chose.',
-      es: 'Con boleto con hora, llega unos minutos antes. Con boleto de día, ven cuando quieras el día que elegiste.',
+      es: 'Con entrada con hora, llega unos minutos antes. Con entrada de día, ven cuando quieras el día que elegiste.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Small bags only, please. Photos are welcome, without flash.',
@@ -62,11 +62,11 @@ const exhibition: SeedExhibition = {
     {
       q: {
         en: 'What is the difference between a timed ticket and a day ticket?',
-        es: '¿Qué diferencia hay entre el boleto con hora y el boleto de día?',
+        es: '¿Qué diferencia hay entre la entrada con hora y la entrada de día?',
       },
       a: {
         en: 'A timed ticket is for one entry time. A day ticket costs more and lets you walk in at any time on the day you choose, until last entry.',
-        es: 'El boleto con hora vale para una hora de entrada. El boleto de día cuesta más y te deja entrar a cualquier hora del día que elijas, hasta el último acceso.',
+        es: 'La entrada con hora vale para una hora concreta. La entrada de día cuesta más y te deja entrar a cualquier hora del día que elijas, hasta el último acceso.',
       },
     },
     {
@@ -80,7 +80,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'Are there any extra charges at checkout?', es: '¿Hay cargos adicionales al pagar?' },
       a: {
         en: 'No. The price you see already includes the booking fee and tax.',
-        es: 'No. El precio que ves ya incluye el cargo por servicio y los impuestos.',
+        es: 'No. El precio que ves ya incluye los gastos de gestión y los impuestos.',
       },
     },
   ],
@@ -173,7 +173,7 @@ const exhibition: SeedExhibition = {
     },
     {
       code: 'day',
-      name: { en: 'Day ticket', es: 'Boleto de día' },
+      name: { en: 'Day ticket', es: 'Entrada de día' },
       description: {
         en: 'Walk in at any time on the day you choose',
         es: 'Entra a cualquier hora del día que elijas',
@@ -226,7 +226,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Street stories audio guide', es: 'Audioguía Historias de la calle' },
       description: {
         en: 'A narrated walk through the show on your own phone, with the background to what is on the walls. Bring headphones.',
-        es: 'Un recorrido narrado por la muestra en tu propio celular, con el contexto de lo que hay en los muros. Trae audífonos.',
+        es: 'Un recorrido narrado por la muestra en tu propio teléfono, con el contexto de lo que hay en los muros. Trae audífonos.',
       },
       price: 500,
     },

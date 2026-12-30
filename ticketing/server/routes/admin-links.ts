@@ -2,11 +2,12 @@ import { LINK_PLACES, SELLERS, type LinkChange, type LinkInput } from '../../sha
 import { actorOf, audit } from '../domain/audit'
 import { makeLink } from '../domain/link-maker'
 import { changeLink, linkCode, linkPage, linksPage } from '../domain/links'
+import { shareCard } from '../domain/preview'
 import { cameFrom, sourcesCsv, sourcesReport } from '../domain/sources'
 import { bad, csvAnswer, notFound, route, z, type Ctx, type Route } from '../lib/http'
 import { scopeOf } from './admin-ops'
 
-// Named links, their qr codes, and the report "where sales came from". Every route is for managers and owners.
+// Named links, their qr codes, how a shared link looks, and the report "where sales came from". Every route is for managers and owners.
 
 const LONG = 'use 120 characters or fewer', CODE_LONG = 'use 40 characters or fewer'
 const zLinkName = z.string('give it a name').trim().min(1, 'give it a name').max(120, LONG)
@@ -42,6 +43,7 @@ export const adminLinkRoutes: Route[] = [
     const { filename, png } = await linkCode(c, c.params.id, page(c))
     return new Response(png, { headers: { 'content-type': 'image/png', 'content-disposition': `attachment; filename="${filename}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
   }),
+  route('GET', '/api/admin/marketing/preview', 'manager', c => shareCard(c, { run: c.query('run') || null, exhibition: c.query('exhibition') || null })),
 
   route('GET', '/api/admin/marketing/sources', 'manager', async c => sourcesReport(c.db, await scopeOf(c), seller(c), which(c), c.config)),
   route('GET', '/api/admin/marketing/sources.csv', 'manager', async c => {

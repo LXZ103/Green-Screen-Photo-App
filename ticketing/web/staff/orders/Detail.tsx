@@ -7,7 +7,7 @@ import { useLoad } from '../../lib/hooks'
 import { mailWords } from '../../lib/mail'
 import { sendOnce } from '../../lib/once'
 import { Badge, Button, Failed, Loading, Note, Qr, ToastText, useToast } from '../../ui/kit'
-import { at, Bar, channelWords, en, moneyFor, OrderPrint, orderLink, statusOf, Totals, wayWords, type Money } from '../sell/parts'
+import { at, Bar, channelWords, en, moneyFor, OrderPrint, orderLink, stateOf, Totals, wasFree, wayWords, type Money } from '../sell/parts'
 import { AddNote, Move, Refund, Resend } from './actions'
 
 const MAILS: Record<string, string> = { confirmation: 'confirmation', moved: 'booking moved', refund: 'refund', voucher: 'the gift voucher', voucher_receipt: 'voucher receipt' }
@@ -31,7 +31,7 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
   const v = o.view
   const tz = o.run.timezone
   const money = moneyFor(v.currency, o.run.country)
-  const st = statusOf(v.status, v.refunded)
+  const st = stateOf(v), free = wasFree(o.payments)
   const when = v.kind !== 'tickets' || !v.access ? null
     : v.access === 'open' || !v.visit_date ? 'any open day'
     : `${longDate(v.visit_date, 'en')} · ${v.visit_time ? clock(v.visit_time, 'en') : 'any time that day'}`
@@ -51,7 +51,7 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
             </div>
             <div className="staff-orders-money">
               <strong className="num">{money(v.pricing.total)}</strong>
-              {v.refunded > 0 ? <span className="small muted num">{money(v.refunded)} refunded{o.refundable > 0 ? ` · ${money(o.refundable)} left` : ''}</span> : null}
+              {free ? <span className="small muted">given free of charge</span> : v.refunded > 0 ? <span className="small muted num">{money(v.refunded)} refunded{o.refundable > 0 ? ` · ${money(o.refundable)} left` : ''}</span> : null}
             </div>
           </div>
           <dl className="staff-bo-kv">
@@ -62,7 +62,7 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
               {v.buyer.email ? <span className="keep">{v.buyer.email}</span> : <span className="faint">no email</span>}
             </dd>
             <dt>for</dt>
-            <dd>{v.run.name} · {v.run.venue.name}</dd>
+            <dd>{v.run.name} · {v.run.venue.name} · {v.run.venue.city}</dd>
             {when ? <><dt>visit</dt><dd><span className="strong">{when}</span>{o.moved ? <span className="muted"> · moved {o.moved === 1 ? 'once' : `${o.moved} times`}</span> : null}</dd></> : null}
             <dt>bought</dt>
             <dd>{at(v.created_at, tz)} · {channelWords(v.channel)}{o.sold_by ? <> · <span className="keep">{o.sold_by}</span></> : null}</dd>
@@ -140,13 +140,13 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
                   {o.payments.map(p => (
                     <li key={p.id}>
                       <div className="grow">
-                        <div className="strong">{p.status === 'failed' ? 'did not go through' : p.kind === 'refund' ? 'refund' : 'paid'} · {wayWords(p.provider)}</div>
+                        <div className="strong">{p.provider === 'comp' ? p.kind === 'refund' ? 'no money to give back: it was free of charge' : 'given free of charge' : <>{p.status === 'failed' ? 'did not go through' : p.kind === 'refund' ? 'refund' : 'paid'} · {wayWords(p.provider)}</>}</div>
                         <div className="small muted">{at(p.at, tz)}{p.by ? <> · <span className="keep">{p.by}</span></> : null}</div>
                         {p.tendered !== null && p.change !== null ? <div className="small muted num">handed over {money(p.tendered)} · change {money(p.change)}</div> : null}
                         {p.reference ? <div className="small muted">{p.provider === 'comp' ? <span className="keep">“{p.reference}”</span> : <>{p.provider === 'voucher' ? 'voucher ' : 'reference '}<span className="mono">{p.reference}</span></>}</div> : null}
                         {p.reason ? <div className="small muted keep">“{p.reason}”</div> : null}
                       </div>
-                      <span className="num strong">{p.kind === 'refund' ? '−' : ''}{money(p.amount)}</span>
+                      {p.provider === 'comp' ? p.kind === 'refund' ? null : <span className="small muted">would have cost <span className="num">{money(p.amount)}</span></span> : <span className="num strong">{p.kind === 'refund' ? '−' : ''}{money(p.amount)}</span>}
                     </li>
                   ))}
                 </ul>
@@ -212,7 +212,10 @@ function happened(a: AuditEntry, money: Money): string {
     case 'order.paid': return `paid${Array.isArray(d.by) && d.by.length ? ' · ' + d.by.map(p => wayWords(String(p))).join(' + ') : ''}`
     case 'order.comped': return `made free of charge${str(d.reason) ? ` · “${str(d.reason)}”` : ''}`
     case 'order.moved': return `moved from ${visit(d.from)} to ${visit(d.to)}`
-    case 'order.refunded': return `refunded ${typeof d.amount === 'number' ? money(d.amount) : ''}${typeof d.tickets === 'number' && d.tickets > 0 ? ` · ${d.tickets} ${d.tickets === 1 ? 'ticket' : 'tickets'} cancelled` : ''}${str(d.reason) ? ` · “${str(d.reason)}”` : ''}`
+    case 'order.refunded': {
+      const back = typeof d.amount === 'number' && d.amount > 0 ? `refunded ${money(d.amount)}` : '', gone = typeof d.tickets === 'number' && d.tickets > 0 ? `${d.tickets} ${d.tickets === 1 ? 'ticket' : 'tickets'} cancelled` : ''
+      return ([back, gone].filter(Boolean).join(' · ') || 'cancelled') + (str(d.reason) ? ` · “${str(d.reason)}”` : '')
+    }
     case 'order.resent': return `sent again${d.address_corrected === true || d.corrected === true ? ' · address corrected' : ''}`   // ("corrected" is how the box office wrote it before)
     case 'order.note_added': return 'note added'
     default: return a.action.replace(/^order\./, '').replace(/[._]/g, ' ')

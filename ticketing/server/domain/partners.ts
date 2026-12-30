@@ -338,7 +338,8 @@ export async function getImport(db: Db, orgId: string, id: string): Promise<OpsI
 export async function undoImport(db: Db, who: Who, id: string): Promise<OpsImport> {
   const orgId = who.orgId
   return db.tx(async tx => {
-    const imp = await tx.one<{ id: string; partner_id: string; run_id: string }>(sql`select id, partner_id, run_id from partner_imports where id = ${id} and org_id = ${orgId} for update`)
+    const imp = await tx.one<{ run_id: string; filename: string | null; partner: string; run: string }>(sql`select i.run_id, i.filename, p.name as partner, r.slug as run
+      from partner_imports i join partners p on p.id = i.partner_id join runs r on r.id = i.run_id where i.id = ${id} and i.org_id = ${orgId} for update of i`)
     if (!imp) throw notFound('that import does not exist')
     const gone = await tx.query<{ slot_id: string | null; admits: number }>(sql`
       update tickets set status = 'void' where org_id = ${orgId} and import_id = ${id} and source = 'partner' and status = 'valid' returning slot_id, admits`)
@@ -349,7 +350,7 @@ export async function undoImport(db: Db, who: Who, id: string): Promise<OpsImpor
     const back = new Map<string, number>()
     for (const t of gone) if (t.slot_id) back.set(t.slot_id, (back.get(t.slot_id) ?? 0) + t.admits)
     for (const [slotId, n] of back) await tx.run(sql`update slots set sold = greatest(0, sold - ${n}) where id = ${slotId} and run_id = ${imp.run_id}`)
-    await audit(tx, who, 'partner.import_undone', 'partner_import', id, { tickets: gone.length, people: gone.reduce((n, t) => n + t.admits, 0) })
+    await audit(tx, who, 'partner.import_undone', 'partner_import', id, { partner: imp.partner, run: imp.run, ...(imp.filename ? { filename: imp.filename } : {}), tickets: gone.length, people: gone.reduce((n, t) => n + t.admits, 0) })
     return getImport(tx, orgId, id)
   })
 }

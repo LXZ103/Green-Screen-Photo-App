@@ -154,6 +154,7 @@ describe('library frames/layouts + test sessions', () => {
   it('test sessions are excluded from stats', async () => {
     const sessions = new SessionStore(await tmp())
     const a = await sessions.start(), t = await sessions.start()
+    for (const s of [a, t]) await sessions.saveShot(s.id, await pngDataUrl())
     await sessions.patch(t.id, { test: true })
     const st = await sessions.stats()
     expect(st.sessions).toBe(1)

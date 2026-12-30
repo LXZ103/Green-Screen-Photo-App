@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import type { DayView, OrderView, RunDetail, TicketView } from '../../shared/api'
-import { guestMoment } from '../../shared/format'
+import { guestMoment, wholeAddress } from '../../shared/format'
 import type { Key } from '../../shared/i18n/index'
 import { api, qs } from '../lib/api'
 import { useAction, useLoad, useNow } from '../lib/hooks'
@@ -85,6 +85,9 @@ function Head({ order, eyebrow, title, wide, children }: { order: OrderView; eye
 
 // ---- paying ----
 
+/** the place the tickets are for. A gift voucher can be spent in more than one */
+const Where = ({ order }: { order: OrderView }) => (order.kind === 'voucher' ? null : <div className="store-facts"><Fact icon="pin">{order.run.venue.name} · {order.run.venue.city}</Fact></div>)
+
 function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) => void }) {
   const { t, tx, money } = useI18n()
   const errorText = useErrorText()
@@ -132,6 +135,7 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
     <div className="store-order">
       <Head order={order} eyebrow={order.run.short} title={t('pay.title')}>
         {when ? <p className="store-order-when">{when}</p> : null}
+        <Where order={order} />
       </Head>
       <div className="narrow stack store-order-body">
         {holds && !lost ? (
@@ -262,7 +266,7 @@ function Paid({ order, onChange }: { order: OrderView; onChange: (o: OrderView) 
         title={order.kind === 'voucher' ? t('paid.voucherTitle') : order.kind === 'photos' ? t('paid.photosTitle') : t('paid.title')}>
         {when ? <p className="store-order-when">{when}</p> : null}
         <div className="store-facts">
-          {order.kind !== 'voucher' ? <Fact icon="pin">{order.run.venue.name} · {order.run.venue.address}</Fact> : null}
+          {order.kind !== 'voucher' ? <Fact icon="pin">{order.run.venue.name} · {wholeAddress(order.run.venue)}</Fact> : null}
           {order.mailed ? <Fact icon="mail"><span>{t('paid.sentTo')} <span className="keep">{order.buyer.email}</span></span></Fact> : <Fact icon="info">{t('paid.here')}</Fact>}
           <Fact icon="list"><span>{t('paid.order')} <span className="mono">{order.number}</span></span></Fact>
         </div>
@@ -398,7 +402,7 @@ function Closed({ order }: { order: OrderView }) {
   return (
     <div className="store-order">
       <Head order={order} eyebrow={`${order.run.short} · ${order.number}`}
-        title={order.practice_over ? t('closed.practice') : back ? t('closed.refunded') : order.status === 'expired' ? t('closed.expired') : t('closed.cancelled')} />
+        title={order.practice_over ? t('closed.practice') : back ? t('closed.refunded') : order.status === 'expired' ? t('closed.expired') : t('closed.cancelled')}><Where order={order} /></Head>
       <div className="narrow stack store-order-body">
         <p className="muted">
           {order.practice_over ? t('closed.practiceText') : back ? tx('closed.refundedText', { amount: <Num>{m(order.refunded)}</Num> }) : order.status === 'expired' && order.kind !== 'voucher' ? t('closed.expiredText') : t('closed.cancelledText')}

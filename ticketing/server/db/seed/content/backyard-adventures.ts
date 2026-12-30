@@ -22,10 +22,10 @@ const exhibition: SeedExhibition = {
   duration_minutes: 60,
   ages: { en: 'Best for ages 3 to 10', es: 'Ideal de 3 a 10 años' },
   good_to_know: [
-    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan boleto.' },
+    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan entrada.' },
     {
       en: 'Your ticket is good for one day. Arrive at any time during opening hours, up to one hour before closing.',
-      es: 'Tu boleto vale para un día. Llega a cualquier hora dentro del horario, hasta una hora antes del cierre.',
+      es: 'Tu entrada vale para un día. Llega a cualquier hora dentro del horario, hasta una hora antes del cierre.',
     },
     {
       en: 'Children must stay with an adult at all times. Dress for play: little explorers tend to end up on the floor.',
@@ -41,7 +41,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'Do we need to book a time?', es: '¿Hay que reservar una hora?' },
       a: {
         en: 'No. Tickets are for a day. Pick your date and come whenever it suits your family, nap times included.',
-        es: 'No. Los boletos son por día. Elige tu fecha y ven cuando le convenga a tu familia, siestas incluidas.',
+        es: 'No. Las entradas son por día. Elige tu fecha y ven cuando le convenga a tu familia, siestas incluidas.',
       },
     },
     {

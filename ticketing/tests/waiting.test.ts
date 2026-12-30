@@ -350,7 +350,7 @@ describe('leaving a waiting list', () => {
     w.app.config.email.bulkADay = 1
     await tell()
     const left = (await mails()).find(m => m.to_email)!, link = stopLink(left), company = w.app.config.orgName
-    expect((await guest.api('GET', `/api/news/${link}`)).data).toEqual({ kind: 'waiting', company, state: 'on', show: 'Test Show', locale: 'en' })
+    expect((await guest.api('GET', `/api/news/${link}`)).data).toEqual({ kind: 'waiting', company, state: 'on', show: 'Test Show (Testville)', locale: 'en' })
     expect((await guest.api('POST', `/api/news/${link}`, { yes: false })).data).toEqual({ kind: 'waiting', company, state: 'stopped', show: null, locale: 'en' })
     expect((await mails()).filter(m => m.to_email)).toEqual([])   // and now it never goes
   })
@@ -362,7 +362,7 @@ describe('leaving a waiting list', () => {
     await opens(); await tell()
     const link = stopLink((await mails())[0]), company = w.app.config.orgName
     // looking changes nothing here either
-    for (let i = 0; i < 2; i++) expect((await guest.api('GET', `/api/news/${link}`)).data).toEqual({ kind: 'waiting', company, state: 'on', show: 'Second Show', locale: 'en' })
+    for (let i = 0; i < 2; i++) expect((await guest.api('GET', `/api/news/${link}`)).data).toEqual({ kind: 'waiting', company, state: 'on', show: 'Second Show (Othertown)', locale: 'en' })
     // and a link of a waiting list puts nobody on the news list
     await guest.api('POST', `/api/news/${link}`, { yes: true, words: (await words()).news.en.id })
     expect((await w.api('GET', '/api/admin/marketing/news')).data).toMatchObject({ on: 0, waiting: 0 })

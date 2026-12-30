@@ -5,7 +5,7 @@ import { useAction, useLoad } from '../../lib/hooks'
 import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Icon, Note, Select, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
 import type { AdminPageProps } from '../types'
-import { atHere, count, Empty, Facts, Kpis, LinkButton, Num, OpsPage, percentOf, plural, Share, TableCard, Tabs, useProblems, Waiting } from './ui'
+import { atHere, count, Empty, Facts, Kpis, LinkButton, Num, OpsPage, percentOf, plural, Share, TableCard, Tabs, useProblems, Waiting, yourClock } from './ui'
 
 // Partner sellers: other companies sell tickets on their own systems, and their lists are imported so those tickets scan at our door.
 // /admin/partners           the partners            /admin/partners/new, /admin/partners/<id>   add or change one
@@ -288,7 +288,7 @@ function Imports() {
         {rows => !rows.length ? <Empty>no lists imported yet.</Empty> : (
           <TableCard dim={list.loading}>
             <table className="table admin-ops-list">
-              <thead><tr><th>imported</th><th>partner</th><th>exhibition</th><th className="admin-ops-wide">file</th><th className="right">tickets made</th><th className="right admin-ops-wide">left out</th><th className="right">used</th><th>state</th></tr></thead>
+              <thead><tr><th>imported (your clock)</th><th>partner</th><th>exhibition</th><th className="admin-ops-wide">file</th><th className="right">tickets made</th><th className="right admin-ops-wide">left out</th><th className="right">used</th><th>state</th></tr></thead>
               <tbody>
                 {rows.map(i => (
                   <tr key={i.id} className="click" onClick={() => navigate(`/admin/partners/imports/${i.id}`)}>
@@ -323,7 +323,7 @@ function OneImport({ id }: { id: string }) {
       {i => (
         <OpsPage
           title={<>list from <span className="keep">{i.partner}</span></>}
-          sub={<span className="row wrapping" style={{ gap: 10 }}><span>{i.run} · {i.city} · imported {atHere(i.created_at)}</span><ImportState i={i} /></span>}
+          sub={<span className="row wrapping" style={{ gap: 10 }}><span>{i.run} · {i.city} · imported {yourClock(i.created_at)}</span><ImportState i={i} /></span>}
           crumb={{ to: '/admin/partners/imports', label: 'imported lists' }}
           actions={i.can_undo ? <Button variant="ghost" icon="undo" onClick={() => setAsking(true)}>undo this list</Button> : null}
         >
@@ -340,7 +340,7 @@ function OneImport({ id }: { id: string }) {
               ['exhibition', `${i.run} · ${i.city}`],
               ['file', <span className="keep">{i.filename ?? 'pasted'}</span>],
               ['imported by', <span className="keep">{i.by ?? '–'}</span>],
-              ['imported', atHere(i.created_at)],
+              ['imported', yourClock(i.created_at)],
             ]} />
           </div>
           {i.problems.length ? (

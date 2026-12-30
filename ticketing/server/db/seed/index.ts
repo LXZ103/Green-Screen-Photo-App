@@ -1,7 +1,7 @@
-import type { Weekly } from '../../../shared/api'
+import { WEEKDAYS, type Weekly } from '../../../shared/api'
 import { sql, type Db } from '../index'
 import { newId } from '../../lib/ids'
-import { addDays, todayIn } from '../../lib/tz'
+import { addDays, todayIn, weekdayOf } from '../../lib/tz'
 import { EXHIBITIONS } from './content/index'
 import type { SeedExhibition } from './content/types'
 
@@ -9,6 +9,12 @@ import type { SeedExhibition } from './content/types'
 // with invented dates and prices, all marked as examples. Nothing is loaded when any exhibition already exists.
 
 const slugify = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+/** the nearest day with opening hours, from this one on (1) or back from it (-1): no show says that it opens or ends on a day it is closed */
+export function openDay(weekly: Weekly, day: string, step: 1 | -1): string {
+  for (let i = 0; i < 7; i++) { const near = addDays(day, i * step); if (weekly[WEEKDAYS[weekdayOf(near)]]?.length) return near }
+  return day
+}
 
 export async function seedExamples(db: Db, orgId: string, now: Date): Promise<number> {
   const any = await db.one(sql`select 1 as x from exhibitions where org_id = ${orgId} limit 1`)
@@ -21,17 +27,22 @@ export async function seedExamples(db: Db, orgId: string, now: Date): Promise<nu
 }
 
 export async function seedOne(db: Db, orgId: string, ex: SeedExhibition, sort: number, now: Date): Promise<string> {
-  const exId = newId('exh'), venueId = newId('ven'), runId = newId('run')
+  const exId = newId('exh')
   const art = { hero: `/exhibits/${ex.slug}/hero.jpg`, card: `/exhibits/${ex.slug}/card.jpg`, tall: `/exhibits/${ex.slug}/tall.jpg`, voucher: `/exhibits/${ex.slug}/voucher.jpg` }
   const content = { tagline: ex.tagline, description: ex.description, highlights: ex.highlights, ages: ex.ages, good_to_know: ex.good_to_know, faq: ex.faq }
   await db.run(sql`insert into exhibitions (id, org_id, slug, name, short, content, art, tint, duration_minutes, voucher, sort)
     values (${exId}, ${orgId}, ${ex.slug}, ${ex.name}, ${ex.short}, ${sql.json(content)}, ${sql.json(art)}, ${ex.tint}, ${ex.duration_minutes}, ${sql.json(ex.voucher)}, ${sort})`)
-  const v = ex.venue
+  return seedRun(db, orgId, exId, ex, now)
+}
+
+/** one city of an exhibition that is there: its venue, its dates and prices, and all that is sold there */
+export async function seedRun(db: Db, orgId: string, exId: string, ex: SeedExhibition, now: Date): Promise<string> {
+  const venueId = newId('ven'), runId = newId('run'), v = ex.venue
   await db.run(sql`insert into venues (id, org_id, name, city, region, country, address, timezone, currency, locale, tax)
     values (${venueId}, ${orgId}, ${v.name}, ${v.city}, ${v.region ?? null}, ${v.country}, ${v.address}, ${v.timezone}, ${v.currency}, ${v.locale}, ${sql.json(v.tax)})`)
   const r = ex.run
-  const startsOn = addDays(todayIn(v.timezone, now), r.starts_in_days)
-  const endsOn = addDays(startsOn, r.length_days)
+  const startsOn = openDay(r.weekly, addDays(todayIn(v.timezone, now), r.starts_in_days), 1)
+  const endsOn = openDay(r.weekly, addDays(startsOn, r.length_days), -1)
   const peaks = (r.peak_days ?? []).map(d => addDays(startsOn, d))
   await db.run(sql`insert into runs (id, org_id, exhibition_id, venue_id, slug, status, starts_on, ends_on, weekly, peak_dates, slot_minutes, slot_capacity, last_entry_minutes,
       day_capacity, open_capacity, fee_per_ticket, fee_display, reschedule_cutoff_hours, is_example)

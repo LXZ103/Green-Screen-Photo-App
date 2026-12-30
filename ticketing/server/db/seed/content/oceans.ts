@@ -42,11 +42,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'With a timed ticket, arrive 10 minutes early. With a day ticket, come when you like on the day you chose.',
-      es: 'Con boleto con hora, llega 10 minutos antes. Con boleto de día, ven cuando quieras el día que elegiste.',
+      es: 'Con entrada con hora, llega 10 minutos antes. Con entrada de día, ven cuando quieras el día que elegiste.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Prams and wheelchairs are welcome. The whole route is step-free.',
@@ -59,10 +59,10 @@ const exhibition: SeedExhibition = {
   ],
   faq: [
     {
-      q: { en: 'What is the day ticket?', es: '¿Qué es el boleto de día?' },
+      q: { en: 'What is the day ticket?', es: '¿Qué es la entrada de día?' },
       a: {
         en: 'It has no entry time. Choose your day and come in whenever you like, until last entry. It costs a little more than a timed ticket.',
-        es: 'No tiene hora de entrada. Elige tu día y entra cuando quieras, hasta el último acceso. Cuesta un poco más que un boleto con hora.',
+        es: 'No tiene hora de entrada. Elige tu día y entra cuando quieras, hasta el último acceso. Cuesta un poco más que una entrada con hora.',
       },
     },
     {
@@ -163,7 +163,7 @@ const exhibition: SeedExhibition = {
     },
     {
       code: 'day',
-      name: { en: 'Day ticket', es: 'Boleto de día' },
+      name: { en: 'Day ticket', es: 'Entrada de día' },
       description: {
         en: 'Walk in at any time on the day you choose',
         es: 'Entra a cualquier hora del día que elijas',
@@ -214,7 +214,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Sounds of the sea audio guide', es: 'Audioguía Sonidos del mar' },
       description: {
         en: 'Whale song, crackling reefs and the story of each part of the ocean, on your own phone. Bring headphones.',
-        es: 'Cantos de ballena, arrecifes que crujen y la historia de cada parte del océano, en tu propio celular. Trae audífonos.',
+        es: 'Cantos de ballena, arrecifes que crujen y la historia de cada parte del océano, en tu propio teléfono. Trae audífonos.',
       },
       price: 700,
     },

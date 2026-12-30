@@ -45,7 +45,7 @@ function Loaded({ company: c, practice, onSaved }: { company: CompanyPage; pract
           <TextInput type="url" value={f.privacy_url} bad={!!form.err('privacy_url')} maxLength={500} disabled={!c.can_change} placeholder="https://" onChange={e => set({ privacy_url: e.target.value })} />
         </Field>
       </div>
-      <Switch on={f.remember_until_no} disabled={!c.can_change} onChange={remember_until_no => set({ remember_until_no })} label="keep the link for guests who have not answered"
+      <Switch on={f.remember_until_no} disabled={!c.can_change} onChange={remember_until_no => set({ remember_until_no })} label="remember where a guest came from until they say no"
         hint="only for shows in the united states, australia and mexico. ask your lawyer first. guests can always say no." />
       {/* not red: the red save of this page belongs to the form above */}
       {c.can_change ? <div className="mk-foot"><Says form={form} idle={changed ? 'not saved yet' : undefined} /><Button onClick={() => void save()} busy={form.busy} disabled={!changed}>save</Button></div> : null}

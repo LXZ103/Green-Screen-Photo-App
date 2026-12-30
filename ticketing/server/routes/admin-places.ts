@@ -126,9 +126,10 @@ export const adminPlaceRoutes: Route[] = [
       if (b.fever !== null && to > hall) refuseTooBig('fever', b.kind === 'slot' ? `the hall takes ${hall} at that time` : `there are ${hall} ${KIND[b.kind]}${b.kind === 'day' ? ' for that day' : ''}`)
       await refuseSoldAlready(tx, run, c, () => 'fever', s => (s.kind === at.kind && s.date === at.date && s.time === at.time ? { from, to } : null))
       await setPlaces(tx, run, at, own, b.fever)
-      await audit(tx, actorOf(c), 'fever_places.changed', 'run', run.id, b.kind === 'open' ? { run: run.slug, kind: KIND.open, from, to } : {
-        run: run.slug, date: at.date, ...(b.kind === 'slot' ? { time: at.time } : { kind: KIND.day }), ...(own !== null || b.fever !== null ? { hall, fever: to } : { numbers: 'back to the run\'s own' }),
-      })
+      // two numbers can come in one go: each has a line of its own, and only when it is another one now
+      const back = 'back to the run\'s own', here = { run: run.slug, ...(b.kind === 'open' ? {} : { date: at.date }), ...(b.kind === 'slot' ? { time: at.time } : {}) }
+      if (hall !== (row?.hall ?? hallOf(run, b.kind))) await audit(tx, actorOf(c), 'capacity.changed', 'run', run.id, { ...here, ...(b.kind === 'day' ? { day_tickets: true } : {}), capacity: own ?? back })
+      if (to !== from) await audit(tx, actorOf(c), 'fever_places.changed', 'run', run.id, { ...here, ...(b.kind === 'slot' ? {} : { kind: KIND[b.kind] }), ...(b.kind === 'open' ? { from, to } : { fever: b.fever ?? back }) })
       return runById(tx, c.orgId, id)
     })
     return oneDay(c, run, b.date ?? todayIn(run.timezone, c.now))

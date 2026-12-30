@@ -58,10 +58,11 @@ export interface ChannelsReport { range: ReportRange; groups: CurrencyGroup<Chan
 
 /** the ways of paying, in the order reports list them */
 export const PROVIDERS: string[] = ['practice', 'cash', 'card_terminal', 'voucher', 'comp', 'invoice']
-export const PROVIDER_LABELS: Record<string, string> = { practice: 'practice card', cash: 'cash', card_terminal: 'card machine', voucher: 'gift voucher', comp: 'complimentary', invoice: 'invoice' }
+export const PROVIDER_LABELS: Record<string, string> = { practice: 'practice card', cash: 'cash', card_terminal: 'card machine', voucher: 'gift voucher', comp: 'free of charge', invoice: 'invoice' }
 export interface PaymentTotals { payments: number; taken: number; refunds: number; net: number }
-export interface PaymentRow extends PaymentTotals { provider: string }
-/** money_in: the net of everything except gift vouchers and complimentary tickets, which bring in no new money */
+/** worth: only for what was free of charge. payments is how many orders that were, this is what they would have cost, and nothing of them is in the totals */
+export interface PaymentRow extends PaymentTotals { provider: string; worth?: number }
+/** money_in: the net of everything except gift vouchers, which bring in no new money */
 export interface PaymentsReport { range: ReportRange; groups: CurrencyGroup<PaymentRow, PaymentTotals & { money_in: number }>[] }
 
 export interface AttendanceTotals {
@@ -158,7 +159,7 @@ export interface OpsGroupRow {
   id: string; reference: string; kind: 'school' | 'group'; status: GroupStatus
   group_name: string; contact_name: string; contact_email: string
   size: number; preferred_date: string | null; preferred_time: string | null
-  run_id: string; run: string; city: string; currency: string; country: string
+  run_id: string; run: string; city: string; currency: string; country: string; timezone: string
   /** the agreed price per person: the programme's price until a quote changes it */
   price_per_head: number | null
   created_at: string; updated_at: string
@@ -168,7 +169,7 @@ export interface OpsGroup extends OpsGroupRow {
   contact_phone: string | null; locale: Locale
   notes: string | null; staff_notes: string | null
   programme: { id: string; code: string; name: L; description: L; price_per_head: number; min_size: number } | null
-  venue: string; timezone: string
+  venue: string
   /** today's date at the venue */
   today: string
   starts_on: string; ends_on: string

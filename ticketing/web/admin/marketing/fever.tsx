@@ -70,8 +70,10 @@ const dayAt = (at: Date | string, zone: string): string => new Intl.DateTimeForm
 const daySaid = (day: string, today: string): string => (day === today ? 'today' : day === addDays(today, -1) ? 'yesterday' : dayWords(day, today))
 /** "today, 07:10", "yesterday, 18:40", "28 december, 18:40", with the year when it is another one. On the reader's own clock */
 export const whenSaid = (iso: string, now: Date, between = ', ', zone = hereZone): string => `${daySaid(dayAt(iso, zone), dayAt(now, zone))}${between}${moment(iso, zone, 'en').slice(-5)}`
+/** the same for sales, where staff may think of the venue's clock */
+const yourClock = (iso: string, now: Date): string => `${whenSaid(iso, now)} (your clock)`
 /** when the newest sale was made. Of a list that has only days we know only the day */
-export const newestSaid = (p: Pick<FeverPage, 'newest' | 'newest_day'>, now: Date): string | null => (p.newest_day ? daySaid(p.newest_day, dayAt(now, hereZone)) : p.newest && whenSaid(p.newest, now))
+export const newestSaid = (p: Pick<FeverPage, 'newest' | 'newest_day'>, now: Date): string | null => (p.newest_day ? daySaid(p.newest_day, dayAt(now, hereZone)) : p.newest && yourClock(p.newest, now))
 /** "28 december", with the year when it is not this one */
 export const dayWords = (date: string, today: string): string => longDate(date, 'en').replace(/^\S+ /, '').replace(date.slice(0, 4) === today.slice(0, 4) ? / \d{4}$/ : /$^/, '').toLowerCase()
 /** a name as fever writes it */
@@ -99,7 +101,7 @@ const WRONG: Record<FeverError, string> = {
 export function standsAt(p: FeverPage, latest: Pick<Latest, 'busy' | 'words'>, now: Date): { head: string; sub: string | null; notes: { tone?: 'warn' | 'bad'; text: string }[] } {
   const s = p.feed_state, notes: { tone?: 'warn' | 'bad'; text: string }[] = [], ok = s?.ok_at ?? null
   // fever's own answer holds every sale up to that moment. A file ends with the last sale in it
-  const upTo = ok && (!p.newest || ok > p.newest) ? whenSaid(ok, now) : newestSaid(p, now)
+  const upTo = ok && (!p.newest || ok > p.newest) ? yourClock(ok, now) : newestSaid(p, now)
   const head = upTo ? `fever's sales up to ${upTo}.` : p.has_any ? 'there is no sale in what fever sent.' : 'no fever sales here yet.'
   const file = p.files.find(f => !f.is_example) ?? p.files[0]
   if (!s?.first_day) {

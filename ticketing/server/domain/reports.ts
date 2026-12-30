@@ -10,7 +10,7 @@ import { plainMoney } from '../../shared/money'
 import { sql, type Db, type Sql } from '../db/index'
 import { addDays, todayIn } from '../lib/tz'
 import { slotTimesOn, type RunRow } from './catalog'
-import { countedOrders, countedTickets } from './orders'
+import { countedOrders, countedTickets, FREE } from './orders'
 
 // The back office's reports. Every one answers for one run or for every run, and for a range of days.
 // A day is the venue's own day: an order paid at 23:30 in Sydney belongs to that Sydney day, wherever the server is.
@@ -40,8 +40,6 @@ const PLACE = sql`join runs r on r.id = o.run_id and r.org_id = o.org_id join ve
 const PAYMENTS = sql`payments p join orders o on o.id = p.order_id and o.org_id = p.org_id ${PLACE}`
 /** how many tickets an order has: joined as tk */
 const TICKETS_OF_ORDER = sql`left join lateral (select coalesce(sum(i.qty), 0)::int as n from order_items i where i.order_id = o.id and i.kind = 'ticket') tk on true`
-/** an order given away free of charge. It keeps its prices, so that its papers can say what was given, but nobody paid them. */
-const FREE = sql`exists (select 1 from payments f where f.order_id = o.id and f.org_id = o.org_id and f.provider = 'comp' and f.kind = 'charge' and f.status = 'succeeded')`
 /** 0 for a free order and 1 for any other: its amounts count this many times, its tickets and people always do. Joined as paying */
 const PAYING = sql`cross join lateral (select case when ${FREE} then 0 else 1 end as n) paying`
 
@@ -161,10 +159,7 @@ export async function channelsReport(db: Db, s: Scope): Promise<ChannelsReport> 
 
 // ---- by way of paying ----
 
-/** these bring no new money: a gift voucher was paid for when it was sold, and a complimentary ticket is free */
-const NOT_MONEY = new Set(['voucher', 'comp'])
-
-/** every payment, gift voucher sales included, by how it was paid */
+/** every payment, gift voucher sales included, by how it was paid. An order given free of charge has a row too, but no money in it: what it would have cost stands beside it and is in no sum */
 export async function paymentsReport(db: Db, s: Scope): Promise<PaymentsReport> {
   const [taken, back] = await Promise.all([
     db.query<{ currency: string; provider: string; payments: number; taken: number }>(sql`
@@ -184,12 +179,14 @@ export async function paymentsReport(db: Db, s: Scope): Promise<PaymentsReport> 
     const rows = [...PROVIDERS, ...new Set(others)].map((provider): PaymentRow => {
       const a = taken.find(r => r.currency === currency && r.provider === provider)
       const refunds = back.find(r => r.currency === currency && r.provider === provider)?.refunds ?? 0
+      if (provider === 'comp') return { provider, payments: a?.payments ?? 0, taken: 0, refunds: 0, net: 0, worth: a?.taken ?? 0 }
       return { provider, payments: a?.payments ?? 0, taken: a?.taken ?? 0, refunds, net: (a?.taken ?? 0) - refunds }
     })
     const total = { payments: 0, taken: 0, refunds: 0, net: 0, money_in: 0 }
     for (const r of rows) {
+      if (r.provider === 'comp') continue
       total.payments += r.payments; total.taken += r.taken; total.refunds += r.refunds; total.net += r.net
-      if (!NOT_MONEY.has(r.provider)) total.money_in += r.net
+      if (r.provider !== 'voucher') total.money_in += r.net   // a gift voucher was paid for when it was sold
     }
     return { rows, total, weight: total.payments }
   })
@@ -458,8 +455,8 @@ async function table(db: Db, s: Scope, name: CsvReport, opts: { day: string | nu
     case 'payments': {
       const r = await paymentsReport(db, s)
       return {
-        header: ['paid by', 'currency', 'payments', 'taken', 'refunds', 'net'],
-        rows: r.groups.flatMap(g => g.rows.map(p => [PROVIDER_LABELS[p.provider] ?? p.provider, g.currency, n(p.payments), money(p.taken, g.currency), money(p.refunds, g.currency), money(p.net, g.currency)])),
+        header: ['paid by', 'currency', 'payments', 'taken', 'refunds', 'net', 'would have cost'],
+        rows: r.groups.flatMap(g => g.rows.map(p => [PROVIDER_LABELS[p.provider] ?? p.provider, g.currency, n(p.payments), money(p.taken, g.currency), money(p.refunds, g.currency), money(p.net, g.currency), p.worth === undefined ? '' : money(p.worth, g.currency)])),
       }
     }
     case 'attendance': {

@@ -46,7 +46,7 @@ const exhibition: SeedExhibition = {
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Strollers and wheelchairs are welcome. The whole route is step-free.',
@@ -62,7 +62,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'Do I need to book a time?', es: '¿Tengo que reservar una hora?' },
       a: {
         en: 'Yes. Every ticket is for an entry time, and entry times run every 30 minutes. Once you are inside, you can stay until closing.',
-        es: 'Sí. Cada boleto es para una hora de entrada, con turnos cada 30 minutos. Una vez adentro, puedes quedarte hasta el cierre.',
+        es: 'Sí. Cada entrada es para una hora concreta, con turnos cada 30 minutos. Una vez adentro, puedes quedarte hasta el cierre.',
       },
     },
     {
@@ -76,7 +76,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'Is tax included in the price?', es: '¿El precio incluye impuestos?' },
       a: {
         en: 'No. Sales tax is added at checkout, and you see the full total before you pay. There is no booking fee.',
-        es: 'No. El impuesto sobre las ventas se suma al pagar, y ves el total completo antes de confirmar. No hay cargo por servicio.',
+        es: 'No. El impuesto sobre las ventas se suma al pagar, y ves el total completo antes de confirmar. No hay gastos de gestión.',
       },
     },
   ],
@@ -246,7 +246,7 @@ const exhibition: SeedExhibition = {
     },
   ],
   voucher: {
-    title: { en: 'A ticket to the red planet', es: 'Un boleto al planeta rojo' },
+    title: { en: 'A ticket to the red planet', es: 'Una entrada al planeta rojo' },
     blurb: {
       en: 'For anyone who has looked up and wondered. They choose the launch day.',
       es: 'Para quien alguna vez miró al cielo y se hizo preguntas. Quien lo recibe elige el día del despegue.',

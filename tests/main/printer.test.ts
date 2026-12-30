@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readFile, readdir } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import type { PrinterDriver, Session } from '../../src/shared/types'
@@ -44,6 +44,29 @@ describe('VirtualPdfPrinter', () => {
     expect(pdf.startsWith('%PDF-1.4')).toBe(true)
     expect(pdf).toContain('/MediaBox [0 0 288 432]')
     expect(pdf).toContain('%%EOF')
+  })
+})
+
+describe('old pdf files', () => {
+  it('go after as many days as the photos; 0 keeps them; files the booth did not write stay', async () => {
+    const dir = join(await tmp(), 'prints'), day = 86_400_000, now = Date.now(), p = new VirtualPdfPrinter(dir)
+    expect(await p.purgeOlderThan(30)).toBe(0) // nothing was ever printed: there is no folder yet
+    await mkdir(dir)
+    const job = (days: number) => `vpdf-${Math.round(now - days * day).toString(36)}-0a1b`
+    const own = ['menu.pdf', 'vpdf-notes.txt', `${job(90)}.docx`]
+    const fresh = [`${job(29)}.png`, `${job(29)}.pdf`], old = [`${job(31)}.png`, `${job(31)}.pdf`, `${job(31)}.copies.txt`]
+    for (const n of [...own, ...fresh, ...old]) await writeFile(join(dir, n), 'x')
+    expect(await p.purgeOlderThan(0, now)).toBe(0)
+    expect(await p.purgeOlderThan(30, now)).toBe(3)
+    expect((await readdir(dir)).sort()).toEqual([...own, ...fresh].sort())
+  })
+  it('knows the names the printer really writes', async () => {
+    const d = await tmp(), file = join(d, 'sheet.png'), p = new VirtualPdfPrinter(join(d, 'prints'))
+    await writeFile(file, Buffer.from((await pngDataUrl()).split(',')[1], 'base64'))
+    await p.print({ printer: VIRTUAL_PRINTER, file, size: '4x6', copies: 2 })
+    expect(await p.purgeOlderThan(1)).toBe(0)
+    expect(await p.purgeOlderThan(1, Date.now() + 2 * 86_400_000)).toBe(3)
+    expect(await readdir(join(d, 'prints'))).toEqual([])
   })
 })
 

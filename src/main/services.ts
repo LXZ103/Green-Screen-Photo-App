@@ -106,9 +106,10 @@ export function createServices(o: ServiceOptions): Services {
     const [layouts, st] = [await library.layouts(), await settings.get()]
     return layouts.find(l => l.id === st.defaultLayoutId)?.size ?? '4x6'
   }
+  const pdfPrinter = new VirtualPdfPrinter(printsDir)
   const printQueue = new PrintQueue({
     real: o.realPrinter,
-    virtual: new VirtualPdfPrinter(printsDir),
+    virtual: pdfPrinter,
     getSettings: () => settings.get(),
     getSession: id => sessions.get(id),
     addPrinted: (id, n, virtual) => sessions.update(id, s => { s.printed += n; if (virtual) s.pdfs = (s.pdfs ?? 0) + n }),
@@ -123,8 +124,8 @@ export function createServices(o: ServiceOptions): Services {
   const cutout = new AiCutout([join(o.dataDir, 'models'), ...(o.resourcesDir ? [join(o.resourcesDir, 'models')] : [])])
   const stopCleanup = scheduleDaily(async () => {
     const days = (await settings.get()).retentionDays ?? 30
-    const n = await sessions.purgeOlderThan(days)
-    if (n) log.info(`retention: purged files of ${n} sessions older than ${days}d`)
+    const n = await sessions.purgeOlderThan(days), files = await pdfPrinter.purgeOlderThan(days)
+    if (n || files) log.info(`retention: purged files of ${n} sessions and ${files} files of the pdf printer older than ${days}d`)
   }, e => log.error('retention cleanup failed', e))
   const share = new ShareService({ dataDir: o.dataDir, settings, sessions })
   const tickets = new TicketsClient(async () => (await settings.get()).tickets, o.ticketsFetch)

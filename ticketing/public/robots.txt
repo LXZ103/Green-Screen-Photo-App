@@ -1,2 +1,28 @@
+# Programs that show a link as a card, in a chat or in a post, may read the shop's pages and its pictures: only then does a shared link look like the show.
+# Orders, tickets, news and everything for staff are closed to them too.
+User-agent: facebookexternalhit
+User-agent: Facebot
+User-agent: WhatsApp
+User-agent: Twitterbot
+User-agent: LinkedInBot
+User-agent: Slackbot
+User-agent: Slackbot-LinkExpanding
+User-agent: Slack-ImgProxy
+User-agent: Applebot
+User-agent: TelegramBot
+User-agent: Discordbot
+User-agent: SkypeUriPreview
+User-agent: Pinterestbot
+User-agent: redditbot
+Disallow: /o/
+Disallow: /t/
+Disallow: /n/
+Disallow: /api/
+Disallow: /admin
+Disallow: /staff
+Disallow: /kiosk
+Allow: /
+
+# Nothing here is for search engines.
 User-agent: *
 Disallow: /

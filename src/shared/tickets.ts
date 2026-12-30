@@ -270,6 +270,8 @@ export function visitLabel(v: { date: string | null; time: string | null }): str
   if (v.time) parts.push(/^\d{1,2}:\d{2}(:\d{2})?$/.test(v.time) ? v.time.split(':').slice(0, 2).join(':') : v.time)
   return parts.join(', ')
 }
+/** The visit of an order. Tickets without a date are flex or vip: they are good on any day. Photos sold on their own have no tickets and no date. */
+export const visitLine = (o: Pick<TicketOrder, 'visit' | 'tickets'>): string => visitLabel(o.visit) || (o.tickets.total > 0 ? 'any day' : 'no date booked')
 /** '3 tickets, 1 used' */
 export function ticketsLine(t: { total: number; used: number }): string {
   const n = `${t.total} ${t.total === 1 ? 'ticket' : 'tickets'}`

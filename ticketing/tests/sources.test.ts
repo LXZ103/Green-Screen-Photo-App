@@ -133,7 +133,7 @@ describe('our own sales', () => {
     const { db, orgId, call, caller } = await exampleShop()
     expect((await call<{ orders: number }>('POST', '/api/admin/ops/example-sales')).orders).toBeGreaterThan(1200)
     const runs = (await call<{ id: string }[]>('GET', '/api/admin/ops/runs')).map(r => r.id)
-    expect(runs.length).toBe(25)   // the twenty-four, and the one that is only coming soon
+    expect(runs.length).toBe(28)   // the twenty-four, three more cities, and the one that is only coming soon
     const channels = async (get: typeof call, run: string) => sorted(ofChannels(await get<ChannelsReport>('GET', `/api/admin/ops/reports/channels?${DAYS}&run=${run}`)))
     const mine = async (get: typeof call, run: string, more = '') => sorted(ofSources(await get<SourcesReport>('GET', `${SOURCES}?${DAYS}&run=${run}&seller=ours${more}`)))
 
@@ -740,16 +740,16 @@ describe('the page, as a manager sees it', () => {
     expect(words(await page('seller=fever'))).toMatch(/there are no fever sales here yet\. bring them in on the fever page \. no sales on these days\. $/)
     const unsorted = await event(null)
     await fever(await event()); await fever(unsorted)
-    expect(words(await page())).toMatch(/the newest sale at fever was made on \d+ Mar 2027, \d\d:\d\d\. 1 fever order is in no report yet: say which exhibition it belongs to\. sort them out/)
+    expect(words(await page())).toMatch(/the newest sale at fever was made on \d+ Mar 2027, \d\d:\d\d \(your clock\)\. 1 fever order is in no report yet: say which exhibition it belongs to\. sort them out/)
     await fever(unsorted)
     await w.db.run(sql`insert into fever_files (id, org_id, filename, finished_at) values ('fvf_1', ${w.orgId}, 'a.csv', '2027-03-09T15:00:00Z')`)
-    expect(words(await page())).toMatch(/fever’s figures are from \d+ Mar 2027, \d\d:\d\d\. the newest sale in them was made on \d+ Mar 2027, \d\d:\d\d\. 2 fever orders are in no report yet: say which exhibition they belong to\./)
+    expect(words(await page())).toMatch(/fever’s figures are from \d+ Mar 2027, \d\d:\d\d \(your clock\)\. the newest sale in them was made on \d+ Mar 2027, \d\d:\d\d \(your clock\)\. 2 fever orders are in no report yet: say which exhibition they belong to\./)
     expect(words(await page('seller=ours'))).not.toMatch(/fever’s figures|in no report yet/)
     // a list that has only days: its sales stand at noon at the venue, and nobody told us that it was noon
     await fever(await event(), { via: 'file', at: '2027-03-10T12:00:00Z' })
     expect(words(await page())).toContain('. the newest sale in them was made on 10 Mar 2027. 2 fever orders')
     await fever(await event(), { via: 'file', at: '2027-03-10T12:01:00Z' })
-    expect(words(await page())).toMatch(/the newest sale in them was made on \d+ Mar 2027, \d\d:01\. 2 fever orders/)
+    expect(words(await page())).toMatch(/the newest sale in them was made on \d+ Mar 2027, \d\d:01 \(your clock\)\. 2 fever orders/)
     const asks = async (got: number | null, feed = true, query = '') => { await page(query, async path => { const r = await ask<any>(path); return r.fever ? { ...r, fever: { ...r.fever, feed, newest: null, got: got && new Date(Date.now() - got * 60_000).toISOString() } } : r }); return given.latest }
     expect([await asks(61), await asks(59), await asks(null), await asks(61, false), await asks(61, true, 'seller=ours')]).toEqual([true, false, true, false, false])
     const silent = async (got: string | null) => words(await page('', async path => { const r = await ask<any>(path); return r.fever ? { ...r, fever: { ...r.fever, feed: true, newest: null, waiting: 0, got } } : r }))

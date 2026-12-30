@@ -22,10 +22,10 @@ const exhibition: SeedExhibition = {
   duration_minutes: 75,
   ages: { en: 'All ages', es: 'Para todas las edades' },
   good_to_know: [
-    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan boleto.' },
+    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan entrada.' },
     {
       en: 'Your ticket covers one full day. Come in whenever you like during opening hours; last entry is one hour before closing.',
-      es: 'Tu boleto vale para un día completo. Entra cuando quieras dentro del horario; el último ingreso es una hora antes del cierre.',
+      es: 'Tu entrada vale para un día completo. Entra cuando quieras dentro del horario; el último ingreso es una hora antes del cierre.',
     },
     {
       en: 'Small bags are fine. Large backpacks and luggage go in the coat check by the entrance.',
@@ -55,7 +55,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'How do the photo packages work?', es: '¿Cómo funcionan los paquetes de fotos?' },
       a: {
         en: 'Add one when you book, or buy it at the box office. Show your ticket at the photo booth and collect your prints on the spot. The digital copies arrive by email.',
-        es: 'Agrégalo al reservar o cómpralo en la taquilla. Muestra tu boleto en la cabina de fotos y recibe tus impresiones al momento. Las copias digitales llegan por correo.',
+        es: 'Agrégalo al reservar o cómpralo en la taquilla. Muestra tu entrada en la cabina de fotos y recibe tus impresiones al momento. Las copias digitales llegan por correo.',
       },
     },
   ],
@@ -210,7 +210,7 @@ const exhibition: SeedExhibition = {
     },
   ],
   voucher: {
-    title: { en: 'A ticket to the unknown', es: 'Un boleto hacia lo desconocido' },
+    title: { en: 'A ticket to the unknown', es: 'Una entrada a lo desconocido' },
     blurb: {
       en: 'For the person who always wants to know what is over the next hill. They pick the day; the adventure is on you.',
       es: 'Para quien siempre quiere saber qué hay detrás de la próxima colina. Esa persona elige el día; la aventura corre por tu cuenta.',

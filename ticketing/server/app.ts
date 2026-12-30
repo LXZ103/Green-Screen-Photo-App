@@ -1,6 +1,7 @@
 import type { Config } from './config'
 import type { Db } from './db/index'
 import { migrate } from './db/schema'
+import { seedExampleCities } from './db/seed/cities'
 import { seedExamples } from './db/seed/index'
 import { seedExampleMarketing } from './db/seed/marketing'
 import { seedExampleSales } from './db/seed/sales'
@@ -49,6 +50,8 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
     if (config.seedExamples) await seedExamples(db, orgId, clock())
     if (config.seedExamples && config.seedSales) await seedExampleSales(db, orgId, clock())
     if (config.practice && config.seedExamples && config.seedSales) await seedExampleMarketing(db, orgId, clock())
+    // last, so that what the two lines above make for the first cities stays the same
+    if (config.practice && config.seedExamples) await seedExampleCities(db, orgId, clock(), config.seedSales)
     if (!config.practice) await freePracticePlaces(db)
     await forgetAddresses(db, clock())
     return orgId

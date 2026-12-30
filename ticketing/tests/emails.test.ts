@@ -431,7 +431,7 @@ describe('every email to a guest', () => {
     const order: MailOrder = { number: 'ABCD-2345', token: to.token, locale, currency: 'USD', country: 'US', kind: 'tickets', buyer_name: buyer.name, buyer_email: buyer.email, exhibition: 'Test Show', venue: 'Test Hall', city: 'Testville', address: 'Old Town, Testville', access: 'timed', visit_date: '2027-03-11', visit_time: '11:00', pricing, tickets: [{ code: 'T-1', label: name, admits: 1 }], has_photos: true, can_move: true }
     const group = { reference: 'GRP-1', contact_email: buyer.email, locale, group_name: 'Example School', size: 12 }
     return [
-      orderConfirmation(order, site, practice), orderMoved(order, site, practice), orderRefunded(order, 2420, true, site, practice), voucherReceipt(order, 'Friend', site, practice), groupReceived({ ...group, exhibition: 'Test Show' }, practice),
+      orderConfirmation(order, site, practice), orderMoved(order, site, practice), orderRefunded(order, 2420, true, site, practice), orderRefunded({ ...order, kind: 'voucher' }, 0, true, site, practice, false), voucherReceipt(order, 'Friend', site, practice), groupReceived({ ...group, exhibition: 'Test Show' }, practice),
       findTickets(buyer.email, locale, [{ number: order.number, token: to.token, exhibition: 'Test Show', visit_date: '2027-03-11' }], site, practice), findTickets(buyer.email, locale, [], site, practice),
       voucherGift({ code: 'GIFT-1', amount: 2500, currency: 'USD', country: 'US', locale, from: buyer.name, to_name: 'Friend', to_email: 'friend@example.test', message: null, title: 'Gift of a test' }, site, practice),
       newsConfirm(to, company, site, practice), ticketsOnSale(to, { show: 'Test Show', opens: null, venue: 'Test Hall', city: 'Testville', company, href: site }, site, practice),
@@ -449,10 +449,11 @@ describe('every email to a guest', () => {
 
   it('comes under the name the shop has on its pages, and nothing in the table of what was paid begins small', async () => {
     const mails = [...await all('en', false), ...await all('es', false)]
-    for (const { kind, html } of mails) {
+    for (const { kind, html, text } of mails) {
       const shop = translate(html.includes('lang="es"') ? 'es' : 'en', 'app.name')
       expect(html.replace(/<[^>]*>/g, '').trim(), kind).toMatch(new RegExp(`^imagine\\. ${shop}\\n`))
       expect(html, kind).not.toMatch(/imagination station/i)
+      expect(html + text, kind).not.toMatch(/\bbolet[oa]s?\b|cargos? por servicio|celular|móvil/i)   // the shop says entradas, gastos de gestión and teléfono
     }
     expect(loadConfig({}).email.from).toMatch(/^imagine tickets </)
     // the tab while a page is loading, and what a chat shows of a link to it

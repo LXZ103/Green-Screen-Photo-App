@@ -112,7 +112,7 @@ export class ShareQueue {
         if (s?.version === 1 && Array.isArray(s.jobs)) loaded = s.jobs
       } catch { /* no file yet / corrupt: start empty */ }
       loaded = loaded.filter((j) => !j.dropped) // deleted while it was being sent, then the booth closed: it must not go out now
-      for (const j of loaded) if (j.status === 'pending') j.nextAttemptAt = 0 // fresh process: try right away
+      for (const j of loaded) if (j.status === 'pending') j.nextAttemptAt = 0; else delete j.email // fresh process: try right away
       const have = new Set(this.jobs.map((j) => j.id))
       this.jobs = [...loaded.filter((j) => !have.has(j.id)), ...this.jobs]
       this.emitStatus()
@@ -175,9 +175,9 @@ export class ShareQueue {
     this.schedule()
   }
 
-  /** Put permanently-failed jobs back in the queue (e.g. after fixing the API key). */
+  /** Put permanently-failed jobs back in the queue (e.g. after fixing the API key). Emails are over: their address is gone. */
   retryFailed() {
-    for (const j of this.jobs) if (j.status === 'failed') { j.status = 'pending'; j.attempts = 0; j.nextAttemptAt = 0; j.lastError = undefined }
+    for (const j of this.jobs) if (j.status === 'failed' && j.kind !== 'email') { j.status = 'pending'; j.attempts = 0; j.nextAttemptAt = 0; j.lastError = undefined }
     this.persist(); this.emitStatus(); this.schedule()
   }
 
@@ -253,6 +253,7 @@ export class ShareQueue {
 
   private fail(j: Job, error: string) {
     j.status = 'failed'; j.lastError = error
+    delete j.email // it will not be sent any more, and guests are told that their address is not kept
     this.persist()
     this.emit('failed', { jobId: j.id, kind: j.kind, shareId: j.shareId, error })
   }

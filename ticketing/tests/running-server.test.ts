@@ -371,8 +371,9 @@ describe('what is laid out for Vercel', () => {
       expect(got, path).toMatchObject({ status: 404, cache: 'no-store' })
       expect(readdirSync(join(out(), 'static')), path).toContain(got.file.slice(1))
     }
-    for (const path of ['/', '/e/some-show', '/admin/orders']) expect(visit(path), path).toEqual({ status: 200, file: '/index.html', cache: undefined })
-    expect(visit('/api/config').file).toBe('/api')
+    for (const path of ['/', '/e/some-show/and-more', '/admin/orders']) expect(visit(path), path).toEqual({ status: 200, file: '/index.html', cache: undefined })
+    // a show's own pages come from the function: only the database knows how a shared link to one looks
+    for (const path of ['/api/config', '/e/some-show', '/e/some-show/book']) expect(visit(path), path).toEqual({ status: 200, file: '/api', cache: undefined })
   })
 
   it('once a day Vercel asks for the emails that are still waiting, and once for fever\'s sales, and gets through at an address that is closed to everybody else', () => {
@@ -383,7 +384,7 @@ describe('what is laid out for Vercel', () => {
       expect(schedule, path).toMatch(/^\d+ \d+ \* \* \*$/)
       for (const host of [CLOSED, 'tickets.example.com']) expect(visit(path, { host, agent: 'vercel-cron/1.0' }).file, path).toBe('/api')
     }
-    for (const path of [...crons.map(c => c.path), '/', '/api/config', '/go/K7QM2X']) expect(visit(path, { host: CLOSED, agent: 'a browser' }), path).toMatchObject({ status: 404, file: '/_closed.txt' })
+    for (const path of [...crons.map(c => c.path), '/', '/e/some-show', '/api/config', '/go/K7QM2X']) expect(visit(path, { host: CLOSED, agent: 'a browser' }), path).toMatchObject({ status: 404, file: '/_closed.txt' })
     // the sales of a day can take fever a while: more than the ten seconds a function gets by itself
     expect(JSON.parse(readFileSync(join(out(), 'functions/api.func/.vc-config.json'), 'utf8')).maxDuration).toBe(60)
   })
@@ -413,5 +414,8 @@ describe('what is laid out for Vercel', () => {
     expect(res.statusCode).toBe(500)
     expect(JSON.parse(res.body).error.code).toBe('server')
     expect(log.mock.calls.flat().join(' ')).toContain('DATABASE_URL is not set')
+    // a show's page is there all the same
+    await handler({ method: 'GET', url: '/e/some-show?l=K7QM2X', headers: { host: 'tickets.example.com' }, socket: {} }, res)
+    expect([res.statusCode, res.body]).toEqual([200, readFileSync(join(out(), 'static/index.html'), 'utf8')])
   })
 })

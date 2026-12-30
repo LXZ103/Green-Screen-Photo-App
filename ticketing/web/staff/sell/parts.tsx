@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { Access, L, Pricing, SlotView } from '../../../shared/api'
+import type { Access, L, OrderView, Pricing, SlotView } from '../../../shared/api'
 import type { BoxOfficeDay, StaffOrder, StaffQuote, StaffQuoteInput } from '../../../shared/api-staff'
-import { clock, longDate, moment, shortDate, tl } from '../../../shared/format'
+import { clock, longDate, moment, shortDate, tl, wholeAddress } from '../../../shared/format'
 import { formatMoney } from '../../../shared/money'
 import { api, ApiFailure, qs } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
@@ -42,6 +42,11 @@ export const STATUS: Record<string, { words: string; tone: 'ok' | 'warn' | 'bad'
 /** the words and the dot for an order: a paid order that has had some money given back says so */
 export const statusOf = (status: string, refunded: number): { words: string; tone: 'ok' | 'warn' | 'bad' | 'off' } =>
   status === 'paid' && refunded > 0 ? { words: 'part refunded', tone: 'warn' } : STATUS[status] ?? { words: status, tone: 'off' }
+/** nobody paid for it: there is nothing to give back, only something to cancel */
+export const wasFree = (payments: { provider: string; kind: string }[]): boolean => payments.some(p => p.provider === 'comp' && p.kind === 'charge')
+/** the same for an order with its payments: one that was free of charge is cancelled, never refunded */
+export const stateOf = (v: OrderView): ReturnType<typeof statusOf> =>
+  wasFree(v.payments) ? statusOf(v.status === 'refunded' ? 'cancelled' : v.status, 0) : statusOf(v.status, v.refunded)
 export const plural = (n: number, one: string, many = one + 's'): string => `${n} ${n === 1 ? one : many}`
 /** one sale holds one kind of ticket. What was chosen of the other kind goes, and staff are told so: the guest is standing there */
 export const leftOut = (chosen: { qty: number; name: string }[]): string | null => (chosen.length
@@ -181,12 +186,12 @@ export function OrderPrint({ order, money }: { order: StaffOrder; money: Money }
       <header className="staff-bo-print-head">
         <div>
           <h1>{v.run.name}</h1>
-          <p>{v.run.venue.name} · {v.run.venue.address}</p>
+          <p>{v.run.venue.name} · {wholeAddress(v.run.venue)}</p>
           {when ? <p>{when}</p> : null}
         </div>
         <div className="staff-bo-print-order">
           <p>order <span className="mono">{v.number}</span></p>
-          <p className="num">{money(v.pricing.total)} · {statusOf(v.status, v.refunded).words}</p>
+          <p className="num">{money(v.pricing.total)} · {stateOf(v).words}</p>
           {v.buyer.name ? <p className="keep">{v.buyer.name}</p> : null}
         </div>
       </header>

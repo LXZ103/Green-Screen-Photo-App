@@ -483,8 +483,11 @@ export interface Reading {
   open: string[]
   /** a column that cannot be what it was taken for */
   wrong: Partial<Record<Field, string>>
-  /** what the file adds up to, for each currency, so that staff can compare it with fever's own report. Tickets that were paid back later count too, as in our reports */
-  sums: { currency: string; orders: number; tickets: number; paid: number; fee: number; back: number }[]
+  /**
+   * what the file adds up to, for each currency, so that staff can compare it with fever's own report. Tickets that were paid back later count too, as in our reports.
+   * back_fee: how much of what went back was fever's fee. Our reports leave that out
+   */
+  sums: { currency: string; orders: number; tickets: number; paid: number; fee: number; back: number; back_fee: number }[]
   /** the first and the last day of sale of these orders, as the file has them */
   days: { from: string; to: string } | null
   dates: Said['dates']; price_is: Said['price_is']
@@ -698,7 +701,7 @@ export function readOrders(t: Table, m: Matched, said: Said, runs: FileRun[], no
   const sums = groupBy(orders, o => o.currency).map(of => ({
     currency: of[0].currency, orders: of.length, tickets: sum(of, o => sum(o.tickets, x => (x.kind === 'fee' ? 0 : x.qty))),
     paid: sum(of, o => (o.tickets.some(x => x.price !== null) ? sum(o.tickets, x => ((x.price ?? 0) - x.discount) * x.qty) : Math.max(0, (o.paid ?? 0) - sum(o.tickets, x => (x.fee ?? 0) * x.qty)))),
-    fee: sum(of, o => sum(o.tickets, x => (x.fee ?? 0) * x.qty)), back: sum(of, o => sum(o.paid_back, b => b.amount)),
+    fee: sum(of, o => sum(o.tickets, x => (x.fee ?? 0) * x.qty)), back: sum(of, o => sum(o.paid_back, b => b.amount)), back_fee: sum(of, feeBack),
   })).sort((a, b) => b.orders - a.orders)
   const inFile = [...events.values()].sort((a, b) => b.rows - a.rows)
   return {
@@ -799,6 +802,14 @@ function doubled(groups: Line[][], f: Extra): boolean {
 function totalOf(g: Line[], total_is: 'order' | 'row'): number | null {
   const told = g.flatMap(l => (l.total === null ? [] : [Math.abs(l.total)]))
   return !told.length ? null : total_is === 'order' && told.every(x => x === told[0]) ? told[0] : sum(told, x => x)
+}
+/** how much of what went back for an order is fever's fee: what is left of it after the price of the tickets that ended, as the reports count it (server/domain/fever-money.ts) */
+function feeBack(o: FeverOrderIn): number {
+  const fee = (list: FeverTicketIn[]): number => sum(list, x => (x.fee ?? 0) * x.qty), sold = o.tickets.filter(x => x.kind !== 'fee'), gone = o.tickets.filter(x => x.state === 'cancelled')
+  // where only the whole order's amount is known, each ticket cost the same
+  const each = sold.every(x => x.price === null) ? Math.max(0, (o.paid ?? 0) - fee(o.tickets)) / sum(sold, x => x.qty) : null
+  const price = sum(gone, x => (x.kind === 'fee' ? 0 : each ?? Math.max(0, (x.price ?? 0) - x.discount)) * x.qty)
+  return Math.max(0, Math.min(Math.round(sum(o.paid_back, b => b.amount) - price), fee(gone)))
 }
 /** some lists have fever's fee in a row of its own */
 const FEE_ROW = /^((booking|service|handling|transaction|processing|order|fever) )?fees?$|^gastos( de (gestion|servicio|reserva))?$/

@@ -3,6 +3,7 @@ import { AD_MARKS, TRACKER_MAKERS, type RunTrackers, type SaleTold, type Tracker
 import { sql } from '../db/index'
 import { parseCookies, type Ctx } from '../lib/http'
 import { SESSION_COOKIE } from './auth'
+import { showAt } from './catalog'
 import { companyFacts, guestCompany, MAKER_COMPANY, makersInUse } from './marketing'
 import { orderByToken } from './orders'
 import { saleFacts } from './sale-facts'
@@ -14,7 +15,7 @@ type Purpose = 'stats' | 'ads'
 /** which of a visitor's choices lets a maker in: google analytics counts visits, the others are there for ads */
 const PURPOSE: Record<TrackerMaker, Purpose> = { google: 'stats', google_ads: 'ads', meta: 'ads', tiktok: 'ads' }
 
-/** what this visitor's page may start. slug: the exhibition the page is about, none on the front page */
+/** what this visitor's page may start. slug: the exhibition the page is about, or the show as long as no city of it is chosen, none on the front page */
 export async function trackersFor(c: Ctx, slug: string | undefined): Promise<TrackersToRun> {
   const allowed = c.config.adTrackers
   if (c.config.practice) return {}
@@ -26,9 +27,11 @@ export async function trackersFor(c: Ctx, slug: string | undefined): Promise<Tra
   if (guestCompany(facts, false).missing.length || !coversMakers(answer, await makersInUse(c.db, c.orgId, facts, allowed))) return {}
   let set: TrackerSet = facts.trackers
   if (slug !== undefined) {
-    const run = await c.db.one<{ trackers: RunTrackers }>(sql`select trackers from runs where org_id = ${c.orgId} and slug = ${slug} and status = 'on_sale' and not is_example`)
-    if (!run) return {}
-    if (run.trackers) set = 'off' in run.trackers ? {} : run.trackers
+    const at = await showAt(c.db, c.orgId, slug, c.now), runs = at?.chosen ? [at.chosen] : at?.rows ?? []
+    // without a chosen city only what holds in every one of them
+    if (!runs.length || runs.some(r => r.status !== 'on_sale' || r.is_example) || new Set(runs.map(r => JSON.stringify(r.trackers))).size > 1) return {}
+    const own: RunTrackers = runs[0].trackers
+    if (own) set = 'off' in own ? {} : own
   }
   return Object.fromEntries(TRACKER_MAKERS.filter(m => set[m] && allowed.includes(MAKER_COMPANY[m]) && answer[PURPOSE[m]]).map(m => [m, set[m]]))
 }

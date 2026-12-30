@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { RunDetail } from '../../shared/api'
 import { api, ApiFailure } from '../lib/api'
-import { useAction, useLoad } from '../lib/hooks'
+import { useAction } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, useQuery } from '../lib/router'
 import { Button, Failed, Field, Icon, Note, TextArea, TextInput } from '../ui/kit'
 import { visit } from './arrival'
+import { CityLine, NotHere, saleStopped, useCity } from './Cities'
 import { BackLink, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, moveInGroup, Num, tint, Title, useConfig, useErrorText, useNoMail, useProblem, useTitle } from './parts'
 
 /** a school or a group asks about a visit: staff answer with a price and a time, nothing is charged here */
@@ -14,13 +14,12 @@ export default function Groups({ slug }: { slug: string }) {
   const errorText = useErrorText()
   const { practice } = useConfig(), noMail = useNoMail()
   const query = useQuery()
-  const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
-  const run = load.data
+  const load = useCity(slug, 'groups'), run = load.run
   const [programme, setProgramme] = useState('')
   const [f, setF] = useState({ group_name: '', contact_name: '', contact_email: '', contact_phone: '', size: '', preferred_date: '', preferred_time: '', notes: '' })
   const [problems, setProblems] = useState<Record<string, string | undefined>>({})
   const [reference, setReference] = useState('')
-  useTitle(run ? `${t('show.groups')} · ${run.short}` : undefined)
+  useTitle(run ? `${t('show.groups')} · ${run.short}` : load.error ? undefined : null)
   useEffect(() => { if (run) suggest(run.locale) }, [run, suggest])
   useEffect(() => {
     if (!run || programme) return
@@ -48,17 +47,19 @@ export default function Groups({ slug }: { slug: string }) {
       setReference(out.reference)
       window.scrollTo(0, 0)
     } catch (e) {
+      if (saleStopped(e)) load.reload()
       if (e instanceof ApiFailure && e.fields) setProblems(Object.fromEntries(Object.keys(f).map(k => [k, fieldProblem(e.fields, k, t)])))
       throw e
     }
   })
   useProblem(send.error)
 
-  if (load.error && !run) {
+  if (load.error && (!run || load.error.status === 404)) {
     if (load.error.status === 404) return <Message icon="search" title={t('missing.exhibition')}><Link to="/" className="btn">{t('missing.home')}</Link></Message>
     return <Failed error={new Error(errorText(load.error))} retry={load.reload} label={t('common.tryAgain')} />
   }
   if (!run) return <Loading />
+  if (!run.can_buy && !reference) return <NotHere run={run} several={load.several} />
   if (!run.programmes.length) return <Message icon="users" title={t('groups.none')}><Link to={`/e/${run.slug}`} className="btn">{t('book.backTo', { name: run.short })}</Link></Message>
   if (reference) {
     return (
@@ -76,6 +77,7 @@ export default function Groups({ slug }: { slug: string }) {
   return (
     <div className="narrow store-form-page" style={tint(run.tint)}>
       <BackLink to={`/e/${run.slug}`}>{run.short}</BackLink>
+      <CityLine run={run} several={load.several} />
       <div className="stack" style={{ gap: 8 }}>
         <Title>{t('groups.title')}</Title>
         <p className="muted">{t('groups.text')}</p>

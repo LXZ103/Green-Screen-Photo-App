@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   actionForKey, boothAlerts, filterItems, formatTicket, healthFromQuality, itemStatus, itemTicket, keyLabel, lastTicket, localDay, money,
   nextTicketNumber, nextVariant, normalizeStaff, notPrinted, parseTicketQuery, pictureName, saleOf, sceneCategories, stepIndex,
-  todaysSessions, viewItems, visibleScenes, type StatusInput
+  todaysSessions, typesInto, viewItems, visibleScenes, type StatusInput
 } from '../../src/renderer/staff/staffLogic'
 import type { BackgroundScene, Session } from '../../src/shared/types'
 
@@ -178,6 +178,14 @@ describe('hotkeys', () => {
   it('only escape works while typing', () => {
     expect(actionForKey(' ', ' ', true)).toBeNull(); expect(actionForKey('1', ' ', true)).toBeNull(); expect(actionForKey('b', ' ', true)).toBeNull()
     expect(actionForKey('Escape', ' ', true)).toEqual({ type: 'escape' })
+  })
+  it('a list that keeps the focus after a choice never holds the capture key back; other fields keep every key', () => {
+    const press = (tagName: string, key: string, capture = ' ') => actionForKey(key, capture, typesInto({ tagName }, key, capture))
+    expect(press('SELECT', ' ')).toEqual({ type: 'capture' }); expect(press('SELECT', 'Enter', 'Enter')).toEqual({ type: 'capture' })
+    expect(press('SELECT', 'p')).toBeNull(); expect(press('SELECT', 'ArrowRight')).toBeNull(); expect(press('SELECT', ' ', 'Enter')).toBeNull() // these move through the list
+    expect(press('INPUT', ' ')).toBeNull(); expect(press('TEXTAREA', ' ')).toBeNull(); expect(press('BUTTON', ' ')).toEqual({ type: 'capture' })
+    expect(typesInto({ tagName: 'DIV', isContentEditable: true }, ' ', ' ')).toBe(true); expect(typesInto(null, ' ', ' ')).toBe(false)
+    expect(typesInto({ tagName: 'SELECT' }, ' ', undefined)).toBe(true) // in a dialog no key takes a photo, so the list has them all
   })
   it('names keys', () => { expect(keyLabel(' ')).toBe('space'); expect(keyLabel('PageDown')).toBe('page down'); expect(keyLabel('B')).toBe('b') })
 })

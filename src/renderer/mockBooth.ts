@@ -2,7 +2,7 @@
 // Webcam is handled by the kiosk (getUserMedia, falling back to a canvas-drawn green-screen person);
 // camera.capture() here returns a synthetic still for DSLR-style flows.
 import type { BoothAPI, BackgroundScene, Exhibit, FrameOverlay, PrintJobEvent, PrintLayout, Session, VenueSettings, ImageData64 } from '../shared/types'
-import { dayCsv, dayKey, dayReport } from '../shared/report'
+import { allTime, dayCsv, dayKey, dayReport } from '../shared/report'
 import { GENERAL_EXHIBIT, IMAGE_EXT, exhibitOf, parseManifest, sceneForImage, slugify } from '../shared/exhibits'
 import { DEFAULT_SETTINGS } from '../shared/types'
 import { syntheticStillDataUrl } from './kiosk/syntheticCamera'
@@ -219,7 +219,6 @@ export function createMockBooth(): BoothAPI {
   })
   const layouts: PrintLayout[] = LAYOUTS.map(l => ({ ...l }))
   const newShareId = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)
-  const stats = { sessions: 0, prints: 0, byScene: {} as Record<string, number>, byDay: {} as Record<string, number> }
   let settings: VenueSettings = { ...DEFAULT_SETTINGS, venueName: 'the imagine museum', idleTimeoutSec: 45 }
   const withStaff = (st?: Partial<VenueSettings['staff']>) => ({ ...DEFAULT_SETTINGS.staff!, ...(st ?? {}) })
   try { const raw = localStorage.getItem(LS_KEY); if (raw) settings = { ...settings, ...JSON.parse(raw) } } catch { /* storage blocked */ }
@@ -247,7 +246,7 @@ export function createMockBooth(): BoothAPI {
       const s = sessions.get(j.e.sessionId), img = composites.get(j.e.sessionId)
       if (!s || !img) { tell({ ...j.e, status: 'failed', attempt: 1, code: 'failed', error: 'this photo was deleted before it printed.' }); continue }
       if (!j.practice) {
-        s.printed += j.e.copies; stats.prints += j.e.copies
+        s.printed += j.e.copies
         if (settings.paper) { settings = { ...settings, paper: { ...settings.paper, left: Math.max(0, settings.paper.left - j.e.copies) } }; persist() }
         showVirtualPrint(img, `virtual print · ${j.e.copies} ${j.e.copies === 1 ? 'copy' : 'copies'}`)
       }
@@ -290,7 +289,7 @@ export function createMockBooth(): BoothAPI {
     session: {
       async start() {
         const s: Session = { id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), createdAt: Date.now(), shots: [], printed: 0 }
-        sessions.set(s.id, s); stats.sessions++; stats.byDay[today()] = (stats.byDay[today()] ?? 0) + 1
+        sessions.set(s.id, s)
         return s
       },
       async saveShot(id, dataUrl) { const s = sessions.get(id)!; const path = `mem:shot:${id}:${s.shots.length}`; files.set(path, dataUrl); s.shots.push({ raw: path }); return s },
@@ -401,7 +400,7 @@ export function createMockBooth(): BoothAPI {
       }
     },
     stats: {
-      summary: async () => ({ ...stats }),
+      summary: async () => allTime([...sessions.values()]),
       day: async d => { await ready; return dayReport(d ?? today(), [...sessions.values()].filter(s => dayKey(s.createdAt) === (d ?? today())), allScenes()) },
       saveDay: async d => {
         await ready

@@ -349,22 +349,25 @@ export function useSearch(name: string): [word: string, show: (to: string, word:
 export const findIn = <T,>(path: string, filters: string, word: Record<string, string>): Promise<T> =>
   Object.values(word).some(Boolean) ? api.post<T>(`${path}/find`, { ...Object.fromEntries(new URLSearchParams(filters)), ...word }) : api.get<T>(path + filters)
 
-/** copies a text and says so */
+/** copies a text and says so, or that it could not */
 export function CopyButton({ text, label = 'copy', onCopied, white }: { text: string; label?: string; onCopied?: () => void; white?: boolean }) {
-  const [done, setDone] = useState(false)
+  const [said, setSaid] = useState<'copied' | 'could not copy' | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)   // (a second press is answered for as long as the first)
   const copy = async () => {
+    let done = true
     try { await navigator.clipboard.writeText(text) }
     catch {
       // an older browser, or a page that may not use the clipboard: select-and-copy the old way
       const area = document.createElement('textarea')
       area.value = text; area.style.position = 'fixed'; area.style.opacity = '0'
       document.body.appendChild(area); area.select()
-      try { document.execCommand('copy') } finally { area.remove() }
+      try { done = document.execCommand('copy') } catch { done = false } finally { area.remove() }
     }
-    setDone(true); onCopied?.()
-    setTimeout(() => setDone(false), 2500)
+    setSaid(done ? 'copied' : 'could not copy')
+    if (done) onCopied?.()
+    clearTimeout(timer.current); timer.current = setTimeout(() => setSaid(null), 2500)
   }
-  return <Button variant={white ? 'white' : 'quiet'} icon={done ? 'check' : 'copy'} onClick={copy}>{done ? 'copied' : label}</Button>
+  return <Button variant={white ? 'white' : 'quiet'} icon={said === 'copied' ? 'check' : 'copy'} onClick={copy}>{said ?? label}</Button>
 }
 
 /** asks once more before something that matters, and says plainly what will and will not happen */

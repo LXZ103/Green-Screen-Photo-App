@@ -91,7 +91,7 @@ The booth says what is wrong in plain words and offers one button. The common on
 3. **Green on the group, or fuzzy edges**: move the group 2 steps further from the screen and light the screen evenly. Ask guests not to wear green. A green top is usually rescued by the booth, but a top in the screen's exact colour cannot be told from the screen.
 4. **"your green screen doesn't fill the picture" / "no green screen detected"**: move the camera closer or zoom in. Photos still work: the booth cuts the group out another way and the list shows "cutting you out…" for a few seconds.
 5. **The printer needs a hand** (off, unplugged, out of paper or ribbon): fix it, then press **print again** on the photo. Prints are never lost.
-6. **"no printer is chosen, so prints are saved as pdf files"**: choose the printer in the booth check. Until then every print is kept as a file.
+6. **"no printer is chosen, so prints are saved as pdf files"**: choose the printer in the booth check. Until then every print is saved as a pdf file, which is deleted after as many days as the photos.
 7. **"about 20 prints left on this roll"**: have the next roll ready. After changing it press **new roll is in**.
 8. **"that didn't finish"** on a photo: tap it and press **try again**. If it fails twice, press **retake**.
 9. **Space bar does nothing**: you are probably typing in the search box. Press **Esc** first.

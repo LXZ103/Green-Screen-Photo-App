@@ -22,7 +22,7 @@ const exhibition: SeedExhibition = {
   duration_minutes: 60,
   ages: { en: 'All ages', es: 'Para todas las edades' },
   good_to_know: [
-    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan boleto.' },
+    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan entrada.' },
     {
       en: 'Please arrive during your 30-minute entry time. After that, stay as long as you like until closing.',
       es: 'Llega dentro de tu horario de entrada de 30 minutos. Después, quédate todo lo que quieras hasta el cierre.',

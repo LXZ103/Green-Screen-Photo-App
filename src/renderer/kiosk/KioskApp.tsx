@@ -134,18 +134,16 @@ export default function KioskApp() {
     }
   }, [cfg])
 
-  const onConsent = () => {
-    sessionId.current = window.booth.session.start().then(s => s.id)
-    sessionId.current.catch(() => {})
-    dispatch({ type: 'consent' })
-  }
+  const onConsent = () => dispatch({ type: 'consent' })
 
   const onCapture = useCallback((raw: string) => {
     const ep = epoch.current, index = shots.length
     setShots(s => [...s, { raw }])
     dispatch({ type: 'captured' })
     keyShot(index, raw, ep)
-    sessionId.current?.then(id => window.booth.session.saveShot(id, raw)).catch(() => {})
+    // a group begins with its first photo: a guest who leaves before that is neither counted nor listed
+    const idp = sessionId.current ?? (sessionId.current = window.booth.session.start().then(s => s.id))
+    idp.then(id => window.booth.session.saveShot(id, raw)).catch(() => {})
   }, [shots.length, keyShot])
 
   const onRetake = () => { setShots(s => s.slice(0, -1)); dispatch({ type: 'retake' }) }

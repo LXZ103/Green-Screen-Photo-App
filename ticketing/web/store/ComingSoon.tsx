@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import type { RunDetail } from '../../shared/api'
+import type { RunCard } from '../../shared/api'
 import { api, ApiFailure } from '../lib/api'
 import { useAction } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
@@ -9,7 +9,7 @@ import { ConfigState, NO_CONFIG, fieldProblem, focusFirstProblem, isEmail, useCo
 import './news.css'
 
 /** in place of "book" on a show that is not on sale yet: leave an address, and get one email when tickets are */
-export function ComingSoon({ run }: { run: RunDetail }) {
+export function ComingSoon({ run }: { run: Pick<RunCard, 'slug'> }) {
   const { t, locale } = useI18n()
   const config = useConfig(), { here, reload } = useContext(ConfigState), errorText = useErrorText()
   const [email, setEmail] = useState(''), [bad, setBad] = useState(false), [news, setNews] = useState(false)

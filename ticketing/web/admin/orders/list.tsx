@@ -72,7 +72,7 @@ export default function OrderList() {
                         {o.places ? <small>{people(o.places)}</small> : null}
                       </div>
                     </td>
-                    <td className="right num"><div className="bo-two-line"><span className="strong bo-nowrap">{money(o.total, o.currency, o.country)}</span>{o.refunded ? <small>{money(o.refunded, o.currency, o.country)} given back</small> : null}</div></td>
+                    <td className="right num"><div className="bo-two-line"><span className="strong bo-nowrap">{money(o.total, o.currency, o.country)}</span>{o.free ? <small>free of charge</small> : o.refunded ? <small>{money(o.refunded, o.currency, o.country)} given back</small> : null}</div></td>
                     <td><Status of={o.practice_over ? ONLY_PRACTICE : ORDER_STATUS[o.status]} /></td>
                     <td className="bo-wide-only bo-nowrap"><div className="bo-two-line"><span>{at(o.created_at, o.timezone)}</span><small>{cityOf(o.timezone)} time</small></div></td>
                   </tr>

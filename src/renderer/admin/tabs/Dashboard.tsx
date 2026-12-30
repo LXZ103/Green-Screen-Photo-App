@@ -1,7 +1,7 @@
 // The first page: how the booth is right now (in the words of the staff console's booth check), today's numbers, and what guests see.
 import React, { useEffect } from 'react'
 import { GoLink, LibImg, StatusRow, useLoad, useSettings } from '../ui'
-import { cameraLine, count, paperLine, printerLine, realSessions, screenLine, sessionLabel, shapeByDay, shareStatusView, spaceLine, topScenes, verdictLine, type Light } from '../helpers'
+import { cameraLine, count, paperLine, printerLine, printsLabel, realSessions, screenLine, sessionLabel, shapeByDay, shareStatusView, spaceLine, topScenes, verdictLine, type Light } from '../helpers'
 import { useCamera } from '../../kiosk/useCamera'
 import { useBoothHealth } from '../../staff/useBoothHealth'
 import { money } from '../../staff/staffLogic'
@@ -74,12 +74,13 @@ export default function Dashboard() {
 
       <div className="ad-stats" aria-label="today">
         <div className="ad-stat">{d ? d.groups : '–'}<small>{d?.groups === 1 ? 'group today' : 'groups today'}</small></div>
-        <div className="ad-stat">{d ? d.prints : '–'}<small>prints today</small></div>
+        <div className="ad-stat">{d ? d.prints : '–'}<small>{d?.prints === 1 ? 'print today' : 'prints today'}</small></div>
         {!!d?.pdfs && <div className="ad-stat">{d.pdfs}<small>saved as pdf today</small></div>}
         {s?.share?.enabled && <div className="ad-stat">{d ? d.emailed : '–'}<small>emailed today</small></div>}
         {sells && <div className="ad-stat">{d ? money(d.revenue, s?.currency) : '–'}<small>sold today</small></div>}
-        <div className="ad-stat">{stats.data?.sessions ?? '–'}<small>groups so far</small></div>
-        <div className="ad-stat">{stats.data?.prints ?? '–'}<small>prints so far</small></div>
+        <div className="ad-stat">{stats.data?.sessions ?? '–'}<small>{stats.data?.sessions === 1 ? 'group so far' : 'groups so far'}</small></div>
+        <div className="ad-stat">{stats.data?.prints ?? '–'}<small>{stats.data?.prints === 1 ? 'print so far' : 'prints so far'}</small></div>
+        {!!stats.data?.pdfs && <div className="ad-stat">{stats.data.pdfs}<small>saved as pdf so far</small></div>}
       </div>
 
       <div className="ad-cols wide">
@@ -134,7 +135,7 @@ function Recent({ list, names, prefix }: { list: Session[]; names: Record<string
             {file ? <LibImg file={file} alt={`photo ${what}`} /> : <div className="ad-thumb" role="img" aria-label="the pictures of this photo were deleted" style={{ display: 'grid', placeItems: 'center', fontSize: 12, color: 'var(--im-t3)' }}>pictures deleted</div>}
             <figcaption className="ad-small" style={{ marginTop: 6, lineHeight: 1.4 }}>
               {ticket && <b>{ticket} · </b>}{sessionLabel(se)}<br />
-              <span className="ad-muted">{se.sceneId ? (names[se.sceneId] ?? 'a scene that was removed').toLowerCase() : 'no scene'} · {count(se.printed, 'print')}</span>
+              <span className="ad-muted">{se.sceneId ? (names[se.sceneId] ?? 'a scene that was removed').toLowerCase() : 'no scene'} · {printsLabel(se)}</span>
             </figcaption>
           </figure>
         )

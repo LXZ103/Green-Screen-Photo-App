@@ -12,25 +12,39 @@ const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{2}:\d{
 /** amounts the log keeps in the smallest unit of a currency */
 const MONEY = new Set(['total', 'amount', 'price', 'weekend_price', 'peak_price', 'price_per_head', 'fee_per_ticket', 'unit_price', 'change', 'was'])
 /** values that are one of a fixed set of words, kept with underscores */
-const WORDS = new Set(['status', 'role', 'kind', 'access', 'scope', 'fee_display', 'tax_display'])
+const WORDS = new Set(['status', 'role', 'kind', 'access', 'scope', 'fee_display', 'tax_display', 'why'])
+/** what a fact is called where its short name says little, or something else in one kind of entry */
+const NAMES: Record<string, string> = {
+  commission_bps: 'commission', slug: 'address', full: 'the whole order', address_corrected: 'to a corrected address', 'run.announced on': 'coming soon', 'order.comped amount': 'would have cost',
+}
+/** facts that are worth a word only when they are so */
+const WHEN_SO = new Set(['full', 'address_corrected'])
+const isEmpty = (v: unknown): boolean => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)
 
 function plain(v: unknown): string {
-  if (v === null || v === undefined || v === '') return 'nothing'
+  if (isEmpty(v)) return 'nothing'
   if (v === true) return 'yes'
   if (v === false) return 'no'
   if (isDate(v)) return dayYear(v).toLowerCase()
   if (isTime(v)) return time(v)
-  if (Array.isArray(v)) return v.length ? v.map(plain).join(', ') : 'nothing'
-  return typeof v === 'object' ? JSON.stringify(v) : String(v)
+  if (Array.isArray(v)) return v.filter(x => !isEmpty(x)).map(plain).join(', ')
+  if (typeof v !== 'object') return String(v)
+  const { en, es } = v as { en?: unknown; es?: unknown }
+  if (typeof en === 'string') return [en, es].filter(Boolean).join(' / ') || 'nothing'   // what guests read, in both languages
+  return Object.entries(v as object).map(([key, x]) => (key === 'rate_bps' ? `rate ${Number(x) / 100}%` : `${key.replace(/_/g, ' ')} ${plain(x)}`)).join(', ')
 }
 
 /** what an entry keeps for the server alone: a refund that is sent twice is known by what was asked the first time, and gets the same answer */
 const NOT_FOR_READING: Record<string, string[]> = {
   'refund.made': ['order_id', 'asked', 'answer'], 'sale.made': ['order_id', 'change', 'asked'], 'voucher.issued': ['tx'], 'voucher.adjusted': ['tx'],
+  'capacity.changed': ['day_tickets'], 'capacity.closed': ['day_tickets'], 'capacity.reopened': ['day_tickets'],   // (the sentence says it)
 }
 
-/** what marketing writes down. Its short names would say little: "news downloaded" does not tell who did what */
+/** where the short name would say little, or something else: "news downloaded" does not tell who did what */
 const SENTENCES: Record<string, string> = {
+  'order.comped': 'gave an order free of charge', 'kiosk.revoked': 'stopped a kiosk',
+  'capacity.changed': 'changed how many people fit', 'capacity.closed': 'closed an entry time', 'capacity.reopened': 'opened an entry time again',
+  'capacity.day_closed': 'closed a whole day', 'capacity.day_reopened': 'opened a whole day again',
   'link.made': 'made a link', 'link.changed': 'changed a link', 'link.put_away': 'put a link away', 'link.brought_back': 'brought a link back',
   'sources.downloaded': 'downloaded where sales came from',
   'news.downloaded': 'downloaded the news list', 'news.stopped_downloaded': 'downloaded who has stopped', 'news.taken_off': 'took people off the news list',
@@ -40,31 +54,41 @@ const SENTENCES: Record<string, string> = {
   'fever_places.changed': 'changed the places fever sells', 'run.announced': 'changed whether an exhibition is shown as coming soon',
   'trackers.changed': 'changed the ad trackers', 'company.changed': 'changed what guests see about the company',
 }
+const DAY_TICKETS: Record<string, string> = {
+  'capacity.changed': 'changed how many day tickets there are', 'capacity.closed': 'closed the day tickets of one day', 'capacity.reopened': 'opened the day tickets of one day again',
+}
 /** "order.refunded" → "order refunded" */
-export const actionWords = (action: string): string => SENTENCES[action] ?? action.replace(/[._]/g, ' ')
+export const actionWords = (action: string, detail?: unknown): string =>
+  ((detail as { day_tickets?: boolean } | null | undefined)?.day_tickets ? DAY_TICKETS[action] : undefined) ?? SENTENCES[action] ?? action.replace(/[._]/g, ' ')
 
 /**
  * The facts kept with an entry, in words: money as money (when the currency is known), dates and times as people say them, yes and no.
- * "skip" leaves out what the page around it already says.
+ * "skip" leaves out what the page around it already says. "run" is the name of the run that the entry knows by its address.
  */
-export function Detail({ action, detail, currency, skip = [] }: { action: string; detail: unknown; currency?: string | null; skip?: string[] }) {
+export function Detail({ action, detail, currency, run, skip = [] }: { action: string; detail: unknown; currency?: string | null; run?: string | null; skip?: string[] }) {
   if (detail === null || detail === undefined) return null
   if (typeof detail !== 'object' || Array.isArray(detail)) return <span className="bo-detail">{plain(detail)}</span>
-  const all = detail as Record<string, unknown>
+  // several changes can be kept together under one name, and a run's own entries know it by its address
+  const all: Record<string, unknown> = Object.fromEntries(Object.entries(detail).flatMap(([key, v]) =>
+    (key === 'changed' && v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v) : [[run && key === 'slug' && action.startsWith('run.') && typeof v === 'string' ? 'run' : key, v]])))
   const cur = currency ?? (typeof all.currency === 'string' ? all.currency : null)
-  const kind = isChange(all.kind) ? all.kind.to : all.kind
-  const one = (key: string, v: unknown): string => {
-    if (typeof v === 'number' && cur && MONEY.has(key)) return money(v, cur)
+  const isMoney = (key: string): boolean => MONEY.has(key) || (action === 'voucher.adjusted' && (key === 'from' || key === 'to'))
+  const one = (key: string, v: unknown, side: 'from' | 'to' = 'to'): string => {
+    const kind = isChange(all.kind) ? all.kind[side] : all.kind   // a promo code can turn from an amount into a percentage, together with its value
+    if (typeof v === 'number' && cur && isMoney(key)) return money(v, cur)
+    if (typeof v === 'number' && key === 'commission_bps') return `${v / 100}%`
+    if (key === 'run' && run) return run
     if (typeof v === 'number' && key === 'value' && kind === 'percent') return `${v}%`
     if (typeof v === 'number' && key === 'value' && kind === 'amount' && cur) return money(v, cur)
     if (key === 'by' && Array.isArray(v)) return v.map(x => provider(String(x))).join(', ')
+    if (key === 'pay' && typeof v === 'string') return provider(v)
     if (typeof v === 'string' && WORDS.has(key)) return v.replace(/_/g, ' ')
     return plain(v)
   }
   // the currency is left out only where the amounts beside it already say it ("$12"); on its own it is a fact like any other
-  const priced = Object.entries(all).some(([key, v]) => (MONEY.has(key) || key === 'value') && (typeof v === 'number' || isChange(v)))
+  const priced = Object.entries(all).some(([key, v]) => (isMoney(key) || key === 'value') && (typeof v === 'number' || isChange(v)))
   const out = [...skip, ...(NOT_FOR_READING[action] ?? [])]
-  const entries = Object.entries(all).filter(([key, v]) => !out.includes(key) && !isInnerId(v) && !(key === 'currency' && cur && priced))
+  const entries = Object.entries(all).filter(([key, v]) => !out.includes(key) && !isEmpty(v) && !isInnerId(v) && !(v === false && WHEN_SO.has(key)) && !(key === 'currency' && cur && priced))
   // the database hands the facts back in its own order: "from" reads better before "to"
   const from = entries.findIndex(([key]) => key === 'from'), to = entries.findIndex(([key]) => key === 'to')
   if (from > to && to >= 0) entries.splice(to, 0, ...entries.splice(from, 1))
@@ -72,7 +96,7 @@ export function Detail({ action, detail, currency, skip = [] }: { action: string
   return (
     <span className="bo-detail">
       {entries.map(([key, v], i) => (
-        <span key={key}>{i ? ' · ' : ''}<b>{key.replace(/_/g, ' ')}:</b> {isChange(v) ? `${one(key, v.from)} → ${one(key, v.to)}` : v === 'changed' ? 'changed' : one(key, v)}</span>
+        <span key={key}>{i ? ' · ' : ''}<b>{NAMES[`${action} ${key}`] ?? NAMES[key] ?? key.replace(/_/g, ' ')}:</b> {isChange(v) ? `${one(key, v.from, 'from')} → ${one(key, v.to)}` : v === 'changed' ? 'changed' : one(key, v)}</span>
       ))}
     </span>
   )

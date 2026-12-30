@@ -7,6 +7,7 @@ import { useLoad } from '../../lib/hooks'
 import { Link, matchPath, navigate } from '../../lib/router'
 import { Button, Field, Note, TextArea, TextInput, useToast } from '../../ui/kit'
 import { Both, BothList, emptyL, Empty, MainButton, NumberField, Page, Problem, SaveBar, Section, SpanishNote, Switch, useForm, Waiting, wholeFrom, type Errors } from '../parts/parts'
+import { WhenShared } from '../parts/share'
 import { money, moneyFrom, moneyText, plural } from '../parts/words'
 import type { AdminPageProps } from '../types'
 
@@ -239,6 +240,8 @@ function ExhibitionForm({ existing, onSaved }: { existing: AdminExhibition | nul
           ))}
         </div>
       </Section>
+
+      {existing ? <WhenShared exhibition={existing.id} saved={existing} /> : null}
 
       <Section title="gift vouchers" hint="a voucher is bought for a fixed amount and then spent like money on any later order in the same currency.">
         <Switch on={f.gift} onChange={gift => set({ gift })} label="sell gift vouchers with this exhibition's design" hint={f.gift ? 'offered in the store' : 'not offered'} />

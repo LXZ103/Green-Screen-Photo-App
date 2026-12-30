@@ -1,13 +1,14 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import type { DayView } from '../../../shared/api'
 import { GROUP_STATUSES, GROUP_TENDERS, PROVIDER_LABELS, type GroupConfirmInput, type GroupQuoteInput, type GroupStatus, type GroupTender, type OpsGroup, type OpsGroupList } from '../../../shared/api-ops'
+import { cityOf, momentThere } from '../../../shared/format'
 import { computePricing } from '../../../shared/pricing'
 import { api, qs } from '../../lib/api'
 import { useAction, useLoad } from '../../lib/hooks'
 import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Loading, Note, TextArea, TextInput, useToast } from '../../ui/kit'
 import type { AdminPageProps } from '../types'
-import { atHere, atHereShort, Chips, day, dayLong, Empty, Facts, LinkButton, mailed, money, MoneyField, moneyFrom, moneyText, OpsPage, orderHref, people, plural, TableCard, time, useProblems, Waiting } from './ui'
+import { atShort, Chips, day, dayLong, Empty, Facts, LinkButton, mailed, money, MoneyField, moneyFrom, moneyText, OpsPage, orderHref, people, plural, TableCard, time, useProblems, Waiting } from './ui'
 
 // Group and school bookings: /admin/groups lists the requests, /admin/groups/<id> is one, and its quote, confirm, decline and cancel
 // steps each have their own address, so every step is a page with one thing to press.
@@ -53,7 +54,7 @@ function List() {
                     <td>{g.preferred_date ? <div className="admin-ops-two"><span>{day(g.preferred_date)}</span>{g.preferred_time ? <small>{time(g.preferred_time)}</small> : null}</div> : 'any day'}</td>
                     <td className="right num admin-ops-wide">{g.price_per_head == null ? <span className="admin-ops-zero">–</span> : money(g.price_per_head, g.currency, g.country)}</td>
                     <td><State status={g.status} /></td>
-                    <td className="admin-ops-wide">{atHereShort(g.created_at)}</td>
+                    <td className="admin-ops-wide"><div className="admin-ops-two"><span>{atShort(g.created_at, g.timezone)}</span><small>{cityOf(g.timezone)} time</small></div></td>
                   </tr>
                 ))}
               </tbody>
@@ -134,7 +135,7 @@ function Detail({ g, home }: { g: OpsGroup; home: string }) {
             ['email', <a className="link keep" href={`mailto:${g.contact_email}`}>{g.contact_email}</a>],
             ['phone', g.contact_phone ? <span className="keep">{g.contact_phone}</span> : '–'],
             ['writes in', g.locale === 'es' ? 'spanish' : 'english'],
-            ['asked on', atHere(g.created_at)],
+            ['asked on', momentThere(g.created_at, g.timezone)],
           ]} />
         </div>
       </div>
@@ -309,7 +310,7 @@ function Confirm({ g, home, mail, done }: { g: OpsGroup; home: string; mail: boo
             {pay === 'invoice' ? 'the order is recorded as paid by invoice: send the invoice yourself and chase it outside this system.'
               : pay === 'cash' ? 'the order is recorded as paid in cash, in full.'
               : pay === 'card_terminal' ? 'take the payment on the card machine first: the order is recorded as paid there, in full.'
-              : 'nothing is charged: the order is recorded as complimentary.'}
+              : 'nothing is charged: the order is recorded as free of charge.'}
           </p>
         </div>
         <Field label="reference (optional)" hint="an invoice or purchase order number, kept with the payment"><TextInput value={reference} maxLength={80} onChange={e => setReference(e.target.value)} /></Field>

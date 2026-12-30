@@ -15,7 +15,7 @@ const exhibition: SeedExhibition = {
       '\n\n' +
       'See how engineers learn from the body to design aids that restore movement, sharpen the senses and extend our reach. The visit invites you to think about your own strength, speed and senses, and about which powers you would choose.',
     es:
-      'Unos lentes, unos zapatos para correr, el celular en el bolsillo. Las personas siempre hemos usado herramientas para hacer más de lo que el cuerpo logra por sí solo. Super Human: Power of Technology muestra hasta dónde ha llegado esa idea y hacia dónde va.' +
+      'Unos lentes, unos zapatos para correr, el teléfono en el bolsillo. Las personas siempre hemos usado herramientas para hacer más de lo que el cuerpo logra por sí solo. Super Human: Power of Technology muestra hasta dónde ha llegado esa idea y hacia dónde va.' +
       '\n\n' +
       'Mira cómo la ingeniería aprende del cuerpo para diseñar dispositivos que devuelven el movimiento, afinan los sentidos y amplían nuestro alcance. La visita te invita a pensar en tu propia fuerza, tu velocidad y tus sentidos, y en qué poderes elegirías.',
   },
@@ -46,7 +46,7 @@ const exhibition: SeedExhibition = {
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Parking at the venue is free, and taxis can drop guests at the main door.',
@@ -73,10 +73,10 @@ const exhibition: SeedExhibition = {
       },
     },
     {
-      q: { en: 'Do prices include tax and fees?', es: '¿Los precios incluyen impuestos y cargos?' },
+      q: { en: 'Do prices include tax and fees?', es: '¿Los precios incluyen impuestos y gastos de gestión?' },
       a: {
         en: 'Yes. The price you see is the price you pay. Tax is included and there is no booking fee.',
-        es: 'Sí. El precio que ves es el que pagas. Los impuestos están incluidos y no hay cargo por servicio.',
+        es: 'Sí. El precio que ves es el que pagas. Los impuestos están incluidos y no hay gastos de gestión.',
       },
     },
   ],
@@ -201,7 +201,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Body and machine audio guide', es: 'Audioguía Cuerpo y máquina' },
       description: {
         en: 'Short, clear commentary at each stop on how the technology works and who it helps. It plays on your own phone, so bring headphones.',
-        es: 'Comentarios breves y claros en cada parada sobre cómo funciona la tecnología y a quién ayuda. Se escucha en tu propio celular. Trae audífonos.',
+        es: 'Comentarios breves y claros en cada parada sobre cómo funciona la tecnología y a quién ayuda. Se escucha en tu propio teléfono. Trae audífonos.',
       },
       price: 2000,
     },

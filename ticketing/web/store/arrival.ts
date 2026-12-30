@@ -53,7 +53,7 @@ const fresh = !came && !thanks && (mark ? mark[1] === 'straight' : (performance.
 let config: PublicConfig | null = null
 /** asks the server for the store's settings once more */
 let askAgain = (): void => {}
-let show: { slug: string; country: string } | null = null
+let show: { slug: string; countries: string[] } | null = null
 /** does the server have it? null: it is on its way there */
 let known: boolean | null = false
 
@@ -68,10 +68,13 @@ function withWords(to: string): string {
   return `${path}?${p.toString()}`
 }
 
+const isShow = (path: string): boolean => /^\/e\/[^/]+\/?$/.test(path)
 setWhole((from, to) => {
   // until the server has said whether there are trackers we act as if there were
   const trackers = !config || config.privacy.stats || config.privacy.ads.length > 0
   const path = to.split(/[?#]/)[0]
+  // from one city of a show to the next the page stays as it is. trackers.ts asks what counts there before it tells anybody
+  if (isShow(from) && isShow(path)) return null
   return trackers && path !== from && (isOpenPage(from) || isOpenPage(path)) ? withWords(to) + begun() : null
 })
 
@@ -87,7 +90,7 @@ function settle(): void {
   if (!config || !came) return
   const { answer, signal, until_no } = config.privacy
   if (signal || (answer && !answer.link)) { came = null; return }
-  if (known !== false || !(answer || (show && until_no.includes(show.country)))) return
+  if (known !== false || !(answer || (show && show.countries.every(c => until_no.includes(c))))) return
   known = null
   void api.post('/api/from', { ...came, run: answer ? undefined : show?.slug }).then(() => {
     known = true
@@ -102,8 +105,8 @@ function settle(): void {
 
 /** called by the shell whenever the store's settings have arrived. again: loads them once more */
 export function configArrived(c: PublicConfig, again = askAgain): void { config = c; askAgain = again; settle() }
-/** called by an exhibition's page: its country decides whether a link may be remembered before anybody has answered */
-export function showOpened(slug: string, country: string): void { show = { slug, country }; settle() }
+/** called by an exhibition's page: its country decides whether a link may be remembered before anybody has answered. As long as no city is chosen, each of them has to allow it */
+export function showOpened(slug: string, ...countries: string[]): void { show = { slug, countries }; settle() }
 /** this visitor brought something along that is worth asking about */
 export const arrived = (): boolean => came !== null
 /** this visit began without a link, an ad or another website */

@@ -43,6 +43,8 @@ describe('every address says who may call it', () => {
       'GET /api/runs/:slug',
       'GET /api/runs/:slug/calendar',
       'GET /api/runs/:slug/day',
+      'GET /api/shows',
+      'GET /api/shows/:slug',
       'GET /api/tickets/:code',
       'GET /api/tickets/:code/qr.png',
       'GET /api/trackers',

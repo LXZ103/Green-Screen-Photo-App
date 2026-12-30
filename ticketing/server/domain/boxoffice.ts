@@ -9,7 +9,7 @@ import { voucherCodeFrom } from '../lib/ids'
 import { addDays, utcToZoned, zonedToUtc } from '../lib/tz'
 import { audit } from './audit'
 import { addonsOf, dayView, hoursOn, runById, ticketTypesOf, type RunRow } from './catalog'
-import { countedOrders, orderView, practiceOver, refundableOf, refundOnce, refundOrder, settleOrder, usableVoucher, worthNothing, type Acting, type OrderRow, type Tender } from './orders'
+import { countedOrders, FREE, orderView, practiceOver, refundableOf, refundOnce, refundOrder, settleOrder, usableVoucher, worthNothing, type Acting, type OrderRow, type Tender } from './orders'
 
 // The box office: selling in person, finding orders, the day's totals.
 // Everything that moves places, money or tickets goes through the order rules in orders.ts; this file only reads, and puts those rules together.
@@ -145,8 +145,8 @@ export async function searchOrders(db: Db, orgId: string, f: OrderSearchInput, p
     where.push(sql`(${sql.join(loose, sql` or `)})`)
   }
   const rows = await db.query<Omit<OrderHit, 'created_at'> & { created_at: Date }>(sql`
-    select o.id, o.number, o.kind, o.status, o.channel, o.buyer_name, o.buyer_email, o.run_id, e.short as run_short, o.currency, v.country,
-           o.access, o.visit_date, o.visit_time, o.total, o.refunded, o.created_at,
+    select o.id, o.number, o.kind, case when o.status = 'refunded' and ${FREE} then 'cancelled' else o.status end as status, o.channel, o.buyer_name, o.buyer_email, o.run_id, e.short || ' · ' || v.city as run_short, o.currency, v.country,
+           o.access, o.visit_date, o.visit_time, o.total, case when ${FREE} then 0 else o.refunded end as refunded, o.created_at,
            (select count(*)::int from tickets t where t.order_id = o.id and t.status <> 'void') as tickets,
            (select count(*)::int from tickets t where t.order_id = o.id and t.status = 'used') as used,
            ${practiceOver(practice)} as practice_over, ${exact} as exact
@@ -279,13 +279,13 @@ export async function refund(db: Db, order: OrderRow, input: RefundInput, o: Act
 // ---- the day's totals ----
 
 const WAYS = ['cash', 'card_terminal', 'practice', 'voucher', 'comp', 'invoice']
-/** ways of paying that put money in hand on the day: a gift voucher being spent was paid for earlier, and free of charge is no money at all */
+/** ways of paying that put money in hand on the day: a gift voucher being spent was paid for earlier */
 const MONEY = new Set(['cash', 'card_terminal', 'practice', 'invoice'])
 
 /**
  * One day at one exhibition, the venue's own day from midnight to midnight in its time zone.
  * Money counts on the day it changed hands (when the payment or refund was written down);
- * orders, tickets and extras count on the day the order was paid for.
+ * orders, tickets and extras count on the day the order was paid for. What was given free of charge counts among them, without any money.
  * practice: whether practice mode is on. Once it is off, its pretend money is not in the till, not even on the day of the change.
  */
 export async function dayTotals(db: Db, run: RunRow, date: string, practice: boolean): Promise<DayTotals> {
@@ -299,19 +299,20 @@ export async function dayTotals(db: Db, run: RunRow, date: string, practice: boo
       from payments p join orders o on o.id = p.order_id
       where p.org_id = ${run.org_id} and o.run_id = ${run.id} and p.status = 'succeeded' and p.created_at >= ${from} and p.created_at < ${to} ${countedOrders(practice)}
       group by p.provider, p.kind`),
-    db.query<{ channel: OrderView['channel']; kind: OrderView['kind']; orders: number; value: number }>(sql`
-      select o.channel, o.kind, count(*)::int as orders, (sum(o.total))::float8 as value from orders o where ${sold} group by o.channel, o.kind`),
+    db.query<{ channel: OrderView['channel']; kind: OrderView['kind']; free: boolean; orders: number; value: number }>(sql`
+      select o.channel, o.kind, ${FREE} as free, count(*)::int as orders, (sum(case when ${FREE} then 0 else o.total end))::float8 as value from orders o where ${sold} group by 1, 2, 3`),
     db.query<{ channel: OrderView['channel']; label: L; sold: number; cancelled: number; people: number }>(sql`
       select o.channel, t.label, count(*)::int as sold, (count(*) filter (where t.status = 'void'))::int as cancelled,
              (coalesce(sum(t.admits) filter (where t.status <> 'void'), 0))::int as people
       from tickets t join orders o on o.id = t.order_id where t.org_id = ${run.org_id} and ${sold} group by o.channel, t.ticket_type_id, t.label`),
     db.query<{ name: L; qty: number; value: number }>(sql`
-      select i.name, (sum(i.qty))::int as qty, (sum(i.total))::float8 as value
+      select i.name, (sum(i.qty))::int as qty, (sum(case when ${FREE} then 0 else i.total end))::float8 as value
       from order_items i join orders o on o.id = i.order_id where i.kind = 'addon' and ${sold} group by i.ref_id, i.name order by 2 desc`),
   ])
   const tenders: TenderTotal[] = [...WAYS, ...new Set(money.map(m => m.provider).filter(p => !WAYS.includes(p)))].map(provider => {
     const charge = money.find(m => m.provider === provider && m.kind === 'charge')
     const refunds = money.find(m => m.provider === provider && m.kind === 'refund')
+    if (provider === 'comp') return { provider, in: 0, in_count: charge?.n ?? 0, refunds: 0, refund_count: 0, net: 0, worth: charge?.amount ?? 0 }
     return { provider, in: charge?.amount ?? 0, in_count: charge?.n ?? 0, refunds: refunds?.amount ?? 0, refund_count: refunds?.n ?? 0, net: (charge?.amount ?? 0) - (refunds?.amount ?? 0) }
   })
   const add = (list: TenderTotal[]) => ({ in: list.reduce((n, t) => n + t.in, 0), refunds: list.reduce((n, t) => n + t.refunds, 0), net: list.reduce((n, t) => n + t.net, 0) })
@@ -328,7 +329,7 @@ export async function dayTotals(db: Db, run: RunRow, date: string, practice: boo
     tickets: types.filter(t => t.channel === channel).reduce((n, t) => n + t.sold, 0),
     value: orders.filter(r => r.channel === channel).reduce((n, r) => n + r.value, 0),
   })).sort((a, b) => b.value - a.value)
-  const vouchers = orders.filter(r => r.kind === 'voucher')
+  const vouchers = orders.filter(r => r.kind === 'voucher' && !r.free)
   return {
     run_id: run.id, date, timezone: run.timezone, currency: run.currency, country: run.country, from: from.toISOString(), to: to.toISOString(),
     tenders, ...add(tenders), money: add(tenders.filter(t => MONEY.has(t.provider))),

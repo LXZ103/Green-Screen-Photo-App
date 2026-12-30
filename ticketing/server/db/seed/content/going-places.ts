@@ -23,14 +23,14 @@ const exhibition: SeedExhibition = {
   duration_minutes: 60,
   ages: { en: 'Best for ages 5 and up', es: 'Ideal desde los 5 años' },
   good_to_know: [
-    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan boleta.' },
+    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan entrada.' },
     {
       en: 'Your ticket is for one day. Come in at any time during opening hours; last entry is one hour before closing.',
-      es: 'Tu boleta sirve para un día. Entra a cualquier hora dentro del horario; el último ingreso es una hora antes del cierre.',
+      es: 'Tu entrada sirve para un día. Llega a cualquier hora dentro del horario; el último ingreso es una hora antes del cierre.',
     },
     {
       en: 'Show the ticket on your phone at the door. Small bags are fine; backpacks go in the lockers by the entrance.',
-      es: 'Muestra la boleta en tu celular en la entrada. Puedes entrar con bolsos pequeños; los morrales se dejan en los casilleros del ingreso.',
+      es: 'Muestra tu entrada en el teléfono al llegar. Puedes entrar con bolsos pequeños; los morrales se dejan en los casilleros del ingreso.',
     },
     {
       en: 'The hall has ramps and step-free routes throughout. Strollers and wheelchairs are welcome.',
@@ -56,7 +56,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'How do the photo packages work?', es: '¿Cómo funcionan los paquetes de fotos?' },
       a: {
         en: 'Add one when you buy your tickets, or buy it at the box office. Show your ticket at the photo booth and your prints are ready in moments. The digital copies go to the email on your booking.',
-        es: 'Agrégalo cuando compres tus boletas o cómpralo en la taquilla. Muestra tu boleta en la cabina de fotos y tus impresiones salen en un momento. Las copias digitales llegan al correo de tu reserva.',
+        es: 'Agrégalo cuando compres tus entradas o cómpralo en la taquilla. Muestra tu entrada en la cabina de fotos y tus impresiones salen en un momento. Las copias digitales llegan al correo de tu reserva.',
       },
     },
   ],
@@ -166,7 +166,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'All aboard audio guide', es: 'Audioguía todos a bordo' },
       description: {
         en: 'Whistles, engines and a short story for each stop, told like a journey with departures and arrivals. Plays on your own phone.',
-        es: 'Silbatos, motores y un relato corto para cada parada, contados como un viaje con salidas y llegadas. Se escucha en tu propio celular.',
+        es: 'Silbatos, motores y un relato corto para cada parada, contados como un viaje con salidas y llegadas. Se escucha en tu propio teléfono.',
       },
       price: 900000,
     },

@@ -33,7 +33,8 @@ the photo on screen (and undo it). A self-serve booth never opens on the home sc
 - Any country: each venue has its own currency, tax and language. English and Spanish for guests so far (Spanish is a
   machine translation, not checked by a native speaker). Staff screens are English.
 - If time is short, the guest's path on a phone from exhibition page to paid ticket comes first.
-- All 24 exhibitions have a themed page with **invented** venues, dates and prices, marked as examples.
+- All 24 exhibitions have a themed page with **invented** venues, dates and prices, marked as examples. A show has one page and the
+  guest chooses the city on it: Titanic has three example cities, Banksy and Mars two each.
 
 **Where it runs:** a practice copy is online on Vercel (project `imagination-station-tickets`, team Goodsuits) with a Neon
 Postgres database (project of the same name, organisation "Luke", free tier). **Its address is unlisted and is deliberately not

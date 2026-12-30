@@ -28,6 +28,8 @@ html.staff-door-open, html.staff-door-open body { overflow: hidden; overscroll-b
 
 .staff-door .staff-bar { position: static; padding: 10px 12px; gap: 10px; border-bottom: 0; }
 .staff-door-run { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+/* on a phone the city would be cut off, and it is what tells two doors of one show apart */
+@media (max-width: 480px) { .staff-door-run { white-space: normal; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
 .staff-door-sound { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--im-s1); color: var(--im-t2); font-weight: 600; font-size: 14px; white-space: nowrap; cursor: pointer; }
 .staff-door-sound[aria-pressed='true'] { color: #fff; }
 

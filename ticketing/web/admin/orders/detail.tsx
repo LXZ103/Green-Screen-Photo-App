@@ -11,7 +11,7 @@ import { CameFrom } from '../marketing/came-from'
 import { actionWords, Detail } from '../parts/log'
 import { Page, Waiting } from '../parts/parts'
 import { at, CHANNEL, cityOf, day, emailKind, money, ONLY_PRACTICE, ORDER_STATUS, people, plural, provider, Status, time } from '../parts/words'
-import { accessWords, MoveDialog, NoteBox, RefundDialog, ResendDialog } from './actions'
+import { accessWords, MoveDialog, NoteBox, RefundDialog, ResendDialog, wasFree } from './actions'
 
 /** everything about one order, and what a manager can do with it */
 export default function OrderDetail({ id, me }: { id: string; me: Me }) {
@@ -23,7 +23,7 @@ function Loaded({ order: o, me, set, reload }: { order: AdminOrder; me: Me; set:
   const [open, setOpen] = useState<'resend' | 'move' | 'refund' | null>(null)
   const fmt = (n: number) => money(n, o.currency, o.run.country)
   const when = (iso: string) => at(iso, o.run.timezone)
-  const p = o.pricing
+  const p = o.pricing, free = wasFree(o)
   const close = () => setOpen(null)
   return (
     <Page crumb={{ to: '/admin/orders', label: 'orders' }}
@@ -55,9 +55,9 @@ function Loaded({ order: o, me, set, reload }: { order: AdminOrder; me: Me; set:
               {p.fees ? <div className="sum"><span>booking fees</span><span className="num">{fmt(p.fees)}</span></div> : null}
               {p.tax_mode !== 'none' && p.tax ? <div className="sum"><span>{p.tax_label.en || 'tax'} {(p.tax_rate_bps / 100).toString()}%{p.tax_mode === 'included' ? ' (inside the prices)' : ''}</span><span className="num">{p.tax_mode === 'included' ? `(${fmt(p.tax)})` : fmt(p.tax)}</span></div> : null}
               <div className="total"><span>total</span><span className="num">{fmt(p.total)}</span></div>
-              <div className="sum"><span>paid</span><span className="num">{fmt(o.paid)}</span></div>
-              {o.refunded ? <div className="sum"><span>given back</span><span className="num">−{fmt(o.refunded)}</span></div> : null}
-              {o.status === 'paid' && o.refunded ? <div className="sum"><span>could still be refunded</span><span className="num">{fmt(o.refundable)}</span></div> : null}
+              {free ? <div className="sum"><span>given free of charge: nobody paid</span><span className="num">{fmt(0)}</span></div> : <div className="sum"><span>paid</span><span className="num">{fmt(o.paid)}</span></div>}
+              {o.refunded && !free ? <div className="sum"><span>given back</span><span className="num">−{fmt(o.refunded)}</span></div> : null}
+              {o.status === 'paid' && o.refunded && !free ? <div className="sum"><span>could still be refunded</span><span className="num">{fmt(o.refundable)}</span></div> : null}
             </div>
           </section>
 
@@ -112,11 +112,13 @@ function Loaded({ order: o, me, set, reload }: { order: AdminOrder; me: Me; set:
                 {o.payments.map(pay => (
                   <div key={pay.id}>
                     <div className="bo-two-line">
-                      <span className="strong">{pay.kind === 'refund' ? 'given back to' : pay.status === 'failed' ? 'not paid by' : 'paid by'} {provider(pay.provider)}{pay.reference && pay.provider !== 'comp' ? <> <span className="mono faint">{pay.reference}</span></> : null}{pay.status === 'failed' ? ': it did not go through' : ''}</span>
-                      <small>{when(pay.at)} · {pay.by ? <>{pay.kind === 'refund' ? 'refunded by' : 'taken by'} <span className="keep">{pay.by}</span></> : pay.kind === 'refund' ? 'refunded automatically' : pay.status === 'failed' ? 'tried by the guest' : 'paid by the guest'}</small>
+                      <span className="strong">{pay.provider === 'comp' ? pay.kind === 'refund' ? 'no money to give back: it was free of charge' : 'given free of charge'
+                        : <>{pay.kind === 'refund' ? 'given back to' : pay.status === 'failed' ? 'not paid by' : 'paid by'} {provider(pay.provider)}{pay.reference ? <> <span className="mono faint">{pay.reference}</span></> : null}{pay.status === 'failed' ? ': it did not go through' : ''}</>}</span>
+                      <small>{when(pay.at)} · {pay.by ? <>{pay.provider === 'comp' ? 'by' : pay.kind === 'refund' ? 'refunded by' : 'taken by'} <span className="keep">{pay.by}</span></> : pay.kind === 'refund' ? 'refunded automatically' : pay.status === 'failed' ? 'tried by the guest' : 'paid by the guest'}</small>
                       {pay.reason ? <small>why: <span className="keep">{pay.reason}</span></small> : null}
                     </div>
-                    <span className="num strong bo-nowrap">{pay.kind === 'refund' ? '−' : ''}{fmt(pay.amount)}</span>
+                    {pay.provider === 'comp' ? pay.kind === 'refund' ? null : <span className="muted small bo-nowrap">would have cost <span className="num">{fmt(pay.amount)}</span></span>
+                      : <span className="num strong bo-nowrap">{pay.kind === 'refund' ? '−' : ''}{fmt(pay.amount)}</span>}
                   </div>
                 ))}
               </div>

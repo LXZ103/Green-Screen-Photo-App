@@ -9,7 +9,7 @@ import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useQuery } from '../../lib/router'
 import { Field, Note, Select, TextInput } from '../../ui/kit'
 import type { AdminPageProps } from '../types'
-import { addDays, Amount, Cash, Chips, count, day, dayLong, daysBetween, dayYear, Empty, Kpis, LinkButton, money, Num, OpsPage, plural, Section, Share, TableCard, Tabs, time, Waiting } from './ui'
+import { Amount, Cash, Chips, count, day, dayLong, dayYear, Empty, Kpis, LinkButton, money, Num, OpsPage, plural, RANGES, reportDays, Section, Share, TableCard, Tabs, time, Waiting } from './ui'
 
 // One page of reports: /admin/reports/<name>?run=&from=&to=. What is asked for lives in the address, so a report can be bookmarked or sent to someone.
 // Days are the venue's own days. Money in different currencies is never added together: with every run chosen, one currency is shown at a time.
@@ -18,7 +18,6 @@ const NAMES: Record<ReportName, string> = {
   sales: 'sales by day', tickets: 'ticket types', addons: 'add-ons', channels: 'channels', payments: 'ways of paying',
   attendance: 'attendance', promos: 'promo codes', vouchers: 'gift vouchers', partners: 'partner sellers',
 }
-const RANGES = ['7', '14', '30', '90'] as const
 type Asked = { run: string; from: string; to: string; cur: string; day: string; partner: string }
 type Go = (change: Partial<Asked>) => void
 
@@ -31,14 +30,9 @@ export default function Reports({ rest }: AdminPageProps) {
 
   const asked: Asked = { run: query.get('run') ?? '', from: query.get('from') ?? '', to: query.get('to') ?? '', cur: query.get('cur') ?? '', day: query.get('day') ?? '', partner: query.get('partner') ?? '' }
   const run = runs.data.find(r => r.id === asked.run) ?? null
-  // today is the venue's own day; for every run, the latest day it is anywhere
-  const today = run ? run.today : runs.data.map(r => r.today).sort().at(-1) ?? new Date().toISOString().slice(0, 10)
-  const to = asked.to || today
-  const from = asked.from || addDays(to, -13)
+  const { from, to, lastDays, quick } = reportDays(runs.data, run, asked)
   const search = qs({ run: run?.id, from, to, day: name === 'attendance' ? asked.day : '', partner: name === 'partners' ? asked.partner : '' })
   const go: Go = change => navigate(`/admin/reports/${name}${qs({ ...asked, ...change })}`, { replace: true, keepScroll: true })
-  const length = String(daysBetween(from, to) + 1)
-  const quick = to === today && (RANGES as readonly string[]).includes(length) ? length : ''
 
   return (
     <OpsPage
@@ -59,7 +53,7 @@ export default function Reports({ rest }: AdminPageProps) {
           <Field label="first day"><TextInput type="date" value={from} max={to} onChange={e => e.target.value && go({ from: e.target.value, to, day: '' })} /></Field>
           <Field label="last day"><TextInput type="date" value={to} min={from} onChange={e => e.target.value && go({ from, to: e.target.value, day: '' })} /></Field>
         </div>
-        <Chips label="how far back" value={quick} onChange={n => go({ from: addDays(today, 1 - Number(n)), to: today, day: '' })} options={RANGES.map(n => ({ value: n, label: `last ${n} days` }))} />
+        <Chips label="how far back" value={quick} onChange={n => go({ ...lastDays(n), day: '' })} options={RANGES.map(n => ({ value: n, label: `last ${n} days` }))} />
       </div>
 
       <Tabs label="reports" items={REPORTS.map(n => ({ to: `/admin/reports/${n}${qs({ run: asked.run, from: asked.from, to: asked.to, cur: asked.cur })}`, label: NAMES[n], on: n === name }))} />
@@ -76,7 +70,7 @@ function Body({ name, search, cur, partner, everyRun, go }: { name: ReportName; 
   return (
     <Waiting of={report}>
       {data => (
-        <div className="stack" style={{ gap: 20, opacity: report.loading ? .6 : 1 }}>
+        <div className="stack" style={{ gap: 20, opacity: report.loading || report.error ? .6 : 1 }}>
           {report.error ? <Note tone="bad">{report.error.message}</Note> : null}
           {name === 'sales' ? <Sales report={data as SalesReport} cur={cur} pick={pick} />
             : name === 'tickets' || name === 'addons' ? <Items report={data as ItemsReport} cur={cur} pick={pick} everyRun={everyRun} />
@@ -84,7 +78,7 @@ function Body({ name, search, cur, partner, everyRun, go }: { name: ReportName; 
             : name === 'payments' ? <Payments report={data as PaymentsReport} cur={cur} pick={pick} />
             : name === 'attendance' ? <Attendance report={data as AttendanceReport} search={search} everyRun={everyRun} go={go} />
             : name === 'promos' ? <Promos report={data as PromosReport} cur={cur} pick={pick} />
-            : name === 'vouchers' ? <Vouchers report={data as VouchersReport} />
+            : name === 'vouchers' ? <Vouchers report={data as VouchersReport} everyRun={everyRun} />
             : <Partners report={data as PartnersReport} search={search} partner={partner} go={go} />}
         </div>
       )}
@@ -238,17 +232,19 @@ function Payments({ report, cur, pick }: { report: PaymentsReport; cur: string; 
     <>
       <Currencies groups={report.groups} cur={cur} pick={pick} headline={x => money(x.total.money_in, x.currency, x.country)} />
       <Kpis items={[{ label: 'new money in', value: m(g.total.money_in), lead: true }, { label: 'taken, every way of paying', value: m(g.total.taken) }, { label: 'refunds', value: m(g.total.refunds) }]} />
-      <Note>money paid with a gift voucher is not new money: it came in when the voucher was bought. complimentary tickets bring in none either. both are left out of new money in.</Note>
+      <Note>money paid with a gift voucher is not new money: it came in when the voucher was bought, so it is left out of new money in. what was given free of charge is no money at all, and is in none of these sums.</Note>
       <TableCard>
         <table className="table">
           <thead><tr><Th>way of paying</Th><Th right>payments</Th><Th right>taken</Th><Th right>refunds</Th><Th right>net</Th></tr></thead>
           <tbody>
-            {g.rows.map(r => (
+            {g.rows.map(r => (r.worth ? (
+              <tr key={r.provider}><td className="strong">{PROVIDER_LABELS[r.provider]}</td><td className="right muted" colSpan={4}>{plural(r.payments, 'order')}, would have cost <span className="num">{m(r.worth)}</span></td></tr>
+            ) : (
               <tr key={r.provider} className={r.payments || r.refunds ? undefined : 'quiet'}>
                 <td className="strong">{PROVIDER_LABELS[r.provider] ?? r.provider.replace(/_/g, ' ')}</td><Td><Num value={r.payments} /></Td>
                 <Td><Amount value={r.taken} currency={g.currency} country={g.country} /></Td><Td><Amount value={r.refunds} currency={g.currency} country={g.country} /></Td><Td><Amount value={r.net} currency={g.currency} country={g.country} /></Td>
               </tr>
-            ))}
+            )))}
           </tbody>
           <tfoot><tr><td>every way of paying</td><Td>{count(g.total.payments)}</Td><Td>{c(g.total.taken)}</Td><Td>{c(g.total.refunds)}</Td><Td>{c(g.total.net)}</Td></tr></tfoot>
         </table>
@@ -337,10 +333,11 @@ function Promos({ report, cur, pick }: { report: PromosReport; cur: string; pick
 
 // ---- gift vouchers ----
 
-function Vouchers({ report }: { report: VouchersReport }) {
+function Vouchers({ report, everyRun }: { report: VouchersReport; everyRun: boolean }) {
   if (!report.rows.length) return <Empty>no gift vouchers yet. <Link className="link" to="/admin/vouchers">gift vouchers</Link></Empty>
   return (
     <>
+      {everyRun ? null : <Note>a gift voucher belongs to a currency, not to an exhibition: these are all vouchers in <Code>{report.rows[0].currency}</Code>, wherever they were bought or spent.</Note>}
       <TableCard>
         <table className="table">
           <thead><tr><Th>currency</Th><Th right>sold</Th><Th right>given without a sale</Th><Th right>spent</Th><Th right>put back by refunds</Th><Th right>given back to buyers</Th><Th right>changed by hand</Th><Th right>still to be spent</Th></tr></thead>

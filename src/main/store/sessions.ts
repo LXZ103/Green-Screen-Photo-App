@@ -1,12 +1,9 @@
 import { copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import type { ImageData64, Session, SessionPatch } from '@shared/types'
-import { dayKey } from '@shared/report'
+import type { ImageData64, Session, SessionPatch, StatsSummary } from '@shared/types'
+import { allTime, counted, dayKey } from '@shared/report'
 import { Mutex, parseDataUrl, readJson, writeJsonAtomic } from '../util'
-
-export interface StoredSession extends Session { purgedAt?: number }
-export interface StatsSummary { sessions: number; prints: number; byScene: Record<string, number>; byDay: Record<string, number> }
 
 export { dayKey }
 /** session ids start with their creation time, so a day's sessions can be found without opening every file */
@@ -27,20 +24,20 @@ export class SessionStore {
   async start(): Promise<Session> {
     const createdAt = this.now()
     const id = `${createdAt.toString(36)}-${randomBytes(3).toString('hex')}`
-    const s: StoredSession = { id, createdAt, shots: [], printed: 0 }
+    const s: Session = { id, createdAt, shots: [], printed: 0 }
     await mkdir(this.dir(id), { recursive: true })
     await writeJsonAtomic(this.jsonFile(id), s)
     return s
   }
 
   async get(id: string): Promise<Session | undefined> {
-    try { return await readJson<StoredSession | undefined>(this.jsonFile(id), undefined) } catch { return undefined }
+    try { return await readJson<Session | undefined>(this.jsonFile(id), undefined) } catch { return undefined }
   }
 
   /** Serialized read-modify-write on one session. */
-  update(id: string, fn: (s: StoredSession) => void | Promise<void>): Promise<Session> {
+  update(id: string, fn: (s: Session) => void | Promise<void>): Promise<Session> {
     return this.mutex.run(async () => {
-      const s = (await this.get(id)) as StoredSession | undefined
+      const s = await this.get(id)
       if (!s) throw new Error(`session ${id} not found`)
       await fn(s)
       await writeJsonAtomic(this.jsonFile(id), s)
@@ -154,18 +151,7 @@ export class SessionStore {
     return (await Promise.all(names.map(n => this.get(n)))).filter((s): s is Session => !!s).sort((a, b) => a.createdAt - b.createdAt)
   }
 
-  async stats(): Promise<StatsSummary> {
-    const out: StatsSummary = { sessions: 0, prints: 0, byScene: {}, byDay: {} }
-    for (const s of await this.list()) {
-      if (s.test || s.removed) continue
-      out.sessions++
-      out.prints += s.printed
-      if (s.sceneId) out.byScene[s.sceneId] = (out.byScene[s.sceneId] ?? 0) + 1
-      const d = dayKey(s.createdAt)
-      out.byDay[d] = (out.byDay[d] ?? 0) + 1
-    }
-    return out
-  }
+  async stats(): Promise<StatsSummary> { return allTime(await this.list()) }
 
   /** Delete image files of sessions older than `days`; session.json (stats) is kept with shots cleared. Returns purged count. */
   purgeOlderThan(days: number): Promise<number> {
@@ -173,9 +159,10 @@ export class SessionStore {
     return this.mutex.run(async () => {
       const cutoff = this.now() - days * 86_400_000
       let n = 0
-      for (const s of (await this.list()) as StoredSession[]) {
+      for (const s of await this.list()) {
         if (s.createdAt >= cutoff || s.purgedAt) continue
         for (const sub of ['raw', 'keyed', 'composite']) await rm(join(this.dir(s.id), sub), { recursive: true, force: true })
+        if (!counted(s)) s.removed = true // nothing ever came of it, so it must not begin to count with the mark below
         s.shots = []
         delete s.composite; delete s.photo
         delete s.label; if (s.emailed) s.emailed = 'yes' // names and addresses go with the pictures; the counts stay

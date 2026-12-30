@@ -13,6 +13,8 @@ import './day.css'
 
 /** ways of paying that are always worth a line, used or not; the others only show once they have been used */
 const ALWAYS = ['cash', 'card_terminal', 'voucher', 'comp']
+/** what was given free of charge is no money: how many orders, and what they would have cost */
+const worthWords = (w: TenderTotal, money: Money): string => `${w.in_count} ${w.in_count === 1 ? 'order' : 'orders'}, would have cost ${money(w.worth!)}`
 
 export default function Day({ me, run, onExit }: StaffAreaProps) {
   // no date = today, as the venue's own clock has it (a tablet left on overnight still opens on the right day)
@@ -93,7 +95,9 @@ function Figures({ t, money, practice }: { t: DayTotals; money: Money; practice:
           <table className="table staff-day-table">
             <thead><tr><th>way</th><th className="right">payments</th><th className="right">in</th><th className="right">given back</th><th className="right">left</th></tr></thead>
             <tbody>
-              {ways.map(w => (
+              {ways.map(w => w.worth ? (
+                <tr key={w.provider}><td className="strong">{wayWords(w.provider)}</td><td className="right muted" colSpan={4}>{worthWords(w, money)}</td></tr>
+              ) : (
                 <tr key={w.provider}>
                   <td className="strong">{wayWords(w.provider)}</td>
                   <td className="right num muted">{w.in_count || '—'}</td>
@@ -105,7 +109,7 @@ function Figures({ t, money, practice }: { t: DayTotals; money: Money; practice:
             </tbody>
             <tfoot>
               <tr><td className="strong">money taken</td><td /><td className="right num">{dash(t.money.in, money)}</td><td className="right num">{dash(t.money.refunds, money, true)}</td><td className="right num strong">{money(t.money.net)}</td></tr>
-              <tr><td className="muted">with gift vouchers and free of charge</td><td /><td className="right num muted">{dash(t.in, money)}</td><td className="right num muted">{dash(t.refunds, money, true)}</td><td className="right num muted">{money(t.net)}</td></tr>
+              <tr><td className="muted">with gift vouchers</td><td /><td className="right num muted">{dash(t.in, money)}</td><td className="right num muted">{dash(t.refunds, money, true)}</td><td className="right num muted">{money(t.net)}</td></tr>
             </tfoot>
           </table>
         </div>
@@ -178,7 +182,7 @@ function DayPrint({ t, money, run, venue, by, practice }: { t: DayTotals; money:
       <table>
         <thead><tr><th>way</th><th className="right">payments</th><th className="right">in</th><th className="right">given back</th><th className="right">left</th></tr></thead>
         <tbody>
-          {ways.map(w => <tr key={w.provider}><td>{wayWords(w.provider)}</td><td className="right">{w.in_count}</td><td className="right num">{money(w.in)}</td><td className="right num">{money(w.refunds)}</td><td className="right num">{money(w.net)}</td></tr>)}
+          {ways.map(w => w.worth ? <tr key={w.provider}><td>{wayWords(w.provider)}</td><td className="right" colSpan={4}>{worthWords(w, money)}</td></tr> : <tr key={w.provider}><td>{wayWords(w.provider)}</td><td className="right">{w.in_count}</td><td className="right num">{money(w.in)}</td><td className="right num">{money(w.refunds)}</td><td className="right num">{money(w.net)}</td></tr>)}
         </tbody>
         <tfoot>
           <tr><td>money taken</td><td /><td className="right num">{money(t.money.in)}</td><td className="right num">{money(t.money.refunds)}</td><td className="right num">{money(t.money.net)}</td></tr>

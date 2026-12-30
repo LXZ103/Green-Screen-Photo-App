@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { DEFAULT_PAPER, type CameraDevice, type PrinterDevice, type VenueSettings } from '../../shared/types'
 import { GENERAL_EXHIBIT } from '../../shared/exhibits'
-import { cleanError, printerSentence } from '../../shared/friendly'
+import { cleanError, guestScreenSentence, printerSentence } from '../../shared/friendly'
 import { lightingInUse, lightingPatch } from '../../shared/lighting'
 import { webcamName, type BoothCamera } from '../kiosk/useCamera'
 import { isWebDemo } from '../keying/aiBridge'
@@ -70,7 +70,7 @@ export function CheckPanel({ cfg, camera, health, green, displayOpen, test, onTe
     catch (e) { setNote({ ok: false, text: cleanError(e) }) } finally { setSending(false); health.refresh() }
   }
   const newRoll = (capacity: number) => void save({ paper: { ...(paper ?? DEFAULT_PAPER), capacity, left: capacity } }).then(health.refresh)
-  const free = health.info?.freeGb, exhibits = cfg.exhibits ?? []
+  const free = health.info?.freeGb, screens = health.info?.screens ?? 1, exhibits = cfg.exhibits ?? []
 
   const cameraLight: Light = camera.state === 'ready' ? (camera.hint ? 'warn' : 'ok') : camera.state === 'problem' ? 'bad' : 'off'
   const greenLight: Light = !green ? 'off' : green.level === 'good' ? 'ok' : green.level
@@ -119,8 +119,8 @@ export function CheckPanel({ cfg, camera, health, green, displayOpen, test, onTe
           </> : <button className="st-btn ghost sm" onClick={() => newRoll(DEFAULT_PAPER.capacity)}>count prints</button>}
         </Row>
 
-        <Row icon="monitor" title="guest screen" light={displayOpen ? 'ok' : 'off'} text={displayOpen ? 'open. guests see themselves, the countdown and their finished photo.' : (health.info?.screens ?? 1) > 1 ? 'a second screen is connected but not in use.' : 'optional. plug in a second screen and guests can see themselves.'}>
-          {!displayOpen && <button className="st-btn ghost sm" onClick={onDisplay}>open the guest screen</button>}
+        <Row icon="monitor" title="guest screen" light={displayOpen ? 'ok' : 'off'} text={guestScreenSentence(displayOpen, screens)}>
+          {(!displayOpen || screens < 2) && <button className="st-btn ghost sm" onClick={onDisplay}>{displayOpen ? 'bring it to the front' : 'open the guest screen'}</button>}
         </Row>
 
         {exhibits.length > 1 && <Row icon="folder" title="exhibit" light="ok" text={`${cfg.scenes.length} ${cfg.scenes.length === 1 ? 'scene' : 'scenes'} to choose from.`}>

@@ -7,8 +7,9 @@ const page = (load: () => Promise<{ default: ComponentType<AdminPageProps> }>) =
   return { default: (props: AdminPageProps) => <div className="admin-ops"><Page {...props} /></div> }
 })
 
-/** back-office pages that live in web/admin/ops: reports, gift vouchers, groups, partner sellers */
+/** back-office pages that live in web/admin/ops: all shows, reports, gift vouchers, groups, partner sellers */
 export const OPS_PAGES: AdminPage[] = [
+  { path: 'shows', label: 'all shows', group: 'overview', icon: 'list', component: page(() => import('./shows')) },
   { path: 'reports', label: 'reports', group: 'overview', icon: 'chart', component: page(() => import('./reports')) },
   { path: 'vouchers', label: 'gift vouchers', group: 'sales', icon: 'gift', component: page(() => import('./vouchers')) },
   { path: 'groups', label: 'groups and schools', group: 'sales', icon: 'users', component: page(() => import('./groups')) },

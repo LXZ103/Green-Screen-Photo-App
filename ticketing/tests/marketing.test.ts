@@ -34,7 +34,7 @@ describe('the company, as guests see it', () => {
     expect((await w.api('PUT', COMPANY, input)).data).toEqual({ ...empty, ...saved, can_change: true })
     expect((await manager.api('GET', COMPANY)).data).toMatchObject(saved)
     // what was changed is in the activity list, in words; saving the same again is no change
-    expect(await activity()).toEqual([{ action: 'company.changed', detail: { changed: ['postal address', 'privacy page', 'keep the link for guests who have not answered'] } }])
+    expect(await activity()).toEqual([{ action: 'company.changed', detail: { changed: ['postal address', 'privacy page', 'remember where a guest came from until they say no'] } }])
     await w.api('PUT', COMPANY, { ...saved })
     await w.api('PUT', COMPANY, { ...saved, privacy_url: '' })
     expect((await activity()).map(a => a.detail.changed)).toEqual([expect.any(Array), ['privacy page']])

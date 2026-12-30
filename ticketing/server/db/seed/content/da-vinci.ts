@@ -42,11 +42,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'With a timed ticket, please arrive 10 minutes before your entry time. A flex ticket is good at any time on any day we are open.',
-      es: 'Con un boleto con hora, llega 10 minutos antes de tu hora de entrada. El boleto flexible vale a cualquier hora, cualquier día que estemos abiertos.',
+      es: 'Con entrada con hora, llega 10 minutos antes. La entrada flexible vale a cualquier hora, cualquier día que estemos abiertos.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Photos are welcome, without flash. Please leave tripods at home.',
@@ -59,24 +59,24 @@ const exhibition: SeedExhibition = {
   ],
   faq: [
     {
-      q: { en: 'What is the flex ticket?', es: '¿Qué es el boleto flexible?' },
+      q: { en: 'What is the flex ticket?', es: '¿Qué es la entrada flexible?' },
       a: {
         en: 'It is a ticket with no date or time. Come on any day we are open, whenever it suits you. It costs a little more than a timed ticket.',
-        es: 'Es un boleto sin fecha ni hora. Ven cualquier día que estemos abiertos, cuando mejor te convenga. Cuesta un poco más que un boleto con hora.',
+        es: 'Es una entrada sin fecha ni hora. Ven cualquier día que estemos abiertos, cuando mejor te convenga. Cuesta un poco más que una entrada con hora.',
       },
     },
     {
       q: { en: 'Why do weekends cost more?', es: '¿Por qué cuesta más el fin de semana?' },
       a: {
         en: 'Saturdays and Sundays are the busiest days. On weekdays the tickets cost less and the galleries are quieter.',
-        es: 'Los sábados y domingos son los días con más visitantes. Entre semana los boletos cuestan menos y las salas están más tranquilas.',
+        es: 'Los sábados y domingos son los días con más visitantes. Entre semana las entradas cuestan menos y las salas están más tranquilas.',
       },
     },
     {
-      q: { en: 'Do prices include tax and fees?', es: '¿Los precios incluyen impuestos y cargos?' },
+      q: { en: 'Do prices include tax and fees?', es: '¿Los precios incluyen impuestos y gastos de gestión?' },
       a: {
         en: 'Yes. The price you see is the price you pay. Tax and the booking fee are already included.',
-        es: 'Sí. El precio que ves es el que pagas. Los impuestos y el cargo por servicio ya están incluidos.',
+        es: 'Sí. El precio que ves es el que pagas. Los impuestos y los gastos de gestión ya están incluidos.',
       },
     },
   ],
@@ -168,7 +168,7 @@ const exhibition: SeedExhibition = {
     },
     {
       code: 'flex',
-      name: { en: 'Flex ticket', es: 'Boleto flexible' },
+      name: { en: 'Flex ticket', es: 'Entrada flexible' },
       description: {
         en: 'Come any day we are open, at any time. No date to choose.',
         es: 'Ven cualquier día que estemos abiertos, a cualquier hora. Sin elegir fecha.',
@@ -219,7 +219,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Notebook audio guide', es: 'Audioguía de los cuadernos' },
       description: {
         en: 'A guided walk through the galleries that explains what Leonardo was trying to solve with each idea. It plays on your own phone, so bring headphones.',
-        es: 'Un recorrido guiado por las salas que explica qué quería resolver Leonardo con cada idea. Se escucha en tu propio celular. Trae audífonos.',
+        es: 'Un recorrido guiado por las salas que explica qué quería resolver Leonardo con cada idea. Se escucha en tu propio teléfono. Trae audífonos.',
       },
       price: 500,
     },

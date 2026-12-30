@@ -42,11 +42,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'Please arrive 10 minutes before your entry time, with your ticket ready on your phone.',
-      es: 'Llega 10 minutos antes de tu hora de entrada, con el boleto listo en tu celular.',
+      es: 'Llega 10 minutos antes de tu hora, con la entrada lista en tu teléfono.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Large bags and suitcases cannot come inside. Coin lockers are next to the entrance.',
@@ -76,7 +76,7 @@ const exhibition: SeedExhibition = {
       q: { en: 'How does the photo package work?', es: '¿Cómo funciona el paquete de fotos?' },
       a: {
         en: 'Add it to your order, then show your ticket at the photo booth. Your print is made on the spot and the digital copy goes to your email.',
-        es: 'Agrégalo a tu compra y muestra tu boleto en la cabina de fotos. Tu foto se imprime en el momento y la copia digital llega a tu correo electrónico.',
+        es: 'Agrégalo a tu compra y muestra tu entrada en la cabina de fotos. Tu foto se imprime en el momento y la copia digital llega a tu correo electrónico.',
       },
     },
   ],
@@ -201,7 +201,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Mission control audio guide', es: 'Audioguía Control de misión' },
       description: {
         en: 'A calm voice in your ear, like a flight controller, takes you through each stage of the journey. It plays on your own phone, so bring headphones.',
-        es: 'Una voz tranquila, como la de un controlador de vuelo, te acompaña en cada etapa del viaje. Se escucha en tu propio celular. Trae audífonos.',
+        es: 'Una voz tranquila, como la de un controlador de vuelo, te acompaña en cada etapa del viaje. Se escucha en tu propio teléfono. Trae audífonos.',
       },
       price: 600,
     },

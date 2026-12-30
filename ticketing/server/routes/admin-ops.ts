@@ -1,5 +1,6 @@
+import type { ShowsReport } from '../../shared/all-shows'
 import type { DayView } from '../../shared/api'
-import type { CompanyPage, CompanySettings } from '../../shared/api-marketing'
+import { SELLERS, type CompanyPage, type CompanySettings } from '../../shared/api-marketing'
 import {
   GROUP_STATUSES,
   type GroupStatus, type ImportDone, type ImportOutcome, type OpsCurrency, type OpsGroup, type OpsGroupList, type OpsImport, type OpsImportRow, type OpsPartner, type OpsRun,
@@ -19,6 +20,7 @@ import {
   attendanceReport, channelsReport, CSV_REPORTS, currenciesOf, itemsReport, partnersReport, paymentsReport, promosReport, reportCsv, salesReport, vouchersReport,
   type CsvReport, type Scope,
 } from '../domain/reports'
+import { showsCsv, showsReport } from '../domain/shows-report'
 import { bad, conflict, csvAnswer, notFound, ROLE_LEVEL, route, z, zDate, zEmail, zId, zLocale, zName, zTime, type Ctx, type Route } from '../lib/http'
 import { newId, newVoucherCode, tidyCode } from '../lib/ids'
 import { addDays, daysBetween, isDate, todayIn } from '../lib/tz'
@@ -32,11 +34,11 @@ import { acting } from './public'
 /** reports cover at most this many days at once */
 const MOST_DAYS = 366
 
-/** today for the reports: the run's own day, or for every run the latest day it is anywhere the company has a venue */
-async function todayFor(c: Ctx, timezone: string | null): Promise<string> {
-  if (timezone) return todayIn(timezone, c.now)
-  const zones = await c.db.query<{ timezone: string }>(sql`select distinct timezone from venues where org_id = ${c.orgId}`)
-  return zones.map(z => todayIn(z.timezone, c.now)).sort().at(-1) ?? todayIn('UTC', c.now)
+/** what day it is for the reports: the run's own. For every run, the earliest and the latest day it is anywhere the company has a venue */
+async function todayFor(c: Ctx, timezone: string | null): Promise<{ first: string; last: string }> {
+  const zones = timezone ? [{ timezone }] : await c.db.query<{ timezone: string }>(sql`select distinct timezone from venues where org_id = ${c.orgId}`)
+  const days = zones.map(z => todayIn(z.timezone, c.now)).sort()
+  return { first: days[0] ?? todayIn('UTC', c.now), last: days.at(-1) ?? todayIn('UTC', c.now) }
 }
 
 /** the run and the days a report is asked for: ?run= (none = every run), ?from= and ?to= (the last 14 days when left out) */
@@ -44,13 +46,24 @@ export async function scopeOf(c: Ctx): Promise<Scope & { today: string }> {
   const asked = z.object({ run: zId.optional(), from: zDate.optional(), to: zDate.optional() }).safeParse({ run: c.query('run') || undefined, from: c.query('from') || undefined, to: c.query('to') || undefined })
   if (!asked.success) throw bad('invalid', 'use dates like 2027-01-15')
   const run = asked.data.run ? await runById(c.db, c.orgId, asked.data.run) : null
-  const today = await todayFor(c, run?.timezone ?? null)
+  const { first, last: today } = await todayFor(c, run?.timezone ?? null)
   const to = asked.data.to ?? today
-  const from = asked.data.from ?? addDays(to, -13)
+  const from = asked.data.from ?? addDays(asked.data.to ?? first, -13)   // (the back office counts its days the same way: web/admin/ops/ui.tsx)
   if (!isDate(from) || !isDate(to)) throw bad('invalid', 'use dates like 2027-01-15')
   if (from > to) throw bad('invalid', 'the first day must be before the last day')
   if (daysBetween(from, to) >= MOST_DAYS) throw bad('too_long', 'choose a year or less')
   return { orgId: c.orgId, run, from, to, now: c.now, practice: c.config.practice, today }
+}
+
+const zShows = z.object({ seller: z.enum(SELLERS).default('all'), which: z.enum(['real', 'practice']).optional(), list: z.literal('all').optional() })
+/** what "all shows" and its file are asked for. Without days: the last 30, counted from the show that is furthest behind, so that every venue has had all of them */
+async function showsAsked(c: Ctx) {
+  const asked = zShows.safeParse({ seller: c.query('seller') || undefined, which: c.query('which') || undefined, list: c.query('list') || undefined })
+  if (!asked.success) throw bad('invalid', 'there is no such choice')
+  // a venue that has no show yet has no say in it
+  const s = await scopeOf(c), zones = c.query('from') || c.query('to') ? [] : await c.db.query<{ timezone: string }>(sql`select distinct v.timezone from runs r join venues v on v.id = r.venue_id where r.org_id = ${c.orgId}`)
+  const days = zones.map(v => todayIn(v.timezone, c.now)).sort(), to = days.at(-1) ?? s.to
+  return { ...asked.data, scope: { ...s, run: null, from: c.query('from') ? s.from : addDays(days[0] ?? to, -29), to } }
 }
 
 /** ?day= for the attendance report: one day inside the range; today when it is in the range, otherwise the last day */
@@ -182,7 +195,7 @@ function isWebAddress(text: string): boolean {
   return !url.username && !url.password && url.hostname.includes('.')
 }
 /** as the activity list names them; what stood there before and stands there now is not repeated */
-const COMPANY_WORDS = { postal_address: 'postal address', privacy_url: 'privacy page', remember_until_no: 'keep the link for guests who have not answered' }
+const COMPANY_WORDS = { postal_address: 'postal address', privacy_url: 'privacy page', remember_until_no: 'remember where a guest came from until they say no' }
 const zCompany: z.ZodType<CompanySettings> = z.object({
   // the news box and the foot of an email show it as one line
   postal_address: z.string().transform(t => t.trim().replace(/\s*,?\s*\n\s*/g, ', ')).pipe(z.string().max(300, 'use 300 characters or fewer')),
@@ -199,6 +212,11 @@ export const adminOpsRoutes: Route[] = [
     }))),
 
   route('GET', '/api/admin/ops/currencies', 'manager', (c): Promise<OpsCurrency[]> => currenciesOf(c.db, c.orgId)),
+
+  // ---- all shows side by side ----
+
+  route('GET', '/api/admin/ops/shows', 'manager', async (c): Promise<ShowsReport> => { const a = await showsAsked(c); return showsReport(c.db, a.scope, a.seller, a.which, c.config) }),
+  route('GET', '/api/admin/ops/shows.csv', 'manager', async c => { const a = await showsAsked(c); return csvAnswer(await showsCsv(c.db, a.scope, a.seller, a.which, a.list === 'all')) }),
 
   // ---- reports ----
 

@@ -22,10 +22,10 @@ const exhibition: SeedExhibition = {
   duration_minutes: 45,
   ages: { en: 'All ages', es: 'Para todas las edades' },
   good_to_know: [
-    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan boleto.' },
+    { en: 'Children under 4 come in free and do not need a ticket.', es: 'Los niños menores de 4 años entran gratis y no necesitan entrada.' },
     {
       en: 'Your ticket is valid once, on any open day of the run. There is no date to choose; just turn up, at the latest one hour before closing.',
-      es: 'Tu boleto vale para una visita, cualquier día de apertura de la temporada. No hay que elegir fecha; solo llega, a más tardar una hora antes del cierre.',
+      es: 'Tu entrada vale para una visita, cualquier día de apertura de la temporada. No hay que elegir fecha; solo llega, a más tardar una hora antes del cierre.',
     },
     {
       en: 'Wear something you do not mind getting a little soil on. There are aprons and sinks by the potting benches.',
@@ -41,11 +41,11 @@ const exhibition: SeedExhibition = {
       q: { en: 'Do I need to choose a date?', es: '¿Tengo que elegir una fecha?' },
       a: {
         en: 'No. A Gardening ticket is an open ticket. Buy it now and use it once, on any day we are open during the run.',
-        es: 'No. El boleto de Gardening es abierto. Cómpralo ahora y úsalo una vez, cualquier día que estemos abiertos durante la temporada.',
+        es: 'No. La entrada de Gardening es abierta. Cómprala ahora y úsala una vez, cualquier día que estemos abiertos durante la temporada.',
       },
     },
     {
-      q: { en: 'How long is my ticket valid?', es: '¿Hasta cuándo vale mi boleto?' },
+      q: { en: 'How long is my ticket valid?', es: '¿Hasta cuándo vale mi entrada?' },
       a: {
         en: 'Until the last day of the run. After that it can no longer be used, so do not leave it too late.',
         es: 'Hasta el último día de la temporada. Después ya no se puede usar, así que no lo dejes para el final.',

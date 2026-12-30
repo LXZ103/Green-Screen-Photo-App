@@ -140,7 +140,7 @@ export async function newsByToken(c: Ctx, token: string): Promise<NewsTokenView>
     return { kind, company, state, show: null, locale: row.locale }
   }
   // the email about one exhibition may have gone while the same address still waits for another one
-  const shows = await c.db.query<{ id: string; name: string }>(sql`select w.id, e.name from waiting w join runs r on r.id = w.run_id join exhibitions e on e.id = r.exhibition_id
+  const shows = await c.db.query<{ id: string; name: string }>(sql`select w.id, e.name || ' (' || v.city || ')' as name from waiting w join runs r on r.id = w.run_id join exhibitions e on e.id = r.exhibition_id join venues v on v.id = r.venue_id
     where w.org_id = ${c.orgId} and w.email_key = ${row.email_key} and w.stopped_at is null and ((w.told_at is null and w.email <> '')
       or exists (select 1 from emails m where m.org_id = w.org_id and m.kind = 'on_sale' and m.order_id = w.id and m.status = 'outbox' and m.send_after is not null)) order by w.id = ${row.id} desc, w.created_at, w.id`)
   if (!shows.length && await isOn(c.db, c.orgId, row.email_key)) return { kind: 'news', company, state: 'on', show: null, locale: row.locale }

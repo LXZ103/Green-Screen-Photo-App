@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { flowReducer, initialFlow, printProgress, type FlowAction, type FlowState } from '../../src/renderer/kiosk/flow'
+import { emailNote, flowReducer, initialFlow, photoPromise, printProgress, type FlowAction, type FlowState } from '../../src/renderer/kiosk/flow'
 
 const run = (s: FlowState, ...a: FlowAction[]) => a.reduce(flowReducer, s)
 
@@ -108,5 +108,29 @@ describe('what a guest reads while their photo prints', () => {
   })
   it('never claims the print is in the tray before the printer has taken it', () => {
     for (const st of ['sending', 'queued', 'printing', 'retrying'] as const) expect(printProgress(st, 1).step).toBeLessThan(3)
+  })
+})
+
+describe('what a guest is promised about the photo', () => {
+  it('offline: who sees it and when it is deleted, with the days from the settings', () => {
+    expect(photoPromise({}, false)).toBe('your photo is only used to make your print. it does not go online. our team can see it on this computer for 30 days, then it is deleted.')
+    expect(photoPromise({ retentionDays: 7 }, false)).toMatch(/for 7 days, then it is deleted\.$/)
+    expect(photoPromise({ retentionDays: 1 }, false)).toMatch(/for 1 day, then it is deleted\.$/)
+  })
+  it('online: the days online and the days on this computer are two different numbers', () => {
+    const p = photoPromise({ retentionDays: 30, share: { retentionDays: 14 } }, true)
+    expect(p).toMatch(/private link/); expect(p).toMatch(/stays online for 14 days, and you can delete it there/); expect(p).toMatch(/on this computer for 30 days, then it is deleted/)
+    expect(p).not.toMatch(/does not go online/)
+    expect(photoPromise({ retentionDays: 30, share: { retentionDays: 14 } }, false)).not.toMatch(/14|link/)
+  })
+  it('promises no end where the booth deletes nothing: kept for good, or a camera program with a folder of its own', () => {
+    for (const s of [{ retentionDays: 0 }, { retentionDays: 30, cameraId: 'folder:/photos' }, { cameraId: 'digicam:0' }]) for (const online of [true, false]) {
+      expect(photoPromise(s, online)).toMatch(/our team keeps a copy on this computer\.$/); expect(photoPromise(s, online)).not.toMatch(/then it is deleted/)
+    }
+    expect(photoPromise({ cameraId: 'gphoto2:usb1' }, false)).toMatch(/then it is deleted/)
+  })
+  it('the email address is only kept for the news a guest asked for', () => {
+    expect(emailNote(false)).toBe('your link is on its way. we forget your address as soon as it is sent.')
+    expect(emailNote(true)).toBe('your link is on its way. we keep your address only for the news you asked for.')
   })
 })

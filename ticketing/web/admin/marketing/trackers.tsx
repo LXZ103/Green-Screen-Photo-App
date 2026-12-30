@@ -93,7 +93,9 @@ function Loaded({ page: p, owner, onSaved }: { page: TrackersPage; owner: boolea
 
       <Answers page={p} />
 
-      <Section title="for the person who runs your ads" hint="what they need to send you, and what to switch off in the ad accounts. we cannot see these switches from here." actions={<CopyButton text={FOR_THE_ADS_PERSON} label="copy this list" />}>{null}</Section>
+      <Section title="for the person who runs your ads" hint="what they need to send you, and what to switch off in the ad accounts. we cannot see these switches from here." actions={<CopyButton text={FOR_THE_ADS_PERSON} label="copy this list" />}>
+        <div className="admin-ops-card">{FOR_THE_ADS_PERSON.split('\n').filter(Boolean).map(line => <p key={line} className="admin-ops-words" style={{ maxWidth: '80ch' }}>{line}</p>)}</div>
+      </Section>
     </>
   )
 }
@@ -137,7 +139,7 @@ function Company({ page, owner, send }: { page: TrackersPage; owner: boolean; se
   )
 }
 
-/** the examples never have trackers, so they stay folded: there are more of them than of anything else */
+/** no tracker ever starts on an example, so they stay folded: there are more of them than of anything else */
 function Runs({ page, owner, send }: { page: TrackersPage; owner: boolean; send: Send }) {
   const [open, setOpen] = useState(false)
   const real = page.runs.filter(r => !r.is_example), examples = page.runs.filter(r => r.is_example)
@@ -147,7 +149,7 @@ function Runs({ page, owner, send }: { page: TrackersPage; owner: boolean; send:
       {[...real, ...(open ? examples : [])].map((r, i) => <div key={r.id} style={i ? LINE : undefined}><OfRun run={r} company={page.company} owner={owner} send={send} /></div>)}
       {examples.length ? (
         <div className="row between" style={{ padding: '14px 0', ...(real.length || open ? LINE : {}) }}>
-          <span className="muted small">{count(examples.length)} {examples.length === 1 ? 'example. it never has trackers.' : 'examples. they never have trackers.'}</span>
+          <span className="muted small">{count(examples.length)} {examples.length === 1 ? 'example. no tracker ever starts on it, whatever is chosen here.' : 'examples. no tracker ever starts on them, whatever is chosen here.'}</span>
           <Button size="small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'hide' : 'show'}</Button>
         </div>
       ) : null}

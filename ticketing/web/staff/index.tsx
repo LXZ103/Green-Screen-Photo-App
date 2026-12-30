@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useMemo, type ComponentType } from 'react'
 import type { Me, StaffRun } from '../../shared/api-staff'
 import { mediumDate } from '../../shared/format'
 import { api } from '../lib/api'
@@ -6,7 +6,7 @@ import { useLoad, useStored } from '../lib/hooks'
 import { Link, matchPath, navigate, usePath } from '../lib/router'
 import { atLeast, PracticeStrip, StaffOnly } from '../lib/session'
 import { Badge, Button, Failed, Icon, Loading, Wordmark } from '../ui/kit'
-import type { StaffArea } from './types'
+import type { StaffArea, StaffAreaProps } from './types'
 import './staff.css'
 
 // The staff home: sign in, pick the exhibition you are working on, then choose what to do.
@@ -20,6 +20,12 @@ const AREAS: StaffArea[] = [
 
 export default function Staff() {
   return <StaffOnly min="door" title="staff sign-in">{(me, signOut) => <Home me={me} signOut={signOut} />}</StaffOnly>
+}
+
+/** a show can be in more than one city at the same time: the bar over every screen says which one this is */
+function Here({ area: Area, run, ...rest }: StaffAreaProps & { area: ComponentType<StaffAreaProps> }) {
+  const here = useMemo(() => ({ ...run, short: `${run.short} · ${run.city}` }), [run])
+  return <Area run={here} {...rest} />
 }
 
 function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
@@ -38,7 +44,7 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
     return (
       <>
         {me.practice ? <PracticeStrip mail={me.mail} /> : null}
-        <Suspense fallback={<Loading />}><Area me={me} run={run} rest={rest} onExit={() => navigate('/staff')} /></Suspense>
+        <Suspense fallback={<Loading />}><Here area={Area} me={me} run={run} rest={rest} onExit={() => navigate('/staff')} /></Suspense>
       </>
     )
   }

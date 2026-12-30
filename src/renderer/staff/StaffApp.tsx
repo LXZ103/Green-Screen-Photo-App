@@ -21,7 +21,7 @@ import { Pipeline, type Config, type Frame, type Item } from './pipeline'
 import { createDisplayPublisher } from './displayBus'
 import { useBoothHealth } from './useBoothHealth'
 import {
-  actionForKey, boothAlerts, BURST_FRAMES, BURST_GAP_MS, filterItems, keyLabel, localDay, normalizeStaff, sceneCategories, stepIndex, viewItems, visibleScenes, type Alert, type Health, type QueueView
+  actionForKey, boothAlerts, BURST_FRAMES, BURST_GAP_MS, filterItems, itemStatus, keyLabel, localDay, normalizeStaff, sceneCategories, stepIndex, viewItems, typesInto, visibleScenes, type Alert, type Health, type QueueView
 } from './staffLogic'
 import './staff.css'
 
@@ -165,16 +165,21 @@ export default function StaffApp({ onAdmin, onHome, onSwitchToKiosk, demoSwitch 
   const newRoll = () => void save({ paper: { ...(booth.paper ?? DEFAULT_PAPER), left: (booth.paper ?? DEFAULT_PAPER).capacity } }).then(booth.refresh)
 
   // ─── guest screen ───
-  const mirror = settings?.mirrorDisplay === true, accent = settings?.brand?.accent
+  const mirror = settings?.mirrorDisplay === true, accent = settings?.brand?.accent, refresh = booth.refresh
   useEffect(() => {
     const tell = () => { publisher.send({ type: 'look', mirror, accent }); publisher.send({ type: 'scene', name: scene?.name ?? '' }) }
-    publisher.onHello = () => { setDisplayOpen(true); tell() }
+    publisher.onHello = () => { setDisplayOpen(true); tell(); refresh() } // a second screen may be why it opened: count them again
     tell()
-  }, [publisher, scene, mirror, accent])
+  }, [publisher, scene, mirror, accent, refresh])
+  useEffect(() => { if (overlay === 'check') refresh() }, [overlay, refresh]) // the booth check speaks about now: a screen may just have been plugged in
   useEffect(() => { const t = window.setInterval(() => setDisplayOpen(publisher.listening), 1500); return () => window.clearInterval(t) }, [publisher])
-  const openDisplay = useCallback(() => {
+  const openDisplay = useCallback(async () => {
     window.open(location.href.split('#')[0] + '#/display', 'imagine-display')
-    setStatus('guest screen is open. drag it to the second screen and double-click it to fill the screen.')
+    if (isWebDemo()) { setStatus('guest screen is open. drag it to the second screen and double-click it to fill the screen.'); return }
+    const screens = (await window.booth.system.info().catch(() => undefined))?.screens ?? 1
+    const said = screens > 1 ? 'the guest screen is open on the second screen.' : 'the guest screen came to the front. press esc or click here to come back.'
+    setStatus(said)
+    if (screens < 2) window.addEventListener('focus', () => setStatus(s => (s === said ? '' : s)), { once: true }) // they came back
   }, [])
   const showGuests = useCallback((i: Item, url: string, ms?: number) =>
     publisher.send({ type: 'photo', url, ticket: i.practice ? undefined : pipe.label(i), link: i.guestUrl, ms }), [publisher, pipe])
@@ -278,7 +283,7 @@ export default function StaffApp({ onAdmin, onHome, onSwitchToKiosk, demoSwitch 
   // ─── item actions ───
   const printSel = useCallback(() => {
     const it = selected ?? listed[0]; if (!it) return
-    if (!selected && it.printed > 0) { setStatus(`${pipe.label(it)} is printed already. select it to print it again.`); return }
+    if (!selected && it.printed > 0) { setStatus(`${pipe.label(it)} is ${itemStatus(it).key === 'pdf' ? 'saved as pdf' : 'printed'} already. select it to print it again.`); return }
     void pipe.print(it.key)
   }, [selected, listed, pipe])
   const retake = useCallback(() => {
@@ -300,10 +305,11 @@ export default function StaffApp({ onAdmin, onHome, onSwitchToKiosk, demoSwitch 
   const keys = useRef<Parameters<typeof scannerKeys>[0]>({ person() {}, scan() {} })
   const scanner = useMemo(() => scannerKeys({ person: k => keys.current.person(k), scan: t => keys.current.scan(t) }), [])
   useEffect(() => {
-    const typing = (t: EventTarget | null) => { const e = t as HTMLElement | null; return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' || e.isContentEditable) }
+    // no photo is taken from a dialog, so its lists keep every key
+    const typing = (e: KeyboardEvent) => typesInto(e.target as HTMLElement | null, e.key, overlay ? undefined : staff.captureKey)
     /** what a key does. without `e` it is a letter that `scanner` held back for a moment, and that turned out to be a person's */
     const run = (key: string, e?: KeyboardEvent) => {
-      const a = actionForKey(key, staff.captureKey, !!e && typing(e.target))
+      const a = actionForKey(key, staff.captureKey, !!e && typing(e))
       // on a booth that is not linked to tickets the ticket key is no key at all, exactly as before there was one
       if (!a || (a.type === 'ticket' && !ticketsOn)) return
       if (overlay) { // a dialog is open: only its own key and esc do something
@@ -316,7 +322,7 @@ export default function StaffApp({ onAdmin, onHome, onSwitchToKiosk, demoSwitch 
       switch (a.type) {
         case 'escape':
           if (busy.current) cancel.current = true
-          else if (e && typing(e.target)) (e.target as HTMLElement).blur()
+          else if (e && typing(e)) (e.target as HTMLElement).blur()
           else if (selectedKey) select(undefined)
           break
         case 'help': setOverlay('help'); break
@@ -350,11 +356,11 @@ export default function StaffApp({ onAdmin, onHome, onSwitchToKiosk, demoSwitch 
       // the ticket panel: every key belongs to its box (a scanner types the code there), so only esc closes it
       if (overlay === 'ticket') { if (e.key === 'Escape') { e.preventDefault(); closeOverlay() } return }
       // a key that is held down repeats as fast as a scanner types, so its repeats are not asked about
-      if (!typing(e.target) && !e.repeat && scanner.press(e.key, e.timeStamp)) { e.preventDefault(); return }
+      if (!typing(e) && !e.repeat && scanner.press(e.key, e.timeStamp)) { e.preventDefault(); return }
       run(e.key, e)
     }
     // a space/enter keyup would otherwise "click" whichever button has focus right after a capture
-    const up = (e: KeyboardEvent) => { if (e.key === staff.captureKey && !typing(e.target) && !overlay) e.preventDefault() }
+    const up = (e: KeyboardEvent) => { if (e.key === staff.captureKey && !typing(e) && !overlay) e.preventDefault() }
     window.addEventListener('keydown', down); window.addEventListener('keyup', up)
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up) }
   }, [staff.captureKey, capture, overlay, closeOverlay, selected, selectedKey, select, shown, sceneId, chooseScene, sceneForSelected, printSel, retake, step, pipe, ticketsOn, scanner, openTicket])
@@ -399,7 +405,7 @@ export default function StaffApp({ onAdmin, onHome, onSwitchToKiosk, demoSwitch 
           <StatusLight icon="camera" label="camera" tone={camTone} title={resting ? 'resting' : camera.message ?? camera.hint ?? (camera.state === 'ready' ? `${camera.label} is ready` : `looking for ${camera.label}`)} onClick={() => setOverlay('check')} />
           <StatusLight icon="printer" label="printer" tone={printerTone} title={printerTitle} onClick={() => setOverlay('check')} />
           {booth.paper && <StatusLight icon="frame" label="paper" value={`${booth.paper.left} left`} tone={booth.paper.left <= 0 ? 'bad' : booth.paper.left <= booth.paper.warnAt ? 'warn' : 'ok'} title={`about ${booth.paper.left} prints left on this roll`} onClick={() => setOverlay('check')} />}
-          <StatusLight icon="monitor" label="guest screen" tone={displayOpen ? 'ok' : 'off'} title={displayOpen ? 'open' : 'not open. press to open it'} onClick={openDisplay} />
+          <StatusLight icon="monitor" label="guest screen" tone={displayOpen ? 'ok' : 'off'} title={displayOpen ? 'open. press to bring it to the front' : 'not open. press to open it'} onClick={openDisplay} />
         </div>
         {demoSwitch}
         <div className="st-bar-actions">

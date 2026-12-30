@@ -237,7 +237,8 @@ export interface RefundPlan {
   refundable_after: number
 }
 
-export interface TenderTotal { provider: string; in: number; in_count: number; refunds: number; refund_count: number; net: number }
+/** worth: only for what was free of charge. in_count is how many orders that were, this is what they would have cost, and no money of them is in any sum */
+export interface TenderTotal { provider: string; in: number; in_count: number; refunds: number; refund_count: number; net: number; worth?: number }
 /** one day at one exhibition, the venue's own day */
 export interface DayTotals {
   run_id: string; date: string; timezone: string; currency: string; country: string
@@ -245,9 +246,9 @@ export interface DayTotals {
   from: string; to: string
   /** by way of paying: cash, card_terminal, practice, voucher, comp and invoice always, then any other */
   tenders: TenderTotal[]
-  /** every way of paying together */
+  /** every way of paying together, gift vouchers spent among them */
   in: number; refunds: number; net: number
-  /** only what is money in hand that day: cash, card machine, practice card and invoice (not gift vouchers spent, not free of charge) */
+  /** only what is money in hand that day: cash, card machine, practice card and invoice (not gift vouchers spent) */
   money: { in: number; refunds: number; net: number }
   /** orders paid for that day, the tickets made for them (cancelled ones too) and the people the ones still good let in */
   orders: number; tickets: number; people: number

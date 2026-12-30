@@ -61,11 +61,13 @@ export interface AdminOrderRow {
   status: OrderStatus; channel: OrderChannel
   buyer_name: string | null; buyer_email: string | null
   run_id: string; run_name: string; run_short: string; city: string; country: string; timezone: string
-  currency: string; total: number; refunded: number; places: number
+  currency: string; total: number; refunded: number; /** people who can still come: cancelled tickets do not count */ places: number
   access: Access | null; visit_date: string | null; visit_time: string | null
   created_at: string
   /** made in practice mode, which is over: nobody paid for it, and it is in no count */
   practice_over: boolean
+  /** given free of charge: the total is what it would have cost */
+  free: boolean
 }
 export type AdminOrderList = Paged<AdminOrderRow>
 
@@ -89,7 +91,7 @@ export interface AdminTicket {
 export interface AdminPackage { id: string; label: L; prints: number; digital: boolean; qty: number; used: number; status: 'active' | 'void' }
 export interface AdminOrderEmail { id: string; to_email: string; subject: string; kind: string; status: 'outbox' | 'sent' | 'failed'; error: string | null; created_at: string; send_after: string | null }
 /** currency: what the amounts in the detail are in, when the entry is about an order, a run or something a run sells */
-export interface ActivityRow { id: string; at: string; actor: string; staff_id: string | null; action: string; entity: string | null; entity_id: string | null; detail: unknown; currency: string | null }
+export interface ActivityRow { id: string; at: string; actor: string; staff_id: string | null; action: string; entity: string | null; entity_id: string | null; detail: unknown; currency: string | null; /** the run it is about, "Titanic, Chicago": the detail keeps only its address */ run: string | null }
 
 export interface AdminOrder {
   id: string; number: string; token: string
@@ -98,7 +100,7 @@ export interface AdminOrder {
   currency: string
   buyer: { name: string | null; email: string | null; phone: string | null; marketing: boolean }
   run: { id: string; slug: string; name: string; short: string; venue: string; city: string; country: string; timezone: string; today: string }
-  access: Access | null; visit_date: string | null; visit_time: string | null; places: number
+  access: Access | null; visit_date: string | null; visit_time: string | null; /** people who can still come: cancelled tickets do not count */ places: number
   pricing: Pricing
   paid: number; refunded: number
   /** what could still be given back */

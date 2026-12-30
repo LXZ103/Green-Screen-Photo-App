@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { L, Locale, Pricing } from '../../shared/api'
 import type { GuestCompany } from '../../shared/api-marketing'
-import { clock, escapeHtml as h, longDate, tl } from '../../shared/format'
+import { clock, escapeHtml as h, longDate, tl, wholeAddress } from '../../shared/format'
 import { formatMoney } from '../../shared/money'
 import type { Config } from '../config'
 import { sql, type Db, type Sql } from '../db/index'
@@ -206,7 +206,7 @@ const W = {
   total: { en: 'Total', es: 'Total' },
   includes: { en: 'includes', es: 'incluye' },
   comesWith: { en: 'Comes with', es: 'Incluye' },
-  show: { en: 'Show each code at the door, on your phone or printed.', es: 'Muestra cada código en la puerta, en tu móvil o impreso.' },
+  show: { en: 'Show each code at the door, on your phone or printed.', es: 'Muestra cada código en la puerta, en tu teléfono o impreso.' },
   photos: { en: 'Your photo package is paid for. Show any ticket at the photo booth.', es: 'Tu paquete de fotos ya está pagado. Muestra cualquier entrada en el fotomatón.' },
   photosOnly: { en: 'Your photo package is paid for. Show this code at the photo booth.', es: 'Tu paquete de fotos ya está pagado. Muestra este código en el fotomatón.' },
   move: { en: 'Need a different time? You can move your booking from the same page.', es: '¿Necesitas otro horario? Puedes cambiar tu reserva desde la misma página.' },
@@ -221,6 +221,9 @@ const W = {
   cancelS: { en: 'Your cancelled tickets for', es: 'Tus entradas canceladas para' },
   cancelH: { en: 'Tickets on your order have been cancelled', es: 'Se han cancelado entradas de tu pedido' },
   refundVoid: { en: 'The tickets on this order can no longer be used.', es: 'Las entradas de este pedido ya no se pueden usar.' },
+  endS: { en: 'Your cancelled order for', es: 'Tu pedido cancelado de' },
+  endH: { en: 'Your order has been cancelled', es: 'Se ha cancelado tu pedido' },
+  endVoid: { en: 'What was on this order can no longer be used.', es: 'Lo que incluía este pedido ya no se puede usar.' },
   findS: { en: 'Your tickets', es: 'Tus entradas' },
   findH: { en: 'Here are your bookings', es: 'Estas son tus reservas' },
   findNone: { en: 'We found no bookings for this email address. Check the address you used when you booked.', es: 'No encontramos reservas con este correo. Comprueba la dirección que usaste al reservar.' },
@@ -313,12 +316,12 @@ export function orderConfirmation(o: MailOrder, baseUrl: string, practice: boole
   const grid: string[] = []
   for (let i = 0; i < tickets.length; i += 3) grid.push(`<tr>${tickets.slice(i, i + 3).join('')}</tr>`)
   const body = `<table style="font-size:15px;border-collapse:collapse">
-${row(t('when', L), h(whenText(o)))}${row(t('where', L), `${h(o.venue)}<br><span style="font-weight:400">${h(o.address)}</span>`)}${row(t('order', L), h(o.number))}</table>
+${row(t('when', L), h(whenText(o)))}${row(t('where', L), `${h(o.venue)}<br><span style="font-weight:400">${h(wholeAddress(o))}</span>`)}${row(t('order', L), h(o.number))}</table>
 ${tickets.length ? `<table style="margin:20px -8px 0;border-collapse:collapse">${grid.join('')}</table><p style="font-size:13px;color:#666;margin:8px 0 0">${h(t('show', L))}</p>` : ''}
 ${o.has_photos ? `<p style="font-size:14px;margin:16px 0 0">${h(t(tickets.length ? 'photos' : 'photosOnly', L))}</p>` : ''}
 ${moneyTable(o)}
 ${o.can_move ? `<p style="font-size:13px;color:#666;margin:16px 0 0">${h(t('move', L))}</p>` : ''}`
-  const text = [`${t('confirmH', L)} ${o.exhibition}`, `${t('when', L)}: ${whenText(o)}`, `${t('where', L)}: ${o.venue}, ${o.address}`, `${t('order', L)}: ${o.number}`,
+  const text = [`${t('confirmH', L)} ${o.exhibition}`, `${t('when', L)}: ${whenText(o)}`, `${t('where', L)}: ${o.venue}, ${wholeAddress(o)}`, `${t('order', L)}: ${o.number}`,
     ...o.tickets.map(k => `${tl(k.label, L)}: ${k.code}`), `${t('total', L)}: ${formatMoney(o.pricing.total, o.currency, L, o.country)}`, link].join('\n')
   return {
     to: o.buyer_email!, kind: 'confirmation', subject: `${t('confirmS', L)} ${o.exhibition} · ${o.number}`,
@@ -326,28 +329,31 @@ ${o.can_move ? `<p style="font-size:13px;color:#666;margin:16px 0 0">${h(t('move
   }
 }
 
+/** where the visit was to be. A gift voucher is for no city */
+const placeLine = (o: MailOrder): string => (o.kind === 'voucher' ? '' : `<p style="color:#666;font-size:14px;margin:0">${h(o.venue)}, ${h(o.city)}</p>`)
 export function orderMoved(o: MailOrder, baseUrl: string, practice: boolean): Mail {
   const L = o.locale
-  const body = `<p style="font-size:16px;font-weight:600;margin:0 0 8px">${h(whenText(o))}</p><p style="margin:0">${h(o.venue)} · ${h(t('order', L))} ${h(o.number)}</p><p style="color:#666;font-size:14px">${h(t('movedP', L))}</p>`
+  const body = `<p style="font-size:16px;font-weight:600;margin:0 0 8px">${h(whenText(o))}</p><p style="margin:0">${h(o.venue)}, ${h(o.city)} · ${h(t('order', L))} ${h(o.number)}</p><p style="color:#666;font-size:14px">${h(t('movedP', L))}</p>`
   return { to: o.buyer_email!, kind: 'moved', subject: `${t('movedS', L)} ${o.exhibition} · ${o.number}`,
-    ...layout({ locale: L, practice, heading: h(t('movedH', L)), body, text: `${t('movedH', L)}: ${whenText(o)}\n${baseUrl}/o/${o.token}`, button: { label: t('view', L), href: `${baseUrl}/o/${o.token}` } }) }
+    ...layout({ locale: L, practice, heading: h(t('movedH', L)), body, text: `${t('movedH', L)}: ${whenText(o)}\n${o.venue}, ${o.city}\n${baseUrl}/o/${o.token}`, button: { label: t('view', L), href: `${baseUrl}/o/${o.token}` } }) }
 }
 
-export function orderRefunded(o: MailOrder, amount: number, voided: boolean, baseUrl: string, practice: boolean): Mail {
+export function orderRefunded(o: MailOrder, amount: number, voided: boolean, baseUrl: string, practice: boolean, tickets = true): Mail {
   const L = o.locale
-  // tickets nobody paid for are only cancelled: no money is on its way then
-  const [subject, what] = amount > 0 ? [t('refundS', L), `${t('refundH', L)} ${formatMoney(amount, o.currency, L, o.country)}`] : [t('cancelS', L), t('cancelH', L)]
-  const then = [amount > 0 && t('refundP', L), voided && t('refundVoid', L)].filter(Boolean).join(' ')
+  // what nobody paid for is only cancelled: no money is on its way then. tickets: some were cancelled, it was not only a gift voucher or photos
+  const [subject, what] = amount > 0 ? [t('refundS', L), `${t('refundH', L)} ${formatMoney(amount, o.currency, L, o.country)}`] : tickets ? [t('cancelS', L), t('cancelH', L)] : [t('endS', L), t('endH', L)]
+  const then = [amount > 0 && t('refundP', L), voided && t(o.kind === 'tickets' ? 'refundVoid' : 'endVoid', L)].filter(Boolean).join(' ')
   const body = `<p style="margin:0 0 8px">${h(t('order', L))} ${h(o.number)} · ${h(o.exhibition)}</p><p style="color:#666;font-size:14px">${h(then)}</p>`
   return { to: o.buyer_email!, kind: 'refund', subject: `${subject} ${o.exhibition} · ${o.number}`,
-    ...layout({ locale: L, practice, heading: h(what), body, text: `${[what, then].filter(Boolean).join('. ')}\n${baseUrl}/o/${o.token}`, button: { label: t('viewOrder', L), href: `${baseUrl}/o/${o.token}` } }) }
+    ...layout({ locale: L, practice, heading: h(what), body: body + placeLine(o), text: `${[what, then].filter(Boolean).join('. ')}\n${baseUrl}/o/${o.token}`, button: { label: t('viewOrder', L), href: `${baseUrl}/o/${o.token}` } }) }
 }
 
-export function findTickets(to: string, locale: Locale, orders: { number: string; token: string; exhibition: string; visit_date: string | null }[], baseUrl: string, practice: boolean): Mail {
-  const list = orders.map(o => `<p style="margin:0 0 10px"><a href="${h(baseUrl)}/o/${h(o.token)}" style="color:#B80021;font-weight:600">${h(o.exhibition)}</a><br><span style="color:#666;font-size:14px">${h(t('order', locale))} ${h(o.number)}${o.visit_date ? ' · ' + h(longDate(o.visit_date, locale)) : ''}</span></p>`).join('')
+/** city: none for a gift voucher, which is for no city */
+export function findTickets(to: string, locale: Locale, orders: { number: string; token: string; exhibition: string; city?: string | null; visit_date: string | null }[], baseUrl: string, practice: boolean): Mail {
+  const list = orders.map(o => `<p style="margin:0 0 10px"><a href="${h(baseUrl)}/o/${h(o.token)}" style="color:#B80021;font-weight:600">${h(o.exhibition)}</a><br><span style="color:#666;font-size:14px">${o.city ? `${h(o.city)} · ` : ''}${h(t('order', locale))} ${h(o.number)}${o.visit_date ? ' · ' + h(longDate(o.visit_date, locale)) : ''}</span></p>`).join('')
   return { to, kind: 'find', subject: t('findS', locale),
     ...layout({ locale, practice, heading: h(t(orders.length ? 'findH' : 'findS', locale)), body: list || `<p>${h(t('findNone', locale))}</p>`,
-      text: orders.length ? orders.map(o => `${o.exhibition} ${o.number}: ${baseUrl}/o/${o.token}`).join('\n') : t('findNone', locale) }) }
+      text: orders.length ? orders.map(o => `${o.exhibition}${o.city ? `, ${o.city}` : ''} ${o.number}: ${baseUrl}/o/${o.token}`).join('\n') : t('findNone', locale) }) }
 }
 
 export function voucherGift(v: { code: string; amount: number; currency: string; country: string; locale: Locale; from: string; to_name: string; to_email: string; message: string | null; title: string }, baseUrl: string, practice: boolean): Mail {
@@ -368,11 +374,11 @@ export function voucherReceipt(o: MailOrder, recipient: string, baseUrl: string,
     ...layout({ locale: L, practice, heading: h(heading), body: moneyTable(o), text: `${heading}\n${baseUrl}/o/${o.token}`, button: { label: t('viewOrder', L), href: `${baseUrl}/o/${o.token}` } }) }
 }
 
-export function groupReceived(g: { reference: string; contact_email: string; locale: Locale; exhibition: string; size: number; group_name: string }, practice: boolean): Mail {
+export function groupReceived(g: { reference: string; contact_email: string; locale: Locale; exhibition: string; place?: string; size: number; group_name: string }, practice: boolean): Mail {
   const L = g.locale
-  const body = `<table style="font-size:15px;border-collapse:collapse">${row(t('groupRef', L), h(g.reference))}${row(g.group_name, `${g.size} ${h(t('people', L))}`)}${row(L === 'en' ? 'Exhibition' : 'Exposición', h(g.exhibition))}</table>`
+  const body = `<table style="font-size:15px;border-collapse:collapse">${row(t('groupRef', L), h(g.reference))}${row(g.group_name, `${g.size} ${h(t('people', L))}`)}${row(L === 'en' ? 'Exhibition' : 'Exposición', `${h(g.exhibition)}${g.place ? `<br><span style="font-weight:400;color:#666">${h(g.place)}</span>` : ''}`)}</table>`
   return { to: g.contact_email, kind: 'group', subject: `${t('groupS', L)} · ${g.reference}`,
-    ...layout({ locale: L, practice, heading: h(t('groupH', L)), body, text: `${t('groupH', L)}\n${t('groupRef', L)}: ${g.reference}` }) }
+    ...layout({ locale: L, practice, heading: h(t('groupH', L)), body, text: `${t('groupH', L)}\n${t('groupRef', L)}: ${g.reference}\n${[g.exhibition, g.place].filter(Boolean).join(', ')}` }) }
 }
 
 /** who writes, as the law wants it under an email that nobody needs for a visit */

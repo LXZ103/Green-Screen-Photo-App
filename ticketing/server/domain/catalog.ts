@@ -1,9 +1,9 @@
-import type { Access, AddonView, Art, Availability, CalendarDay, CalendarView, DayView, L, Locale, ProgrammeView, RunCard, RunDetail, SlotView, TaxRule, TicketTypeView, VoucherDesign, Weekly } from '../../shared/api'
+import type { Access, AddonView, Art, Availability, CalendarDay, CalendarView, DayView, L, Locale, ProgrammeView, RunCard, RunDetail, ShowCard, ShowDetail, SlotView, TaxRule, TicketTypeView, VoucherDesign, Weekly } from '../../shared/api'
 import { WEEKDAYS } from '../../shared/api'
 import type { PlaceKind, RunTrackers } from '../../shared/api-marketing'
 import { priceOn } from '../../shared/pricing'
 import { sql, type Db, type Sql } from '../db/index'
-import { forbidden, notFound, type Ctx } from '../lib/http'
+import { conflict, forbidden, notFound, type Ctx } from '../lib/http'
 import { addDays, minutesOf, timeOf, todayIn, utcToZoned, weekdayOf } from '../lib/tz'
 
 /** a run with its exhibition and venue: what almost everything needs to know */
@@ -76,11 +76,22 @@ export function runState(run: Pick<RunRow, 'starts_on' | 'ends_on' | 'timezone'>
   const today = todayIn(run.timezone, now)
   return today < run.starts_on ? 'soon' : today > run.ends_on ? 'ended' : 'open'
 }
+/** nobody can go there any more, or staff ended it */
+export const isOver = (run: Pick<RunRow, 'status' | 'starts_on' | 'ends_on' | 'timezone'>, now: Date): boolean => run.status === 'ended' || runState(run, now) === 'ended'
 /** guests see it, may leave their email, and find nothing to buy */
 export const isComing = (run: Pick<RunRow, 'announced' | 'status' | 'starts_on' | 'ends_on' | 'timezone'>, now: Date): boolean =>
   run.announced && (run.status === 'draft' || run.status === 'paused') && runState(run, now) !== 'ended'
 /** a draft is a secret until it is shown as coming soon. Whatever a guest asks about one must be answered as if it were not there */
 export const guestsMayKnow = (run: Pick<RunRow, 'announced' | 'status' | 'starts_on' | 'ends_on' | 'timezone'>, now: Date): boolean => run.status !== 'draft' || isComing(run, now)
+
+/**
+ * Refuses a run where guests cannot buy: the same three things as can_buy on its card, which decides whether the store offers "book" at all. The store asks every
+ * time something is sold, because a page can be open since before the sale was stopped. What staff sell at the box office is not held to it.
+ */
+export async function mustSell(db: Db, run: RunRow, now: Date): Promise<void> {
+  if (isOver(run, now)) throw conflict('past', 'this exhibition has ended')
+  if (run.status !== 'on_sale' || !await db.one(sql`select 1 as ok from ticket_types where run_id = ${run.id} and active and online limit 1`)) throw conflict('not_on_sale', 'tickets for this exhibition are not on sale right now')
+}
 
 const ACCESS_ORDER: Access[] = ['timed', 'day', 'open']
 
@@ -89,23 +100,64 @@ function card(run: RunRow, now: Date, fromPrice: number | null, access: Access[]
   return {
     slug: run.slug, exhibition: run.ex_slug, name: run.name, short: run.short, tagline: run.content.tagline, tint: run.tint, art: run.art,
     venue: { name: run.venue_name, city: run.city, region: run.region, country: run.country, address: run.address, timezone: run.timezone },
-    starts_on: run.starts_on, ends_on: run.ends_on, state: runState(run, now), currency: run.currency, locale: run.locale,
+    starts_on: run.starts_on, ends_on: run.ends_on, state: isOver(run, now) ? 'ended' : runState(run, now), currency: run.currency, locale: run.locale,
     from_price: fromPrice, access: ACCESS_ORDER.filter(a => access.includes(a)), on_sale: run.status === 'on_sale', gift: !!run.voucher && !coming, is_example: run.is_example, coming,
+    can_buy: run.status === 'on_sale' && access.length > 0 && !isOver(run, now),
   }
+}
+
+/** the cards of these runs. One that is only coming shows no price and nothing to buy */
+async function cardsOf(db: Db, runs: RunRow[], now: Date): Promise<RunCard[]> {
+  if (!runs.length) return []
+  const types = await db.query<{ run_id: string; access: Access; price: number; admits: number }>(
+    sql`select run_id, access, price, admits from ticket_types where active and online and run_id in ${sql.in(runs.map(r => r.id))}`)
+  return runs.map(run => {
+    if (isComing(run, now)) return card(run, now, null, [])
+    const mine = types.filter(t => t.run_id === run.id), single = mine.filter(t => t.admits === 1).map(t => t.price)
+    return card(run, now, single.length ? Math.min(...single) : null, mine.map(t => t.access))
+  })
 }
 
 /** the exhibitions on sale, for the store's front page, and behind them the ones that are coming */
 export async function listRunCards(db: Db, orgId: string, now: Date): Promise<RunCard[]> {
-  const all = await allRuns(db, orgId), coming = all.filter(r => isComing(r, now)).map(r => card(r, now, null, []))
-  const runs = all.filter(r => r.status === 'on_sale' && runState(r, now) !== 'ended')
-  if (!runs.length) return coming
-  const types = await db.query<{ run_id: string; access: Access; price: number; admits: number }>(
-    sql`select run_id, access, price, admits from ticket_types where active and online and run_id in ${sql.in(runs.map(r => r.id))}`)
-  return [...runs.map(run => {
-    const mine = types.filter(t => t.run_id === run.id)
-    const single = mine.filter(t => t.admits === 1).map(t => t.price)
-    return card(run, now, single.length ? Math.min(...single) : null, mine.map(t => t.access))
-  }), ...coming]
+  const all = await allRuns(db, orgId)
+  return cardsOf(db, [...all.filter(r => r.status === 'on_sale' && runState(r, now) !== 'ended'), ...all.filter(r => isComing(r, now))], now)
+}
+
+// ---- shows: one exhibition with all its cities ----
+
+/** what a guest can do with a city, the soonest first: go now, buy for later, nothing right now, leave an email, and last what is over */
+const rank = (r: RunCard): number => (r.state === 'ended' ? 4 : r.coming ? 3 : !r.can_buy ? 2 : r.state === 'open' ? 0 : 1)
+const showOf = (run: RunRow, cities: RunCard[]): ShowCard => ({
+  slug: run.ex_slug, name: run.name, short: run.short, tagline: run.content.tagline, tint: run.tint, art: run.art, is_example: cities.every(c => c.is_example),
+  cities: [...cities].sort((a, b) => rank(a) - rank(b) || a.starts_on.localeCompare(b.starts_on) || a.venue.city.localeCompare(b.venue.city)),
+})
+
+/** the front page: every show with a city where tickets can be bought, and behind them the ones that are only coming */
+export async function listShows(db: Db, orgId: string, now: Date): Promise<ShowCard[]> {
+  const runs = (await allRuns(db, orgId)).filter(r => guestsMayKnow(r, now) && !isOver(r, now)), cards = await cardsOf(db, runs, now)
+  const shows = [...new Set(runs.map(r => r.ex_slug))].map(slug => showOf(runs.find(r => r.ex_slug === slug)!, cards.filter(c => c.exhibition === slug)))
+  const sells = (s: ShowCard) => s.cities.some(c => c.can_buy)
+  return [...shows.filter(sells), ...shows.filter(s => !sells(s) && s.cities.some(c => c.coming))]
+}
+
+/**
+ * What an address like /e/titanic or /e/titanic-chicago stands for: a show, or a show in one city. A city's own address wins when both have the same.
+ * rows: every city guests may know of, without the ones that are over, unless the address names one or nothing else is left. chosen: the city it names, or the only one there is.
+ * null: there is no such show, as far as guests are concerned.
+ */
+export async function showAt(db: Db, orgId: string, slug: string, now: Date): Promise<{ rows: RunRow[]; chosen: RunRow | null } | null> {
+  const known = (await allRuns(db, orgId)).filter(r => guestsMayKnow(r, now)), named = known.find(r => r.slug === slug) ?? null
+  const mine = known.filter(r => r.ex_slug === (named?.ex_slug ?? slug)), live = mine.filter(r => r === named || !isOver(r, now))
+  const rows = live.length ? live : mine.slice(-1)
+  return rows.length ? { rows, chosen: named ?? (rows.length === 1 ? rows[0] : null) } : null
+}
+export async function showDetail(db: Db, orgId: string, slug: string, now: Date): Promise<ShowDetail> {
+  const at = await showAt(db, orgId, slug, now)
+  if (!at) throw notFound('there is no exhibition at that address')
+  const [cities, chosen] = await Promise.all([cardsOf(db, at.rows, now), at.chosen && runDetail(db, at.chosen, now)])
+  const run = at.chosen ?? at.rows[0], { description, highlights, ages, good_to_know, faq } = run.content
+  return { ...showOf(run, cities), description, highlights, ages, duration_minutes: run.duration_minutes, good_to_know, faq, chosen }
 }
 
 export async function runDetail(db: Db, run: RunRow, now: Date): Promise<RunDetail> {

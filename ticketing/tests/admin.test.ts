@@ -814,6 +814,20 @@ describe('orders', () => {
     expect(strangers.data.error.fields).toHaveProperty('ticket_ids')
     expect((await w.api('POST', `/api/admin/orders/${o.id}/refund`, { mode: 'tickets', ticket_ids: [], reason: 'x' })).data.error.fields).toHaveProperty('ticket_ids')
   })
+  it('counts the people who can still come: without cancelled tickets once it is paid, and all of them before', async () => {
+    const people = async (number: string) => [(await adminOrder(w.api, number)).places, (await w.api('GET', `/api/admin/orders?q=${number}`)).data.rows[0].places]
+    const { number } = await buy(w, 1, { tickets: [{ id: w.ids.family, qty: 1 }, { id: w.ids.child, qty: 1 }] }), o = await adminOrder(w.api, number)
+    const back = async (body: object) => expect((await w.api('POST', `/api/admin/orders/${o.id}/refund`, { ...body, reason: 'cannot come' })).status).toBe(200)
+    expect(await people(number)).toEqual([5, 5])
+    await back({ mode: 'tickets', ticket_ids: [o.tickets.find((t: any) => t.admits === 1).id] })
+    expect(await people(number)).toEqual([4, 4])
+    await back({ mode: 'amount', amount: 500 })
+    expect(await people(number)).toEqual([4, 4])
+    await back({ mode: 'full' })
+    expect(await people(number)).toEqual([0, 0])
+    const waiting = await visitor(w, '10.0.2.2')('POST', '/api/orders', timed(w, 2))
+    expect(await people(waiting.data.number)).toEqual([2, 2])
+  })
   it('gives back an amount set by hand without cancelling anything, and never more than was paid', async () => {
     const paid = await buy(w, 1)
     const o = await adminOrder(w.api, paid.number)

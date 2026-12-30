@@ -42,11 +42,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'Please arrive 10 minutes before your entry time, with your ticket ready on your phone.',
-      es: 'Llega 10 minutos antes de tu hora de entrada, con el boleto listo en tu celular.',
+      es: 'Llega 10 minutos antes de tu hora, con la entrada lista en tu teléfono.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Bring small bags only. There is no cloakroom for luggage or large backpacks.',
@@ -62,24 +62,24 @@ const exhibition: SeedExhibition = {
       q: { en: 'Do I need to choose a date and time?', es: '¿Tengo que elegir fecha y hora?' },
       a: {
         en: 'For most tickets, yes: you pick a day and an entry time. Entry times run every 15 minutes. If your plans may change, the flex ticket lets you come any day we are open, at any time.',
-        es: 'Con la mayoría de los boletos, sí: eliges un día y una hora de entrada, con turnos cada 15 minutos. Si tus planes pueden cambiar, el boleto flexible te deja venir cualquier día que estemos abiertos, a cualquier hora.',
+        es: 'Con la mayoría de las entradas, sí: eliges un día y una hora, con turnos cada 15 minutos. Si tus planes pueden cambiar, la entrada flexible te deja venir cualquier día que estemos abiertos, a cualquier hora.',
       },
     },
     {
       q: { en: 'Can I change my booking?', es: '¿Puedo cambiar mi reserva?' },
       a: {
         en: 'Yes. You can move a timed ticket yourself up to 24 hours before your entry time. After that, our box office team can help.',
-        es: 'Sí. Puedes cambiar tú mismo un boleto con hora hasta 24 horas antes de tu hora de entrada. Después, el equipo de taquilla te puede ayudar.',
+        es: 'Sí. Puedes cambiar tú mismo una entrada con hora hasta 24 horas antes de esa hora. Después, el equipo de taquilla te puede ayudar.',
       },
     },
     {
       q: {
         en: 'Why is the total higher than the ticket price?',
-        es: '¿Por qué el total es mayor que el precio del boleto?',
+        es: '¿Por qué el total es mayor que el precio de la entrada?',
       },
       a: {
         en: 'A booking fee per ticket and amusement tax are added at checkout. You always see the full total before you pay.',
-        es: 'Al pagar se suman un cargo por servicio por boleto y el impuesto al entretenimiento. Siempre ves el total completo antes de pagar.',
+        es: 'Al pagar se suman los gastos de gestión de cada entrada y el impuesto al entretenimiento. Siempre ves el total completo antes de pagar.',
       },
     },
   ],
@@ -174,7 +174,7 @@ const exhibition: SeedExhibition = {
     },
     {
       code: 'flex',
-      name: { en: 'Flex ticket', es: 'Boleto flexible' },
+      name: { en: 'Flex ticket', es: 'Entrada flexible' },
       description: {
         en: 'Come any day, any time. No date to choose.',
         es: 'Ven cualquier día, a cualquier hora. Sin elegir fecha.',
@@ -225,7 +225,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Voices of the voyage audio guide', es: 'Audioguía Voces de la travesía' },
       description: {
         en: 'A narrated companion for the whole route, played on your own phone. Bring headphones.',
-        es: 'Una narración que te acompaña en todo el recorrido, en tu propio celular. Trae audífonos.',
+        es: 'Una narración que te acompaña en todo el recorrido, en tu propio teléfono. Trae audífonos.',
       },
       price: 700,
     },

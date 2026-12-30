@@ -153,8 +153,13 @@ describe('reports', () => {
     expect(sales).toEqual({ orders: 3, tickets: 5, gross: 2000, discounts: 0, fees: 0, tax: 200, tax_added: 200, refunds: 0, net: 2200 })
     const channels = (await report(w, 'channels')).groups[0]
     expect(channels.rows.find((r: any) => r.channel === 'box_office')).toEqual({ channel: 'box_office', orders: 3, tickets: 5, taken: 2200, refunds: 0, net: 2200 })
-    // the ways of paying always said so: the free ones have a line of their own and are not money in
-    expect((await report(w, 'payments')).groups[0].total.money_in).toBe(sales.net)
+    // the ways of paying have a line for the free ones: how many, and what they would have cost. It is in no sum, and neither is what was cancelled of it
+    const pay = (await report(w, 'payments')).groups[0]
+    expect(pay.rows.find((r: any) => r.provider === 'comp')).toEqual({ provider: 'comp', payments: 2, taken: 0, refunds: 0, net: 0, worth: 9680 })
+    expect(pay.total).toEqual({ payments: 1, taken: 2200, refunds: 0, net: 2200, money_in: 2200 })
+    const file = await download(w, `/api/admin/ops/reports/payments.csv?${MARCH}`)
+    expect(file.rows[0]).toEqual(['paid by', 'currency', 'payments', 'taken', 'refunds', 'net', 'would have cost'])
+    expect(file.rows.filter(r => ['cash', 'free of charge'].includes(r[0]))).toEqual([['cash', 'USD', '1', '22.00', '0.00', '22.00', ''], ['free of charge', 'USD', '2', '0.00', '0.00', '0.00', '96.80']])
     const tickets = (await report(w, 'tickets')).groups[0].total, addons = (await report(w, 'addons')).groups[0].total
     expect(tickets).toEqual({ qty: 5, people: 5, cancelled: 2, amount: 2000 })
     expect(addons).toMatchObject({ qty: 1, amount: 0 })
@@ -211,6 +216,9 @@ describe('reports', () => {
     // asked for with no dates: the last 14 days, ending today at the venue (the 11th in Sydney)
     const usual = await report(w, 'sales', `run=${sydney.id}`)
     expect(usual.range).toEqual({ run: sydney.id, from: '2027-02-26', to: '2027-03-11' })
+    // every run ends with the latest day it is anywhere and counts back from the earliest: no exhibition has a day alone that is missing here
+    expect((await report(w, 'sales', '')).range).toEqual({ run: null, from: '2027-02-25', to: '2027-03-11' })
+    expect((await report(w, 'sales', `run=${w.runId}`)).range).toEqual({ run: w.runId, from: '2027-02-25', to: '2027-03-10' })
   })
 
   it('count people booked against people let in, and no-shows once the day is over', async () => {
@@ -464,7 +472,8 @@ describe('groups and schools', () => {
     // the quote goes out in the contact's language
     const quoted = await big.api('POST', `/api/admin/ops/groups/${asked.id}/quote`, { price_per_head: 800, staff_notes: 'agreed by phone', message: 'Con mucho gusto.' })
     expect(quoted.data).toMatchObject({ status: 'quoted', price_per_head: 800 })
-    expect(quoted.data.staff_notes).toContain('agreed by phone')
+    // the note says when on the venue's own clock, and whose clock that is: "asked on" beside it does the same
+    expect([quoted.data.timezone, quoted.data.staff_notes]).toEqual(['UTC', '10 mar 2027, 09:00 (utc time) · Owner: agreed by phone'])
     const mail = await big.db.one<{ to_email: string; subject: string; body_text: string; html: string }>(sql`select to_email, subject, body_text, html from emails where org_id = ${big.orgId} and kind = 'group_quote'`)
     expect(mail!.to_email).toBe('guest7@example.com')
     expect(mail!.subject).toBe(`Tu presupuesto de grupo para Test Show · ${asked.reference}`)
@@ -642,7 +651,7 @@ describe('partner sellers', () => {
     ].join('\n')
     const expected = {
       4: 'the same code is already in row 2',
-      5: "2028-01-01 is outside the exhibition's dates (2027-02-28 to 2027-06-08)",
+      5: "2028-01-01 is outside the exhibition's dates (2027-03-01 to 2027-06-09)",
       6: 'the exhibition is closed on 2027-03-14',
       7: 'there is no entry at 11:07 on 2027-03-11',
       8: 'not enough places left at 11:00',
@@ -729,6 +738,7 @@ describe('partner sellers', () => {
     expect((await w.api('POST', `/api/admin/ops/partner-imports/${done.id}/undo`)).data.error.code).toBe('undone')
     expect((await w.api('GET', '/api/admin/ops/partner-imports')).data.map((i: any) => [i.id, i.undone])).toEqual([[done.id, true]])
     expect(await logged(w, 'partner_import')).toEqual(['partner.import_undone', 'partner.imported'])
+    expect((await w.db.one<{ detail: any }>(sql`select detail from audit_log where org_id = ${w.orgId} and action = 'partner.import_undone'`))!.detail).toMatchObject({ partner: 'Example City Pass', run: w.slug, tickets: 4, people: 10 })
   })
 })
 
@@ -752,7 +762,7 @@ describe('example sales', () => {
   it('are consistent, and loading them twice adds nothing', async () => {
     const now = new Date(NOW)
     const w = await exampleSite()
-    expect((await w.api('GET', '/api/admin/ops/runs')).data).toHaveLength(24)
+    expect((await w.api('GET', '/api/admin/ops/runs')).data).toHaveLength(27)   // twenty-four exhibitions, and three more cities (db/seed/cities.ts)
     const made = await w.api('POST', '/api/admin/ops/example-sales')
     expect(made.status, JSON.stringify(made.data)).toBe(200)
     const orders = made.data.orders
@@ -805,6 +815,31 @@ describe('example sales', () => {
         from orders o where org_id = ${w.orgId} and currency = ${g.currency} and kind <> 'voucher'`))!
       expect([g.currency, g.total.orders, g.total.gross]).toEqual([g.currency, direct.n, direct.gross])
     }
+
+    // every report says the same about the same money, to the cent: by day, by channel, by way of paying, and the vouchers sold beside them
+    const all = async (name: string) => new Map<string, any>((await report(w, name, 'from=2027-01-20&to=2027-03-11')).groups.map((g: any) => [g.currency, g])), [channels, payments] = [await all('channels'), await all('payments')]
+    const gifts = new Map<string, number>((await report(w, 'vouchers', 'from=2027-01-20&to=2027-03-11')).rows.map((r: any) => [r.currency, r.sold]))
+    let free = 0
+    for (const g of sales.groups) {
+      const c = channels.get(g.currency).total, p = payments.get(g.currency), row = (provider: string) => p.rows.find((r: any) => r.provider === provider)
+      expect([g.currency, c.net, c.refunds, c.taken]).toEqual([g.currency, g.total.net, g.total.refunds, g.total.gross - g.total.discounts + g.total.fees + g.total.tax_added])
+      expect([g.currency, p.total.taken, p.total.net, p.total.money_in]).toEqual([g.currency, c.taken + (gifts.get(g.currency) ?? 0), p.total.taken - p.total.refunds, p.total.net - row('voucher').net])
+      free += row('comp').payments
+    }
+    expect(free).toBe(await some(sql`select count(*)::int as n from payments where provider = 'comp' and kind = 'charge'`))
+    // and so do the totals of the box office and today, for each exhibition on its own day
+    const todays = (await w.api('GET', '/api/admin/today')).data.runs
+    let given = 0
+    for (const r of todays) for (const date of [r.today, new Date(Date.parse(r.today) - 86_400_000).toISOString().slice(0, 10)]) {
+      const t = (await w.api('GET', `/api/staff/runs/${r.id}/totals?date=${date}`)).data, on = `run=${r.id}&from=${date}&to=${date}`, p = (await report(w, 'payments', on)).groups[0], c = (await report(w, 'channels', on)).groups[0].total
+      const comp = t.tenders.find((x: any) => x.provider === 'comp'), value = t.channels.reduce((n: number, x: any) => n + x.value, 0)
+      expect([r.slug, date, t.in, t.refunds, t.net, t.money.net]).toEqual([r.slug, date, p.total.taken, p.total.refunds, p.total.net, p.total.money_in])
+      expect([r.slug, date, value, value - t.vouchers_sold.value, t.orders - t.vouchers_sold.count]).toEqual([r.slug, date, t.in, c.taken, c.orders])
+      expect([comp.in, comp.net, comp.in_count, comp.worth]).toEqual([0, 0, ...(({ payments, worth }) => [payments, worth])(p.rows.find((x: any) => x.provider === 'comp'))])
+      if (date === r.today) expect([r.slug, r.taken]).toEqual([r.slug, t.money.net])
+      given += comp.in_count
+    }
+    expect(given).toBeGreaterThan(0)
 
     // again: nothing more
     const before = { orders: await count(w, 'orders'), tickets: await count(w, 'tickets'), payments: await count(w, 'payments') }

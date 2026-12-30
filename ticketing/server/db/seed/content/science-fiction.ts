@@ -42,11 +42,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'Please arrive 10 minutes before your entry time, with your ticket ready on your phone.',
-      es: 'Llega 10 minutos antes de tu hora de entrada, con el boleto listo en tu celular.',
+      es: 'Llega 10 minutos antes de tu hora, con la entrada lista en tu teléfono.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'The hall is air-conditioned and can feel cool. A light jacket is a good idea.',
@@ -201,7 +201,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Voices of the future audio guide', es: 'Audioguía Voces del futuro' },
       description: {
         en: 'A friendly computer voice guides you through the galleries and sorts fact from fiction. It plays on your own phone, so bring headphones.',
-        es: 'Una amable voz de computadora te guía por las salas y separa los hechos de la ficción. Se escucha en tu propio celular. Trae audífonos.',
+        es: 'Una amable voz de computadora te guía por las salas y separa los hechos de la ficción. Se escucha en tu propio teléfono. Trae audífonos.',
       },
       price: 500,
     },
@@ -255,7 +255,7 @@ const exhibition: SeedExhibition = {
     },
   ],
   voucher: {
-    title: { en: 'A ticket to tomorrow', es: 'Un boleto al mañana' },
+    title: { en: 'A ticket to tomorrow', es: 'Una entrada al mañana' },
     blurb: {
       en: 'Give someone a look at what comes next, and let them choose the day.',
       es: 'Regala un vistazo a lo que viene. Quien lo recibe elige el día.',

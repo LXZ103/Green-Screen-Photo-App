@@ -102,7 +102,8 @@ export function When({ w, run, offer, choice, need, notice, problem, reopens, on
       {problem ? <Notice tone="bad">{w.t(problem)}</Notice> : null}
     </>
   )
-  if (offer.nothing) return <>{head}{said}<NothingToday w={w} why={offer.nothing} reopens={reopens} today={run.today} /></>
+  // why they are back here ends with "choose another time", and where nothing is sold at all there is none
+  if (offer.nothing) return <>{head}{offer.nothing === 'paused' || offer.nothing === 'ended' ? null : said}<NothingToday w={w} why={offer.nothing} reopens={reopens} today={run.today} /></>
 
   const next = offer.next
   const others = offer.times.filter(s => s !== next)

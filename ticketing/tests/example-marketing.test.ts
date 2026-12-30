@@ -4,7 +4,7 @@ import { createApp } from '../server/app'
 import { loadConfig, type Config } from '../server/config'
 import { openDb, sql, type Db } from '../server/db/index'
 import { seedExampleMarketing } from '../server/db/seed/marketing'
-import { allRuns, hallOf, slotTimesOn, type RunRow } from '../server/domain/catalog'
+import { allRuns, hallOf, hoursOn, slotTimesOn, type RunRow } from '../server/domain/catalog'
 import { clashes, crowded, soldAhead, soldTooMany } from '../server/domain/places'
 import { newId } from '../server/lib/ids'
 import { todayIn } from '../server/lib/tz'
@@ -242,7 +242,7 @@ describe('when they come', () => {
     for (const settings of [{ practice: false }, { seedSales: false }, { seedExamples: false }]) {
       const { db } = await fresh(settings)
       expect([settings, await counts(db), await db.one(sql`select 1 as x from meta where key = 'example_marketing'`)]).toEqual([settings, NOTHING, undefined])
-      expect(await number(db, sql`select count(*)::int as n from runs where announced or kept_slot > 0`)).toBe(0)
+      expect(await number(db, sql`select count(*)::int as n from runs where (announced and slug <> 'titanic-boston') or kept_slot > 0`)).toBe(0)
     }
   })
 
@@ -338,7 +338,7 @@ describe('when the usual exhibitions are not there', () => {
     await seedExampleMarketing(db, org, NOW)
     expect(await counts(db)).toMatchObject({ links: 6, fever_shows: 4, news: 40, waiting: 0, privacy_answers: 300 })
     expect(await rows(db, ['venues', 'ticket_types'])).toEqual(before)
-    expect(await number(db, sql`select count(*)::int as n from runs where announced`)).toBe(0)
+    expect(await number(db, sql`select count(*)::int as n from runs where announced and slug <> 'titanic-boston'`)).toBe(0)
   })
 
   it('one small exhibition without any sales is enough', async () => {
@@ -366,7 +366,7 @@ describe('when they cannot be written', () => {
     expect((await shop.api('GET', '/api/runs')).data.length).toBeGreaterThan(20)
     await db.run(sql`alter table away rename to privacy_answers`)
     expect(await counts(db)).toEqual(NOTHING)
-    expect(await number(db, sql`select count(*)::int as n from runs where announced or kept_slot > 0`)).toBe(0)
+    expect(await number(db, sql`select count(*)::int as n from runs where (announced and slug <> 'titanic-boston') or kept_slot > 0`)).toBe(0)
     await start(db)
     expect(await counts(db)).toMatchObject({ links: 6, news: 40 })
   })
@@ -381,5 +381,18 @@ it('any day and any hour will do: a closed day, the last evening of a month, the
     const many = await soldTooMany(db, runs, now, await soldAhead(db, runs, now, true))
     expect([iso, many.map(s => [s.run.slug, s.sold - s.kept, s.date! > todayIn(s.run.timezone, now)])]).toEqual([iso, [['titanic-chicago', 2, true]]])
     expect(await number(db, sql`select count(*)::int as n from fever_orders where sold_at > got or got > ${now}`)).toBe(0)
+  }
+})
+
+it('every example show opens and ends on a day it is open, on whatever day of the week they are made', async () => {
+  for (let i = 0; i < 7; i++) {
+    // eleven at night in greenwich: already tomorrow in singapore and sydney, afternoon in america
+    const now = new Date(Date.UTC(2027, 2, 8 + i, 23)), { db, org } = await fresh({}, now), runs = await allRuns(db, org)
+    expect(runs.length).toBe(28)
+    expect(runs.flatMap(r => [r.starts_on, r.ends_on].filter(day => !hoursOn(r, day).length).map(day => `${r.slug} ${day}, made on ${todayIn(r.timezone, now)}`))).toEqual([])
+    // and the invented sales fit them: ours and fever's
+    expect(await number(db, sql`select count(*)::int as n from orders o join runs r on r.id = o.run_id where o.visit_date not between r.starts_on and r.ends_on`)).toBe(0)
+    expect(await number(db, sql`select count(*)::int as n from fever_tickets t join fever_orders o on o.id = t.order_id join fever_shows w on w.id = o.show_id join runs r on r.id = w.run_id where t.visit_date not between r.starts_on and r.ends_on`)).toBe(0)
+    expect(await clashes(db, runs, now)).toEqual([])
   }
 })

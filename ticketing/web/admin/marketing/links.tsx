@@ -9,6 +9,7 @@ import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Icon, Note, Select, TextInput, useToast } from '../../ui/kit'
 import { atHere, Chips, count, Empty, Kpis, LinkButton, money, OpsPage, plural, Waiting } from '../ops/ui'
 import { CopyButton, Dialog, DialogFoot, MainButton, Says, useForm } from '../parts/parts'
+import { WhenShared } from '../parts/share'
 import type { AdminPageProps } from '../types'
 import './marketing.css'
 
@@ -54,7 +55,7 @@ function All() {
       actions={<LinkButton to={`/admin/links/new${qs({ run: asked.run })}`} variant="primary" icon="plus">make a link</LinkButton>}>
       <Waiting of={links}>
         {list => (
-          <div className="stack" style={{ gap: 20, opacity: links.loading ? .6 : 1 }}>
+          <div className="stack" style={{ gap: 20, opacity: links.loading || links.error ? .6 : 1 }}>
             {links.error ? <Note tone="bad">{links.error.message}</Note> : null}
             {list.practice ? <Note>practice mode: this site may get another address when it opens. do not print a code for our own page yet. codes for a fever page can be printed now.</Note> : null}
             <div className="admin-ops-filters">
@@ -292,6 +293,7 @@ function OneLink({ id }: { id: string }) {
       </div>
       {v.promo ? <p className="muted">the promo code <span className="mono strong">{v.promo}</span> belongs to it. sales with this code are counted here too.</p> : null}
       {v.own || !v.direct ? <p className="admin-ops-help">a visit is counted each time the link is opened. we do not know who it was. your own visits are not counted while you are signed in.</p> : null}
+      {v.own ? <WhenShared run={v.run_id} /> : null}
       {open === 'change' ? <Change link={v} onSave={save} onClose={() => setOpen(null)} /> : null}
       {open === 'away' ? <PutAway name={v.name} onYes={() => save({ active: false }, 'it is put away')} onClose={() => setOpen(null)} /> : null}
     </OpsPage>

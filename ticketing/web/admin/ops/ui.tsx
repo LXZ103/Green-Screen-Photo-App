@@ -24,8 +24,10 @@ export const time = (t: string): string => clockOnScreen(t, 'en')
 const hereZone: string = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } })()
 /** an exact moment, on the reader's own clock: "15 Jan 2027, 14:30" */
 export const atHere = (iso: string): string => moment(iso, hereZone, 'en')
-/** the same for a list, where room is short: "15 Jan, 14:30", with the year only when it is not this one */
-export const atHereShort = (iso: string): string => { const all = atHere(iso), year = ` ${new Date().getFullYear()},`; return all.includes(year) ? all.replace(year, ',') : all }
+/** the same where staff may think of a venue's clock */
+export const yourClock = (iso: string): string => `${atHere(iso)} (your clock)`
+/** one on a venue's clock, for a list, where room is short: "15 Jan, 14:30", with the year only when it is not this one */
+export const atShort = (iso: string, timezone: string): string => { const all = moment(iso, timezone, 'en'), year = ` ${new Date().getFullYear()},`; return all.includes(year) ? all.replace(year, ',') : all }
 /** what became of the email just written to somebody: an answer about a group or a voucher does not say, the list of emails does */
 export async function mailed(to: string): Promise<string> {
   try {
@@ -45,6 +47,18 @@ export function addDays(date: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
 }
 export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86_400_000)
+
+export const RANGES = ['7', '14', '30', '90'] as const
+/**
+ * The days a report covers: the ones asked for, otherwise the last 14. One run has its own today. For every run the last day is the latest day it is anywhere,
+ * and the first is counted from the earliest: so no exhibition has more alone than all of them together.
+ */
+export function reportDays(runs: { today: string }[], run: { today: string } | null, asked: { from: string; to: string }) {
+  const days = (run ? [run] : runs).map(r => r.today).sort(), first = days[0] ?? new Date().toISOString().slice(0, 10), last = days.at(-1) ?? first
+  const lastDays = (n: string): { from: string; to: string } => ({ from: addDays(first, 1 - Number(n)), to: last })
+  const to = asked.to || last, from = asked.from || (asked.to ? addDays(to, -13) : lastDays('14').from)
+  return { from, to, lastDays, quick: RANGES.find(n => to === last && from === lastDays(n).from) ?? '' }
+}
 
 /** where an order is looked at: the back office's own order page when there is one, otherwise the guest's page for it */
 export const orderHref = (order: { id: string; token: string }): string => (ADMIN_PAGES.some(p => p.path === 'orders') ? `/admin/orders/${order.id}` : `/o/${order.token}`)

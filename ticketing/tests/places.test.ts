@@ -507,14 +507,18 @@ describe('numbers of its own for one time', () => {
     expect(await at()).toMatchObject({ hall: 20, capacity: 11, fever: { kept: 9, own: true } })
     fine(await place({}))
     expect(await at()).toMatchObject({ hall: 20, capacity: 14, override: null, fever: { kept: 6, own: false } })
-    const log = await w.db.query<{ detail: any }>(sql`select detail from audit_log where action = 'fever_places.changed' order by at`)
-    expect(log.at(1)!.detail).toEqual({ run: w.slug, date: DAY, time: '11:00', hall: 12, fever: 4 })
-    expect(log.at(-1)!.detail).toEqual({ run: w.slug, date: DAY, time: '11:00', numbers: 'back to the run\'s own' })
+    // written down is the number that changed: a smaller hall is no change of what fever sells, and the same numbers once more are no change at all
+    fine(await place({}))
+    const log = async (action: string) => (await w.db.query<{ detail: any }>(sql`select detail from audit_log where action = ${action} order by at`)).map(l => l.detail)
+    const back = 'back to the run\'s own', here = { run: w.slug, date: DAY, time: '11:00' }
+    expect(await log('capacity.changed')).toEqual([{ ...here, capacity: 12 }, { ...here, capacity: back }])
+    expect((await log('fever_places.changed')).filter(d => d.date)).toEqual([{ ...here, fever: 4 }, { ...here, fever: back }, { ...here, fever: 9 }, { ...here, fever: back }])
   })
   it('for the day tickets of one day, and for the open tickets of the run', async () => {
     await keep({ day: 2, open: 10 })
     expect(fine(await place({ kind: 'day', time: null, hall: 6, fever: 5 })).day).toMatchObject({ hall: 6, capacity: 1, fever: { kept: 5, own: true } })
     expect((await daily(LATER)).day).toMatchObject({ hall: 8, capacity: 6, fever: { kept: 2, own: false } })
+    expect((await w.db.query<{ detail: any }>(sql`select detail from audit_log where detail->>'date' is not null order by action`)).map(l => l.detail)).toEqual([{ run: w.slug, date: DAY, day_tickets: true, capacity: 6 }, { run: w.slug, date: DAY, kind: 'day tickets', fever: 5 }])
     // open tickets have no day of their own: it is the run's number, and the date only says which day to answer with
     const open = fine(await place({ kind: 'open', date: LATER, time: null, fever: 49 }))
     expect([open.date, open.open, open.kept.open]).toEqual([LATER, expect.objectContaining({ hall: 50, capacity: 1, override: null, fever: { kept: 49, sold: 0, own: false } }), 49])
@@ -1121,8 +1125,9 @@ describe('the words that are worked out on a page', () => {
   })
   it('says how many fever sells and has sold, and how old that is', () => {
     expect([null, undefined, { kept: 0, sold: 0, own: false }, { kept: 0, sold: 0, own: true }, { kept: 0, sold: 2, own: false }, { kept: 10, sold: 0, own: true }, { kept: 10, sold: 3, own: false }].map(feverWords)).toEqual(['', '', '', 'fever sells none', 'fever has sold 2', 'fever sells 10', 'fever sells 10, and has sold 3'])
-    const at = (d: number, hour: number) => new Date(2027, 2, d, hour, 10)
-    expect([at(10, 7), at(10, 15), at(9, 23)].map(d => figuresFrom(d.toISOString(), at(10, 16)))).toEqual(['7:10\u00a0am', '3:10\u00a0pm', 'Tue 9 Mar'])
+    // on the clock of the run, which it names. Two in the morning in UTC is still the evening before in Chicago
+    const at = (zone: string) => ['2027-03-10T07:10:00Z', '2027-03-10T02:10:00Z', '2027-03-09T03:10:00Z'].map(d => figuresFrom(d, zone, new Date('2027-03-10T16:00:00Z')))
+    expect([at('UTC'), at('America/Chicago'), at('America/New_York')[0]]).toEqual([['7:10\u00a0am (UTC time)', '2:10\u00a0am (UTC time)', 'Tue 9 Mar'], ['1:10\u00a0am (Chicago time)', 'Tue 9 Mar', 'Mon 8 Mar'], '2:10\u00a0am (New York time)'])
   })
 })
 
@@ -1292,7 +1297,7 @@ describe('the page of one day', () => {
 })
 
 describe('fever on today\'s page', () => {
-  const page = () => h(TodayMarketing, null, h('section', null, h(MarketingLines)), h('aside', null, h(FeverLine, { runId: w.runId })))
+  const page = () => h(TodayMarketing, null, h('section', null, h(MarketingLines)), h('aside', null, h(FeverLine, { runId: w.runId, zone: 'UTC' })))
   const drawToday = () => draw(page(), '/api/admin/marketing/today')
   it('is not there at all for a company without fever, and while the answer cannot be had', async () => {
     for (const html of [await drawToday(), await draw(page())]) expect(html).toMatch(/^<section><\/section><aside><\/aside>/)
@@ -1322,7 +1327,7 @@ describe('every way of selling asks the same question', () => {
     const all = new Map(files(root).map(f => [relative(root, f).replaceAll('\\', '/'), readFileSync(f, 'utf8')]))
     const names = [...all].filter(([name, text]) => /capacity_override|slot_capacity/.test(text) && !name.startsWith('db/seed/')).map(([name]) => name).sort()
     // a file that is new here sells or counts places: it has to ask capacityOf (catalog.ts), and only then it may stand in this list
-    const known = ['db/schema.ts', 'domain/admin.ts', 'domain/catalog.ts', 'domain/door.ts', 'domain/orders.ts', 'domain/partners.ts', 'domain/places.ts', 'routes/admin.ts', 'routes/public.ts']
+    const known = ['db/schema.ts', 'domain/admin.ts', 'domain/catalog.ts', 'domain/door.ts', 'domain/orders.ts', 'domain/partners.ts', 'domain/places.ts', 'domain/shows-report.ts', 'routes/admin.ts', 'routes/public.ts']
     expect(names.filter(n => !known.includes(n))).toEqual([])
     expect(names).toContain('domain/catalog.ts')
     for (const name of names.filter(n => all.get(n)!.includes('capacity_override') && !['db/schema.ts', 'domain/places.ts'].includes(n))) expect(all.get(name), name).toContain('capacityOf(')

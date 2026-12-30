@@ -56,7 +56,12 @@ export interface RunCard {
   is_example: boolean
   /** shown as coming soon: guests can leave their email, nothing is sold and no price is said */
   coming: boolean
+  /** a guest can buy tickets here now, also for a show that opens later: it is on sale, not over, and has tickets. Nothing else decides whether "book" is offered */
+  can_buy: boolean
 }
+
+/** one exhibition with every city guests may know of: what can be done soonest comes first */
+export interface ShowCard { slug: string; name: string; short: string; tagline: L; tint: string; art: Art; is_example: boolean; cities: RunCard[] }
 
 /** an extra that comes with a ticket, inside its price */
 export interface IncludedView { id: string; code: string; kind: string; name: L; photo: { prints: number; digital: boolean } | null }
@@ -89,6 +94,12 @@ export interface RunDetail extends RunCard {
   voucher: VoucherDesign | null
   /** today's date at the venue */
   today: string
+}
+
+/** a show's own page. chosen: the city its address names, or the only one there is; null = the guest has to choose one first */
+export interface ShowDetail extends ShowCard {
+  description: L; highlights: L[]; ages: L; duration_minutes: number; good_to_know: L[]; faq: { q: L; a: L }[]
+  chosen: RunDetail | null
 }
 
 export type Availability = 'available' | 'low' | 'sold_out' | 'closed' | 'past'

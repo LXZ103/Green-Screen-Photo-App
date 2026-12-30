@@ -435,7 +435,7 @@ describe('what staff see and download', () => {
 
 /** an element or a piece of text on that page */
 class Piece {
-  parentNode: Piece | null = null; childNodes: Piece[] = []; namespaceURI = 'http://www.w3.org/1999/xhtml'; style: { display?: string; setProperty(): void } = { setProperty() {} }; checked = false; selected = false
+  parentNode: Piece | null = null; childNodes: Piece[] = []; namespaceURI = 'http://www.w3.org/1999/xhtml'; style: { display?: string; setProperty(): void } = { setProperty() {} }; checked = false; selected = false; scrollTop = 0
   private said = new Map<string, string>(); private typed?: string
   constructor(readonly nodeType: number, readonly nodeName: string, public nodeValue: string | null = null) {}
   get tagName() { return this.nodeName } get ownerDocument() { return document } get parentElement() { return this.parentNode }
@@ -448,6 +448,7 @@ class Piece {
   removeChild(c: Piece) { if (c.contains(focused())) focused().blur(); this.childNodes = this.childNodes.filter(x => x !== c); c.parentNode = null; return c }
   contains(o: Piece | null): boolean { return !!o && (o === this || this.contains(o.parentNode)) }
   setAttribute(name: string, value: unknown) { this.said.set(name, String(value)) } getAttribute(name: string) { return this.said.get(name) ?? null } removeAttribute(name: string) { this.said.delete(name) }
+  toggleAttribute(name: string, on: boolean) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name) } getBoundingClientRect() { return { top: 0, bottom: 0 } }
   addEventListener() {} removeEventListener() {} scrollIntoView() {} getClientRects() { return [this] }
   focus() { Object.assign(document, { activeElement: this }) } blur() { Object.assign(document, { activeElement: document.body }) }
   /** the few selectors that are needed: "a, b", "outer inner", tag, .class, [name] and [name="value"] */
@@ -658,13 +659,13 @@ describe('the page behind the link in an email', () => {
     expect(see('main')).toBe(old)
   })
 
-  it('asks about a waiting list with the name of the show, and promises to delete nothing: the address of somebody who stops the news as well is kept with the stop', async () => {
+  it('asks about a waiting list with the name of the show and its city, and promises to delete nothing: the address of somebody who stops the news as well is kept with the stop', async () => {
     await coming()
     const { waiting } = (await guest.api('GET', '/api/config')).data
     await guest.api('POST', '/api/waiting', { run: w.slug, email: 'ana@example.test', locale: 'es', words: waiting.es.id })
     const waits = () => w.db.one<{ token: string; email: string }>(sql`select token, email from waiting`)
     await visit(`/n/${(await waits())!.token}`)
-    expect([see('main'), red(), posts(), (await waits())!.email]).toEqual(['¿ya no quieres que te avisemos sobre test show?\nsí, dejar de recibir avisos', ['sí, dejar de recibir avisos'], [], 'ana@example.test'])
+    expect([see('main'), red(), posts(), (await waits())!.email]).toEqual(['¿ya no quieres que te avisemos sobre test show (testville)?\nsí, dejar de recibir avisos', ['sí, dejar de recibir avisos'], [], 'ana@example.test'])
     await click('sí, dejar de recibir avisos')
     expect([see('main'), red(), (await waits())!.email]).toEqual(['listo. no te escribiremos más sobre esto ni te enviaremos noticias de Imagine.', [], ''])
   })
@@ -1027,6 +1028,22 @@ describe('emails of these two kinds in the list of emails', () => {
     expect(await one(mail.tickets)).toEqual(['queue it again'])
     for (const id of [mail.turn, mail.refused, mail.confirm]) expect(await one(id)).toEqual([])
     expect(office()).toContain('this email could not be sent: the sending service answered 422.\nwritten')
+  })
+})
+
+describe('the menu of the back office', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+  it('moves by itself until the entry of the open page is in view, and only then', async () => {
+    // 400 high, with entries of 50 each: the last ones start out of sight
+    vi.spyOn(Piece.prototype, 'getBoundingClientRect').mockImplementation(function (this: Piece) {
+      const menu = body.querySelector('.admin-nav')!, at = menu.all('.admin-link').indexOf(this) * 50 - menu.scrollTop
+      return this === menu ? { top: 0, bottom: 400 } : { top: at, bottom: at + 50 }
+    })
+    const menu = () => body.querySelector('.admin-nav')!, now = () => { const open = menu().querySelector('[aria-current]')!; return [called(open), open.getBoundingClientRect(), menu().getAttribute('data-above') !== null] }
+    await visit('/admin/orders', w)
+    expect(now()).toEqual(['orders', { top: 150, bottom: 200 }, false])
+    await click('emails', menu())
+    expect(now()).toEqual(['emails', { top: 175, bottom: 225 }, true])
   })
 })
 

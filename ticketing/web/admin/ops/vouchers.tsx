@@ -8,7 +8,7 @@ import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Note, Select, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
 import { findIn, SearchBox, useSearch } from '../parts/parts'
 import type { AdminPageProps } from '../types'
-import { atHere, Chips, count, Empty, Facts, Kpis, LinkButton, mailed, money, MoneyField, moneyFrom, OpsPage, orderHref, Share, TableCard, useProblems, Waiting } from './ui'
+import { atHere, Chips, count, Empty, Facts, Kpis, LinkButton, mailed, money, MoneyField, moneyFrom, OpsPage, orderHref, Share, TableCard, useProblems, Waiting, yourClock } from './ui'
 
 // Gift vouchers: /admin/vouchers is the list, /admin/vouchers/new gives one without a sale, /admin/vouchers/<id> is one voucher.
 
@@ -52,7 +52,7 @@ function List() {
           <>
             <TableCard dim={list.loading}>
               <table className="table admin-ops-list">
-                <thead><tr><th>code</th><th>for</th><th className="admin-ops-wide">from</th><th className="right">left</th><th /><th>state</th><th className="admin-ops-wide">made</th></tr></thead>
+                <thead><tr><th>code</th><th>for</th><th className="admin-ops-wide">from</th><th className="right">left</th><th /><th>state</th><th className="admin-ops-wide">made (your clock)</th></tr></thead>
                 <tbody>
                   {data.rows.map(v => (
                     <tr key={v.id} className="click" onClick={() => navigate(`/admin/vouchers/${v.id}`)}>
@@ -183,7 +183,7 @@ function One({ id }: { id: string }) {
             {v.status === 'void' ? (
               <Note tone="warn">
                 this voucher is switched off: it cannot be spent. the <span className="num">{m(v.balance)}</span> on it stays where it is.
-                {v.switched_off ? <> switched off by <span className="keep">{v.switched_off.by ?? 'staff'}</span> on {atHere(v.switched_off.at)}{v.switched_off.reason ? <>: <span className="keep">{v.switched_off.reason}</span></> : null}.</> : null}
+                {v.switched_off ? <> switched off by <span className="keep">{v.switched_off.by ?? 'staff'}</span> on {yourClock(v.switched_off.at)}{v.switched_off.reason ? <>: <span className="keep">{v.switched_off.reason}</span></> : null}.</> : null}
               </Note>
             ) : null}
             <Kpis items={[
@@ -198,7 +198,7 @@ function One({ id }: { id: string }) {
                   ['name', <span className="keep">{v.recipient_name || '–'}</span>],
                   ['email', <span className="keep">{v.recipient_email || '–'}</span>],
                   ['message', v.message ? <span className="admin-ops-words">{v.message}</span> : '–'],
-                  ['made', atHere(v.created_at)],
+                  ['made', yourClock(v.created_at)],
                   ...(v.expires_on ? [['runs out', v.expires_on] as [string, string]] : []),
                 ]} />
               </div>
@@ -209,7 +209,7 @@ function One({ id }: { id: string }) {
                     ['order', <Link to={orderHref(v.order)} className="mono strong">{v.order.number}</Link>],
                     ['bought by', <span className="keep">{v.order.buyer_name || v.purchaser_name || '–'}</span>],
                     ['their email', <span className="keep">{v.order.buyer_email || v.purchaser_email || '–'}</span>],
-                    ['paid', <><span className="num">{money(v.order.total, v.currency, v.country)}</span>{v.order.paid_at ? <> on {atHere(v.order.paid_at)}</> : null}</>],
+                    ['paid', <><span className="num">{money(v.order.total, v.currency, v.country)}</span>{v.order.paid_at ? <> on {yourClock(v.order.paid_at)}</> : null}</>],
                     ['with', v.order.exhibition],
                   ]} />
                 ) : (
@@ -225,7 +225,7 @@ function One({ id }: { id: string }) {
               <h2>history</h2>
               <TableCard>
                 <table className="table">
-                  <thead><tr><th>when</th><th>what</th><th className="right">change</th><th>order</th><th>by</th><th>why</th></tr></thead>
+                  <thead><tr><th>when (your clock)</th><th>what</th><th className="right">change</th><th>order</th><th>by</th><th>why</th></tr></thead>
                   <tbody>
                     {v.history.map(h => (
                       <tr key={h.id}>

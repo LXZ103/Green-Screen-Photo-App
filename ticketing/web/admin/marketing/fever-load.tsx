@@ -308,7 +308,7 @@ export function Outcome({ reading: r, sum, column }: { reading: Reading; sum: Co
       {r.sums.map(s => (
         <div key={s.currency} className="admin-ops-card mk-fever-card">
           <h3>in this file{r.sums.length > 1 ? <span className="keep"> · {s.currency}</span> : null}</h3>
-          <Facts rows={[...(r.days ? [['sold', r.days.from === r.days.to ? dayWords(r.days.from, '') : `${dayWords(r.days.from, '')} to ${dayWords(r.days.to, '')}`] as [string, string]] : []), ['orders', count(s.orders)], ['tickets', count(s.tickets)], ['paid for them', money(s.paid, s.currency)], ['fever\'s fee', money(s.fee, s.currency)], ['paid back', money(s.back, s.currency)]]} />
+          <Facts rows={[...(r.days ? [['sold', r.days.from === r.days.to ? dayWords(r.days.from, '') : `${dayWords(r.days.from, '')} to ${dayWords(r.days.to, '')}`] as [string, string]] : []), ['orders', count(s.orders)], ['tickets', count(s.tickets)], ['paid for them', money(s.paid, s.currency)], ['fever\'s fee', money(s.fee, s.currency)], ['paid back', `${money(s.back, s.currency)}${s.back_fee ? `, with fever's fee of ${money(s.back_fee, s.currency)}` : ''}`]]} />
           <p className="admin-ops-help">compare this with fever's own report for the same days. when it is far off, go back and look at the columns once more.</p>
         </div>
       ))}

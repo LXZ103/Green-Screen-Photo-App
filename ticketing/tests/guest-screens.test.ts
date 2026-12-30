@@ -25,18 +25,23 @@ const given = vi.hoisted(() => {
 vi.mock('react', async original => (await import('./browser')).reactThatHolds(await original()))
 vi.mock('../web/lib/router', async original => ({ ...(await original<object>()), useQuery: () => new URLSearchParams(given.query), usePath: () => '/find', navigate: (to: string) => void given.went.push(to) }))
 vi.mock('../web/store/arrival', async original => ({ ...(await original<object>()), visit: () => given.visit }))
-vi.mock('../web/lib/hooks', async original => ({
-  ...(await original<object>()),
-  useLoad: (load: () => Promise<unknown>) => {
-    const asks = String(load), month = asks.includes('loadMonth'), data = month ? given.month : asks.includes('stillFree') ? given.other : given.data
-    if (month) given.load = load
-    return { data, error: given.failed, loading: data === undefined, reload() { given.reloads++ }, set() {} }
-  },
-  useAction: (run: (...a: unknown[]) => Promise<unknown>) => { given.actions.push(run); return { run, busy: false, error: String(run).includes('/pay') || given.refused?.fields ? given.refused : null, clear() { given.cleared++ } } },
-}))
+vi.mock('../web/lib/hooks', async original => {
+  const { showsOf, showWith } = await import('./browser')
+  /** a test gives a page its run, and the front page its runs. Where the page asks for shows it gets them as such */
+  const shaped = (asks: string, data: unknown) => (!data || 'chosen' in (data as object) || !asks.includes('/api/shows') ? data : asks.includes('/api/shows/') ? showWith(data as RunDetail) : showsOf(data as RunCard[]))
+  return {
+    ...(await original<object>()),
+    useLoad: (load: () => Promise<unknown>) => {
+      const asks = String(load), month = asks.includes('loadMonth'), data = month ? given.month : asks.includes('stillFree') ? given.other : shaped(asks, given.data)
+      if (month) given.load = load
+      return { data, error: given.failed, loading: data === undefined, reload() { given.reloads++ }, set() {} }
+    },
+    useAction: (run: (...a: unknown[]) => Promise<unknown>) => { given.actions.push(run); return { run, busy: false, error: String(run).includes('/pay') || given.refused?.fields ? given.refused : null, clear() { given.cleared++ } } },
+  }
+})
 vi.mock('../web/ui/kit', async original => ({ ...(await original<object>()), useToast: () => (text: string) => void given.said.push(text) }))
 
-import { Done, Welcome, Who } from '../web/kiosk/steps'
+import { Done, Welcome, When, Who } from '../web/kiosk/steps'
 import { offerFor } from '../web/kiosk/today'
 import { say, wordsFor } from '../web/kiosk/words'
 import { ApiFailure } from '../web/lib/api'
@@ -637,16 +642,16 @@ describe('a mistake in a form', () => {
 
 describe('the front page', () => {
   it('stands there at once as the guest left it when they step back to it, so that they find their place again', () => {
-    given.data = [card, { ...card, slug: 'abroad', venue: { ...card.venue, country: 'MX' } }, { ...card, slug: 'abroad-soon', coming: true, venue: { ...card.venue, country: 'MX' } }]
+    given.data = [card, { ...card, exhibition: 'abroad', slug: 'abroad', venue: { ...card.venue, country: 'MX' } }, { ...card, exhibition: 'abroad-soon', slug: 'abroad-soon', coming: true, venue: { ...card.venue, country: 'MX' } }]
     const before = held(h(Home)), choose = (country: string, show: string) => {
       before.parts().find(p => p.type === Select)!.props.onChange({ target: { value: country } })
       before.parts().find(p => p.type === Segmented)!.props.onChange(show)
       before.stands()
     }
-    choose('MX', 'soon')
+    choose('MX Testville', 'soon')
     given.data = undefined   // the list is asked for again, and has not come yet
     const back = draw(h(Home)), tiles = back.slice(back.indexOf('store-grid'), back.indexOf('store-bands'))
-    expect([tiles.match(/href="[^"]*"/g), back.includes('<option value="MX" selected="">'), back.includes('spinner')]).toEqual([['href="/e/abroad-soon"'], true, false])
+    expect([tiles.match(/href="[^"]*"/g), back.includes('<option value="MX Testville" selected="">'), back.includes('spinner')]).toEqual([['href="/e/abroad-soon"'], true, false])
     choose('', 'all')
   })
 })
@@ -671,8 +676,8 @@ describe('the styles of the store', () => {
 })
 
 describe('prices', () => {
-  const inPesos = <T extends RunCard>(r: T): T => ({ ...r, slug: 'pesos', currency: 'MXN', venue: { ...r.venue, country: 'MX', currency: 'MXN' } })
-  const inDirhams = <T extends RunCard>(r: T): T => ({ ...r, slug: 'dirhams', currency: 'AED', venue: { ...r.venue, country: 'AE', currency: 'AED' } })
+  const inPesos = <T extends RunCard>(r: T): T => ({ ...r, exhibition: 'pesos', slug: 'pesos', currency: 'MXN', venue: { ...r.venue, country: 'MX', currency: 'MXN' } })
+  const inDirhams = <T extends RunCard>(r: T): T => ({ ...r, exhibition: 'dirhams', slug: 'dirhams', currency: 'AED', venue: { ...r.venue, country: 'AE', currency: 'AED' } })
   /** the pieces of text of a page, each with the classes of everything around it */
   const pieces = (html: string): { text: string; inside: string }[] => {
     const open: string[] = [], out: { text: string; inside: string }[] = []
@@ -748,7 +753,7 @@ describe('an exhibition that is coming, before its tickets are on sale', () => {
       expect(html).not.toMatch(/\$|\/book"|id="prices"/)
       expect(words(html)).not.toContain(translate(locale, 'run.paused'))
       expect(words(html)).not.toContain(translate(locale, 'show.paused'))
-      given.data = [card, { ...tile, slug: 'coming' }]
+      given.data = [card, { ...tile, exhibition: 'coming', slug: 'coming' }]
       const home = draw(h(Home), locale)
       expect(home.match(/<span class="store-tile-flag">.*?<\/span><\/span>/g)?.map(words)).toEqual([expect.stringContaining(translate(locale, 'soon.badge'))])
       expect(count(home, 'class="btn primary big"')).toBe(1)
@@ -921,7 +926,7 @@ describe('an invented exhibition', () => {
 
   it('is marked in the lists', () => {
     for (const page of [h(Home), h(Gift)]) {
-      given.data = [card, { ...card, slug: 'real', is_example: false }]
+      given.data = [card, { ...card, exhibition: 'real', slug: 'real', is_example: false }]
       const mark = page.type === Home ? `>${translate('en', 'run.example')}<` : ` · ${translate('en', 'run.example')}<`
       expect(count(draw(page), mark)).toBe(1)
     }
@@ -954,5 +959,13 @@ describe('the kiosk', () => {
       expect(welcome(true)).toContain(say(locale, 'welcome.example'))
       expect(welcome(false)).not.toContain(say(locale, 'welcome.example'))
     }
+  })
+
+  it('sends nobody who is thrown back to choose another time where the sale was stopped', () => {
+    const when = (r: RunDetail) => words(draw(h(When, { w: en, run: r, offer: offerFor(r, day, { slug: w.slug, name: run.name, early_minutes: 15, last_entry_minutes: 60, slot_minutes: 30 }, 9 * 60, 1), choice: null, need: 1, notice: 'pay.changed', problem: null, reopens: null, onChoose() {} })))
+    expect(when(run)).toContain(say('en', 'pay.changed'))
+    const stopped = when({ ...run, on_sale: false })
+    expect(stopped).toContain(say('en', 'none.paused'))
+    expect(stopped).not.toContain(say('en', 'pay.changed'))
   })
 })

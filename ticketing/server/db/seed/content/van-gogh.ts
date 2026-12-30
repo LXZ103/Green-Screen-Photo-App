@@ -1,7 +1,7 @@
 import type { SeedExhibition } from './types'
 
 // Example content. The exhibition is real; the venue, dates, prices, add-ons and programmes are invented so the platform can be tried.
-// This venue's store opens in Spanish, so the Spanish here is Mexico's: boletos, horario, celular.
+// This venue's store opens in Spanish, so the Spanish here is Mexico's. Tickets, fees and the phone have the shop's own words: entradas, gastos de gestión, teléfono.
 const exhibition: SeedExhibition = {
   slug: 'van-gogh',
   name: 'Imagine Van Gogh',
@@ -43,11 +43,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'With a timed ticket, arrive 10 minutes early. With a day ticket, come when you like on the day you chose.',
-      es: 'Con boleto con horario, llega 10 minutos antes. Con boleto de día, ven cuando quieras el día que elegiste.',
+      es: 'Con entrada con hora, llega 10 minutos antes. Con entrada de día, ven cuando quieras el día que elegiste.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'The room is dark, with moving light. Strollers and wheelchairs are welcome.',
@@ -67,7 +67,7 @@ const exhibition: SeedExhibition = {
       },
     },
     {
-      q: { en: 'What is the day ticket?', es: '¿Qué es el boleto de día?' },
+      q: { en: 'What is the day ticket?', es: '¿Qué es la entrada de día?' },
       a: {
         en: 'It costs a little more and has no entry time. Choose your day and walk in whenever you like, until last entry.',
         es: 'Cuesta un poco más y no tiene horario de entrada. Elige tu día y entra cuando quieras, hasta el último acceso.',
@@ -171,7 +171,7 @@ const exhibition: SeedExhibition = {
     },
     {
       code: 'day',
-      name: { en: 'Day ticket', es: 'Boleto de día' },
+      name: { en: 'Day ticket', es: 'Entrada de día' },
       description: {
         en: 'Walk in at any time on the day you choose',
         es: 'Entra a cualquier hora del día que elijas',
@@ -227,7 +227,7 @@ const exhibition: SeedExhibition = {
       },
       description: {
         en: 'The life of Van Gogh and the places he painted, told on your own phone. Bring headphones.',
-        es: 'La vida de Van Gogh y los lugares que pintó, contados en tu propio celular. Trae audífonos.',
+        es: 'La vida de Van Gogh y los lugares que pintó, contados en tu propio teléfono. Trae audífonos.',
       },
       price: 8000,
     },

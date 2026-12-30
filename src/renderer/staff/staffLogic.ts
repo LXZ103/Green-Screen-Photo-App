@@ -157,6 +157,9 @@ export type KeyAction =
   | { type: 'print' } | { type: 'retake' } | { type: 'queueStep'; dir: -1 | 1 }
   | { type: 'focusSearch' } | { type: 'escape' } | { type: 'help' } | { type: 'check' } | { type: 'today' } | { type: 'ticket' }
 
+/** is this key meant for the field that has the focus? a list (the exhibits) keeps the focus after somebody picked from it, so the capture key is never the list's */
+export const typesInto = (field: { tagName: string; isContentEditable?: boolean } | null, key: string, captureKey: string | undefined): boolean =>
+  !!field && (field.tagName === 'INPUT' || field.tagName === 'TEXTAREA' || (field.tagName === 'SELECT' && key !== captureKey) || !!field.isContentEditable)
 /** pure key -> action mapping. `typing` = focus is inside a text field (only Esc works then). */
 export function actionForKey(key: string, captureKey: string, typing: boolean): KeyAction | null {
   if (key === 'Escape') return { type: 'escape' }

@@ -3,7 +3,7 @@ import { holdsAddress, MOST_CLICK, MOST_QUERY, MOST_WORD } from '../../shared/li
 import { sql, type Db } from '../db/index'
 import { cookie, parseCookies, type Ctx } from '../lib/http'
 import { daysBetween, isDate } from '../lib/tz'
-import { guestsMayKnow, type RunRow } from './catalog'
+import { showAt } from './catalog'
 import { companyFacts, makersInUse } from './marketing'
 
 // Where a buyer came from: what is read, who may be remembered, and how it gets onto the order.
@@ -136,10 +136,11 @@ export function forgetVisit(c: Ctx): boolean {
 export async function rememberVisit(c: Ctx, input: ArrivalInput & { run?: string }): Promise<{ ok: true }> {
   const { answer, signal, from } = visitorOf(c), today = visitDay(c.now)
   if (c.device || forgetVisit(c)) return { ok: true }
-  const run = input.run ? await c.db.one<Pick<RunRow, 'status' | 'announced' | 'starts_on' | 'ends_on' | 'timezone' | 'country'>>(sql`
-    select r.status, r.announced, r.starts_on, r.ends_on, v.timezone, v.country from runs r join venues v on v.id = r.venue_id where r.org_id = ${c.orgId} and r.slug = ${input.run}`) : undefined
   // a show that is still a secret counts like one that is not there: a cookie that comes back for it alone would give its name away
-  const country = run && guestsMayKnow(run, c.now) ? run.country : null
+  const show = input.run ? await showAt(c.db, c.orgId, input.run, c.now) : null
+  // before a city is chosen on its page each of them has to allow it
+  const countries = !show ? [] : (show.chosen ? [show.chosen] : show.rows).map(r => r.country)
+  const country = countries.find(at => !UNTIL_NO.includes(at)) ?? countries[0] ?? null
   const may = mayKeepSource({ answer, signal, country, untilNo: (await companyFacts(c.db, c.orgId)).remember_until_no })
   const next = newerArrival(readArrival(from, today), arrivalFrom(input, new URL(c.baseUrl).host), may, today)
   if (next && writeArrival(next) !== from) keepVisit(c, next)

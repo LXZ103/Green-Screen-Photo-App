@@ -8,6 +8,7 @@ import { Badge, Button, Failed, Field, Icon, Note, Spinner, Stepper, TextInput }
 import { visit } from './arrival'
 import { DayWait, dayOver, MonthCalendar, SlotPicker, stillFree } from './Calendar'
 import { askAgainIn, loadCart, rememberOrder, saveCart, startAgain, waitingOrder, type Cart } from './cart'
+import { CityLine, NotHere, saleStopped, useCity } from './Cities'
 import { NewsTick } from './NewsTick'
 import { useWhen } from './Order'
 import { ACCESS_ICON, ComesWith, Example, Fact, fieldProblem, focusFirstProblem, isEmail, Loading, Message, moveInGroup, Num, Picture, PriceSummary, tint, Title, useConfig, useErrorText, useNewScreen, useNoMail, useProblem, useTitle } from './parts'
@@ -33,22 +34,19 @@ function useCart(slug: string): [Cart, (patch: Partial<Cart> | ((cart: Cart) => 
 export default function Book({ slug }: { slug: string }) {
   const { t, suggest } = useI18n()
   const errorText = useErrorText()
-  const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
+  const load = useCity(slug, 'book'), run = load.run
   // asked before anything else is shown: an order that waits to be paid holds places, which would look sold out to the very guest who has them
   const waiting = useLoad(() => waitingOrder(slug), [slug])
-  const run = load.data
-  useTitle(run ? t('book.title', { name: run.short }) : undefined)
+  useTitle(run ? t('book.title', { name: load.several ? `${run.short} · ${run.venue.city}` : run.short }) : load.error ? undefined : null)
   useEffect(() => { if (run) suggest(run.locale) }, [run, suggest])
   if (waiting.data) return <Unpaid order={waiting.data} onOpened={() => waiting.set(null)} />
-  if (load.error && !run) {
+  if (load.error && (!run || load.error.status === 404)) {
     if (load.error.status === 404) return <Message icon="search" title={t('missing.exhibition')}><Link to="/" className="btn">{t('missing.home')}</Link></Message>
     return <Failed error={new Error(errorText(load.error))} retry={load.reload} label={t('common.tryAgain')} />
   }
   if (!run || waiting.loading) return <Loading />
-  if (!run.on_sale || run.state === 'ended' || !run.tickets.length) {
-    return <Message icon="info" title={run.state === 'ended' ? t('show.ended') : t('show.paused')}><Link to={`/e/${run.slug}`} className="btn">{t('book.backTo', { name: run.short })}</Link></Message>
-  }
-  return <Flow run={run} />
+  if (!run.can_buy) return <NotHere run={run} several={load.several} />
+  return <Flow run={run} several={load.several} onStopped={load.reload} />
 }
 
 /** the guest came back from the pay page: the order they made is still there to be paid, or to be opened up again */
@@ -62,7 +60,7 @@ function Unpaid({ order, onOpened }: { order: OrderView; onOpened: () => void })
     <Message icon="clock" title={t('unpaid.title')}>
       <div className="stack" style={{ gap: 4 }}>
         <p className="strong">{when}</p>
-        <p className="muted">{order.run.short} · {n('book.tickets', tickets)} · <span className="num">{money(order.pricing.total, order.currency, order.run.venue.country)}</span></p>
+        <p className="muted">{order.run.short} · {order.run.venue.city} · {n('book.tickets', tickets)} · <span className="num">{money(order.pricing.total, order.currency, order.run.venue.country)}</span></p>
       </div>
       <Link to={`/o/${order.token}`} className="btn primary big">{t('unpaid.pay')}</Link>
       <Button busy={change.busy} onClick={() => void change.run()}>{t('unpaid.change')}</Button>
@@ -82,7 +80,8 @@ function NoneLeft({ run, access, from }: { run: RunDetail; access: Access; from:
   return <Note tone="warn">{t(access === 'open' ? 'book.openGone' : 'book.kindGone') + instead}</Note>
 }
 
-export function Flow({ run }: { run: RunDetail }) {
+/** several: there is another city to go to · onStopped: the server no longer sells here, so the page has to look what counts now */
+export function Flow({ run, several, onStopped }: { run: RunDetail; several?: boolean; onStopped?: () => void }) {
   const { t, tx, n, tl, money, date: dateText, time: timeText, locale } = useI18n()
   const config = useConfig(), noMail = useNoMail()
   const errorText = useErrorText()
@@ -133,7 +132,11 @@ export function Flow({ run }: { run: RunDetail }) {
     const id = setTimeout(() => {
       api.post<Quote>('/api/quote', JSON.parse(wantedKey)).then(
         quote => { if (live) { setQuoted({ key: wantedKey, quote }); setMissed(null) } },
-        (error: ApiFailure) => { if (live) setMissed(was => ({ key: wantedKey, error, tries: was?.key === wantedKey ? was.tries + 1 : 1 })) },
+        (error: ApiFailure) => {
+          if (!live) return
+          setMissed(was => ({ key: wantedKey, error, tries: was?.key === wantedKey ? was.tries + 1 : 1 }))
+          if (saleStopped(error)) onStopped?.()
+        },
       )
     }, 180)
     return () => { live = false; clearTimeout(id) }
@@ -187,6 +190,7 @@ export function Flow({ run }: { run: RunDetail }) {
       rememberOrder(run.slug, order.token)   // the basket stays as it is until the order is paid, for a guest who comes back
       navigate(`/o/${order.token}`)
     } catch (e) {
+      if (saleStopped(e)) onStopped?.()
       if (e instanceof ApiFailure && ['sold_out', 'past', 'closed', 'no_such_time', 'held_limit', 'date_needed', 'time_needed'].includes(e.code)) {
         // the places went while the guest was typing, or too many of that time wait to be paid for: say so and let them pick again, keeping everything else
         setGone(e.code === 'past' && access === 'open' ? t('show.ended') : errorText(e)); dayLoad.reload(); go({ step: 'when', time: null }, { replace: true }); window.scrollTo(0, 0)
@@ -240,6 +244,7 @@ export function Flow({ run }: { run: RunDetail }) {
             ))}
           </ol>
         </div>
+        <CityLine run={run} several={several} />
 
         <div className="store-book-cols">
           <div className="store-book-main">
@@ -411,6 +416,7 @@ export function Flow({ run }: { run: RunDetail }) {
       <div className="store-bar no-print">
         <div className="store-bar-in">
           <div className="stack grow" style={{ gap: 0, minWidth: 0 }}>
+            <span className="faint tiny store-bar-city">{run.venue.city}</span>
             {step === 'when' ? (
               <span className={bookable ? 'strong store-clip' : 'muted'}>{bookable ? whenShort : none ? t('cal.soldOut') : access === 'timed' && date ? t('book.chooseTime') : access === 'open' ? t('way.open.title') : t('book.chooseDate')}</span>
             ) : pricing || noPrice ? (

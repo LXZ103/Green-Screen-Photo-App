@@ -108,7 +108,7 @@ export function installMock() {
     },
     settings: { get: async () => structuredClone(settings), set: async p => { settings = { ...settings, ...p }; return structuredClone(settings) } },
     stats: {
-      summary: async () => ({ sessions: sum(byDay), prints: Math.round(sum(byDay) * 1.4), byScene, byDay }),
+      summary: async () => ({ sessions: sum(byDay), prints: Math.round(sum(byDay) * 1.4), pdfs: 0, byScene, byDay }),
       day: async d => dayReport(d ?? dayKey(now), sessions, scenes),
       saveDay: async d => `/Users/booth/Downloads/imagine-booth-${d ?? dayKey(now)}.csv`
     },

@@ -24,7 +24,8 @@ import './store.css'
 
 // The store guests buy from. The address decides the page:
 //   /                 every exhibition
-//   /e/:slug          one exhibition          /e/:slug/book    choosing and buying tickets
+//   /e/:slug          one show, or one city of it: the same page with that city chosen
+//   /e/:slug/book     choosing and buying tickets, always for one city
 //   /e/:slug/gift     its gift voucher        /e/:slug/groups  asking about a school or group visit
 //   /o/:token         an order: paying for it, then the tickets
 //   /t/:code          one ticket (what its QR code opens)
@@ -64,7 +65,8 @@ function Shell() {
     window.addEventListener('online', again)
     return () => { clearTimeout(id); window.removeEventListener('online', again) }
   }, [settings, missed, again])
-  useNewScreen(path, true)
+  const screen = screenOf(path)
+  useNewScreen(screen, true)
   // a ticket is shown on its own, with nothing around it to press by mistake at the door
   const bare = !!matchPath('/t/:code', path)
   return (
@@ -73,13 +75,16 @@ function Shell() {
         <a className="store-skip" href="#content">{t('nav.skip')}</a>
         {config.data?.practice ? <div className="practice no-print"><b>{t('practice.title')}</b> · {t(config.data.mail ? 'practice.text' : 'practice.textNoMail')}</div> : null}
         {bare ? null : <Header />}
-        <main id="content" key={path} className="store-main"><Safely instead={<Broken />}>{page(path)}</Safely></main>
+        <main id="content" key={screen} className="store-main"><Safely instead={<Broken />}>{page(path)}</Safely></main>
         {NOT_ASKED.some(p => matchPath(p, path)) ? null : <Safely instead={null}><Ask /></Safely>}
         {bare ? null : <Footer practice={value.practice} />}
       </div>
     </ConfigState.Provider></StoreConfig.Provider>
   )
 }
+
+/** a guest who chooses another city of a show stays on the same page: nothing on it begins anew, and the keyboard stays where it was */
+export const screenOf = (path: string): string => (matchPath('/e/:slug', path) ? '/e' : path)
 
 function page(path: string) {
   let m: Record<string, string> | null

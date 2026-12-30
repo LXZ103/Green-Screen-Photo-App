@@ -46,7 +46,7 @@ const exhibition: SeedExhibition = {
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Strollers are welcome. Please leave large bags at home.',
@@ -73,7 +73,7 @@ const exhibition: SeedExhibition = {
       },
     },
     {
-      q: { en: 'Can we buy tickets at the door?', es: '¿Podemos comprar boletos en la puerta?' },
+      q: { en: 'Can we buy tickets at the door?', es: '¿Podemos comprar entradas en la puerta?' },
       a: {
         en: 'Yes, at the box office, if there is still room for that entry time. Booking online is the surest way to get the time you want.',
         es: 'Sí, en la taquilla, si todavía hay lugar para esa hora de entrada. Comprar en línea es la forma más segura de conseguir la hora que quieres.',
@@ -256,7 +256,7 @@ const exhibition: SeedExhibition = {
     },
   ],
   voucher: {
-    title: { en: 'A ticket to the age of dinosaurs', es: 'Un boleto a la era de los dinosaurios' },
+    title: { en: 'A ticket to the age of dinosaurs', es: 'Una entrada a la era de los dinosaurios' },
     blurb: {
       en: 'For the dinosaur fan in your life. They choose the day and bring the family.',
       es: 'Para ese fan de los dinosaurios que conoces. Quien lo recibe elige el día y viene con la familia.',

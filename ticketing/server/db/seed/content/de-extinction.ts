@@ -42,11 +42,11 @@ const exhibition: SeedExhibition = {
   good_to_know: [
     {
       en: 'Please arrive 10 minutes before your entry time. Bring your ticket on your phone or printed.',
-      es: 'Llega 10 minutos antes de tu hora de entrada. Trae tu boleto en el celular o impreso.',
+      es: 'Llega 10 minutos antes de tu hora. Trae tu entrada en el teléfono o impresa.',
     },
     {
       en: 'Children under 4 come in free and do not need a ticket.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada.',
     },
     {
       en: 'Coats and backpacks go in the cloakroom by the entrance. It is free.',
@@ -201,7 +201,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Field notes audio guide', es: 'Audioguía Notas de campo' },
       description: {
         en: 'Short stories for each part of the route, told the way a naturalist reads from a field notebook. It plays on your own phone, so bring headphones.',
-        es: 'Relatos breves para cada parte del recorrido, contados como los leería un naturalista en su cuaderno de campo. Se escucha en tu propio celular. Trae audífonos.',
+        es: 'Relatos breves para cada parte del recorrido, contados como los leería un naturalista en su cuaderno de campo. Se escucha en tu propio teléfono. Trae audífonos.',
       },
       price: 400,
     },

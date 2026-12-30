@@ -1,10 +1,13 @@
 /* the back office's frame, and the pieces every back-office page is built from so they all look alike */
 .admin { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100dvh; }
-.admin-side { background: var(--im-sunk); border-right: 1px solid var(--im-line); padding: 18px 12px; display: flex; flex-direction: column; gap: 18px; position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
+.admin-side { background: var(--im-sunk); border-right: 1px solid var(--im-line); padding: 18px 12px 0; display: flex; flex-direction: column; gap: 18px; position: sticky; top: 0; height: 100dvh; }
 .admin-brand { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
 .admin-brand > a { min-height: 44px; }
 .admin-menu { display: none; }
-.admin-nav { display: flex; flex-direction: column; gap: 18px; flex: 1; }
+/* taller than the window it moves by itself, and fades at an edge where it goes on */
+.admin-nav { --above: 0px; --below: 0px; --fade: linear-gradient(transparent, #000 var(--above), #000 calc(100% - var(--below)), transparent); display: flex; flex-direction: column; gap: 18px; flex: 1; min-height: 0; margin: 0 -12px; padding: 0 12px 18px; overflow-y: auto; scroll-padding: 56px 0; -webkit-mask-image: var(--fade); mask-image: var(--fade); }
+.admin-nav[data-above] { --above: 56px; }
+.admin-nav[data-below] { --below: 56px; }
 .admin-group { padding: 0 10px 4px; }
 .admin-link { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 10px; border-radius: var(--im-r1); text-decoration: none; color: var(--im-t2); font-size: 15px; font-weight: 500; background: none; border: 0; text-align: left; cursor: pointer; width: 100%; }
 @media (hover: hover) { .admin-link:hover { background: var(--im-s1); color: #fff; } }
@@ -16,7 +19,7 @@
   .admin-side { position: sticky; height: auto; z-index: 20; padding: 12px; border-right: 0; border-bottom: 1px solid var(--im-line); }
   .admin-menu { display: inline-flex; }
   .admin-nav { display: none; }
-  .admin-side.open .admin-nav { display: flex; max-height: 70dvh; overflow-y: auto; }
+  .admin-side.open .admin-nav { display: flex; max-height: 70dvh; margin-bottom: -12px; }
 }
 
 /* a page: a heading with its buttons, then sections */

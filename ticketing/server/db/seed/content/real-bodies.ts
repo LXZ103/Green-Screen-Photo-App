@@ -46,7 +46,7 @@ const exhibition: SeedExhibition = {
     },
     {
       en: 'Children under 4 come in free and do not need a ticket. Children aged 12 and under must come with an adult.',
-      es: 'Los menores de 4 años entran gratis y no necesitan boleto. Los niños de 12 años o menos deben venir con un adulto.',
+      es: 'Los menores de 4 años entran gratis y no necesitan entrada. Los niños de 12 años o menos deben venir con un adulto.',
     },
     {
       en: 'Out of respect, please do not take photos or video in the galleries. The photo booth is in the lobby.',
@@ -69,14 +69,14 @@ const exhibition: SeedExhibition = {
       q: { en: 'Can I change my booking?', es: '¿Puedo cambiar mi reserva?' },
       a: {
         en: 'Yes, with our help. Ask our box office team and they will move a timed ticket for you. If your plans may change, the flex ticket lets you come any day.',
-        es: 'Sí, con nuestra ayuda. Pide al equipo de taquilla que cambie tu boleto con hora. Si tus planes pueden cambiar, el boleto flexible te deja venir cualquier día.',
+        es: 'Sí, con nuestra ayuda. Pide al equipo de taquilla que cambie tu entrada con hora. Si tus planes pueden cambiar, la entrada flexible te deja venir cualquier día.',
       },
     },
     {
-      q: { en: 'Why is the total higher than the ticket price?', es: '¿Por qué el total es mayor que el precio del boleto?' },
+      q: { en: 'Why is the total higher than the ticket price?', es: '¿Por qué el total es mayor que el precio de la entrada?' },
       a: {
         en: 'A booking fee for each ticket and the live entertainment tax are added at checkout. You always see the full total before you pay.',
-        es: 'Al pagar se suman un cargo por servicio por cada boleto y el impuesto al entretenimiento en vivo. Siempre ves el total completo antes de pagar.',
+        es: 'Al pagar se suman los gastos de gestión de cada entrada y el impuesto al entretenimiento en vivo. Siempre ves el total completo antes de pagar.',
       },
     },
   ],
@@ -174,7 +174,7 @@ const exhibition: SeedExhibition = {
     },
     {
       code: 'flex',
-      name: { en: 'Flex ticket', es: 'Boleto flexible' },
+      name: { en: 'Flex ticket', es: 'Entrada flexible' },
       description: {
         en: 'Come any day, any time. No date to choose.',
         es: 'Ven cualquier día, a cualquier hora. Sin elegir fecha.',
@@ -225,7 +225,7 @@ const exhibition: SeedExhibition = {
       name: { en: 'Anatomy audio guide', es: 'Audioguía de anatomía' },
       description: {
         en: 'Plain-language commentary for each gallery, explaining what you are looking at and how it works. It plays on your own phone, so bring headphones.',
-        es: 'Comentarios en lenguaje sencillo para cada sala, que explican lo que estás viendo y cómo funciona. Se escucha en tu propio celular. Trae audífonos.',
+        es: 'Comentarios en lenguaje sencillo para cada sala, que explican lo que estás viendo y cómo funciona. Se escucha en tu propio teléfono. Trae audífonos.',
       },
       price: 800,
     },
