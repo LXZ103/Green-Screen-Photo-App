@@ -789,6 +789,20 @@ describe('invented exhibitions', () => {
   })
 })
 
+describe('the exhibition a device works on', () => {
+  it('is chosen by its city, which stands out as much as the show: one show can be in several cities', async () => {
+    const own = await load('/api/staff/runs') as { id: string; name: string; city: string; venue: string }[]
+    const two = [own[0], { ...own[0], id: 'run_other', city: 'Seattle', venue: 'Cannery Pier Exhibition Hall' }]
+    given.answers.set('/api/staff/runs', two)
+    const picks = draw(h(Staff)).split('staff-pick').slice(1)
+    expect(picks).toHaveLength(2)
+    two.forEach((r, i) => {
+      const bold = [...picks[i].matchAll(/<span class="strong"[^>]*>([^<]*)</g)].map(m => words(m[1]))
+      expect(bold).toEqual([words(r.name), words(r.city)])
+    })
+  })
+})
+
 describe('a run that is not on sale and that guests see as coming soon', () => {
   const stands = (status: string, announced: boolean) => w.db.run(sql`update runs set status = ${status}, announced = ${announced} where id = ${w.runId}`)
   afterAll(() => stands('on_sale', false))

@@ -7,7 +7,7 @@
 .staff-tile { display: flex; flex-direction: column; gap: 8px; padding: 28px 24px; min-height: 180px; border-radius: var(--im-radius); background: var(--im-s1); border: 1px solid var(--im-line); text-decoration: none; transition: background .12s, border-color .12s, transform .12s; }
 .staff-tile:active { transform: scale(.98); }
 @media (hover: hover) { .staff-tile:hover { background: var(--im-s2); border-color: var(--im-line-2); } }
-.staff-tile-label { font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin-top: auto; }
+.staff-tile-label { font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin-top: 12px; }
 .staff-runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .staff-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; padding: 20px; border-radius: var(--im-r3); border: 1px solid var(--im-line); background: linear-gradient(120deg, var(--tint, #262626), var(--im-s1) 75%); cursor: pointer; min-height: 120px; }
 @media (hover: hover) { .staff-pick:hover { border-color: var(--im-line-2); } }

@@ -101,6 +101,12 @@ describe('the page of a show with several cities', () => {
     expect(coming.indexOf('store-show-side')).toBeLessThan(coming.indexOf('store-show-main'))
     expect(links(coming).filter(l => l.includes('/book'))).toEqual([])
   })
+  it('counts at the foot of the page only the cities the price stands for', () => {
+    const foot = (...cities: RunDetail[]) => words(draw(page('mars', cities)).split('store-bar-in')[1] ?? '')
+    expect(foot(houston, denver, boston)).toContain('In 2 cities')
+    expect(foot(houston, boston)).toMatch(/Houston .*Choose your city/)
+    expect(foot(boston, inCity('Austin', COMING))).toContain('In 2 cities')
+  })
   it('says when a coming city opens only while that day is ahead, as the preview of a link does', () => {
     const says = (city: RunDetail) => words(draw(page('mars', [houston, city]))).match(/Coming soon[^<]*?2\d{3}|Coming soon/)![0]
     expect(says(boston)).toBe('Coming soon, opens 1 May 2027')

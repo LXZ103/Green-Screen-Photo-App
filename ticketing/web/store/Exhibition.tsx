@@ -66,6 +66,8 @@ export default function Exhibition({ slug }: { slug: string }) {
   if (!show) return <Loading />
 
   const lowest = cheapest(city ? [city] : cities)
+  // the cities the lowest price stands for: one that is only coming sells nothing yet
+  const selling = cities.filter(c => c.can_buy), inCities = [...new Set((selling.length ? selling : cities).map(c => c.venue.city))]
   /** the trackers hear that somebody wants to book, before this page is left */
   const pressed = city && (() => bookPressed(city))
   const book = city && t(several ? 'city.book' : 'show.book', { city: city.venue.city })
@@ -287,7 +289,7 @@ export default function Exhibition({ slug }: { slug: string }) {
           <div className="store-bar-in">
             <div className="stack" style={{ gap: 0 }}>
               {lowest ? <FromPrice run={lowest} className="strong" /> : null}
-              <span className="faint tiny">{!city ? t('city.many', { n: new Set(cities.map(c => c.venue.city)).size }) : several ? <RunDates run={city} /> : city.venue.city}</span>
+              <span className="faint tiny">{!city ? (inCities.length > 1 ? t('city.many', { n: inCities.length }) : inCities[0]) : several ? <RunDates run={city} /> : city.venue.city}</span>
             </div>
             {city ? <Link to={`/e/${city.slug}/book`} first={pressed} className={`btn primary${several ? ' store-bar-long' : ''}`}>{book}</Link>
               : <Button variant="primary" onClick={toCities}>{t('city.choose')}</Button>}

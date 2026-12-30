@@ -61,8 +61,8 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
             <section className="staff-run" style={{ ['--tint' as string]: run.tint }}>
               <div className="stack" style={{ gap: 4 }}>
                 <span className="eyebrow">you are working on</span>
-                <h1>{run.name}</h1>
-                <span className="muted">{run.venue} · {run.city}{run.is_example ? ' · example' : ''}</span>
+                <h1>{run.name} · {run.city}</h1>
+                <span className="muted">{run.venue}{run.is_example ? ' · example' : ''}</span>
               </div>
               <Button onClick={() => setRunId(null)}>change</Button>
             </section>
@@ -93,7 +93,9 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
               {runs.data.map(r => (
                 <button key={r.id} className="staff-pick" style={{ ['--tint' as string]: r.tint }} onClick={() => setRunId(r.id)}>
                   <span className="strong" style={{ fontSize: 18 }}>{r.name}</span>
-                  <span className="muted small">{r.venue} · {r.city}</span>
+                  {/* one show can be in several cities: the city is what tells them apart */}
+                  <span className="strong">{r.city}</span>
+                  <span className="muted small">{r.venue}</span>
                   <span className="row wrapping" style={{ gap: 6 }}>
                     {r.state === 'soon' ? <Badge tone="warn">opens {mediumDate(r.starts_on, 'en')}</Badge> : <Badge tone="ok">open</Badge>}
                     {r.status !== 'on_sale' ? <Badge tone="off">{r.coming ? 'coming soon' : r.status}</Badge> : null}
