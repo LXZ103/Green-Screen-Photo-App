@@ -1,14 +1,8 @@
 // The bridge between Node's own request and response and the standard ones the app speaks.
 // Used by the self-hosted server (server/node.ts) and by the Vercel function (server/vercel.ts).
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { SECURITY_HEADERS } from './headers'
 import { bad, HttpError } from './http'
-
-export const SECURITY_HEADERS: Record<string, string> = {
-  'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'same-origin',
-  'permissions-policy': 'camera=(self), microphone=(), geolocation=()',
-}
 
 /** the most one request may send; the app itself takes a little less */
 const MOST = 2_500_000
@@ -55,6 +49,8 @@ export async function toRequest(req: IncomingMessage, proxies: number): Promise<
 
 export async function sendResponse(res: ServerResponse, response: Response): Promise<void> {
   const cookies = response.headers.getSetCookie?.() ?? []
+  // whatever is answered, a link that sends somebody on above all: the next site never learns which address he or she came from
+  res.setHeader('referrer-policy', SECURITY_HEADERS['referrer-policy'])
   response.headers.forEach((v, k) => { if (k !== 'set-cookie') res.setHeader(k, v) })
   if (cookies.length) res.setHeader('set-cookie', cookies)
   res.statusCode = response.status

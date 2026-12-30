@@ -222,7 +222,7 @@ function Channels({ report, cur, pick }: { report: ChannelsReport; cur: string; 
           <tfoot><tr><td>every channel</td><Td>{count(g.total.orders)}</Td><Td>{count(g.total.tickets)}</Td><Td>{c(g.total.taken)}</Td><Td>{c(g.total.refunds)}</Td><Td>{c(g.total.net)}</Td></tr></tfoot>
         </table>
       </TableCard>
-      <p className="admin-ops-help">taken is what guests paid for orders made on these days; refunds are what went back on these days, whenever the order was made. orders given free of charge are counted, and bring no money. gift vouchers that were bought are left out here, as in sales by day.</p>
+      <p className="admin-ops-help">taken is what guests paid for orders made on these days; refunds are what went back on these days, whenever the order was made. orders given free of charge are counted, and bring no money. gift vouchers that were bought are left out here, as in sales by day. fever's sales are not in here. see <Link className="link" to="/admin/reports/sources">where sales came from</Link>.</p>
     </>
   )
 }

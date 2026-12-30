@@ -34,11 +34,45 @@ export const FIXTURE: SeedExhibition = {
 
 export const OWNER = { email: 'owner@example.test', password: 'a-long-test-password' }
 
-export interface World {
+/** the cookies of one browser: kept by name and path, sent only to addresses below that path, forgotten when their time is over */
+export interface Jar {
+  keep(headers: Headers): void
+  /** what a browser sends to this address; '' when it has nothing for it */
+  header(path: string): string
+  /** one cookie as it is kept, still encoded */
+  value(name: string): string | undefined
+  empty(): void
+}
+export function cookieJar(now: () => Date = () => new Date()): Jar {
+  let kept: { name: string; value: string; path: string; until: number }[] = []
+  const good = () => kept.filter(c => c.until > now().getTime())
+  const below = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith('/') ? folder : folder + '/')
+  return {
+    keep(headers) {
+      for (const line of headers.getSetCookie()) {
+        const [pair, ...says] = line.split(';').map(s => s.trim())
+        const about = (what: string) => says.find(s => s.toLowerCase().startsWith(what + '='))?.slice(what.length + 1)
+        const name = pair.slice(0, pair.indexOf('=')), path = about('path') ?? '/', seconds = about('max-age')
+        kept = kept.filter(c => c.name !== name || c.path !== path)
+        kept.push({ name, value: pair.slice(name.length + 1), path, until: seconds === undefined ? Infinity : now().getTime() + Number(seconds) * 1000 })
+      }
+    },
+    header: path => good().filter(c => below(path.split('?')[0], c.path)).map(c => `${c.name}=${c.value}`).join('; '),
+    value: name => good().find(c => c.name === name)?.value,
+    empty() { kept = [] },
+  }
+}
+
+export interface Visitor {
+  /** calls the API the way a browser would. Cookies are kept in the jar; a cookie header given here is sent instead of them */
+  api(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; data: any; headers: Headers }>
+  jar: Jar
+}
+export interface World extends Visitor {
   db: Db; app: App; orgId: string; runId: string; slug: string
   setNow(iso: string): void
-  /** calls the API the way a browser would; cookies from signing in are kept */
-  api(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; data: any; headers: Headers }>
+  /** somebody else, with a browser of their own */
+  visitor(ip?: string): Visitor
   signIn(): Promise<void>
   ids: { adult: string; child: string; family: string; day: string; flex: string; photo: string; guide: string }
 }
@@ -51,21 +85,27 @@ export async function makeWorld(fixture: SeedExhibition = FIXTURE): Promise<Worl
   const app = createApp(db, config, { now: () => now })
   const orgId = await app.ready()
   const runId = await seedOne(db, orgId, fixture, 0, now)
-  let cookie = ''
-  const api: World['api'] = async (method, path, body, headers = {}) => {
-    const res = await app.fetch(new Request('http://test' + path, {
-      method, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(cookie ? { cookie } : {}), ...headers },
-    }), { ip: '10.0.0.1' })
-    const set = res.headers.getSetCookie?.()[0]
-    if (set) cookie = set.split(';')[0]
-    const type = res.headers.get('content-type') || ''
-    return { status: res.status, data: type.includes('json') ? await res.json() : await res.arrayBuffer(), headers: res.headers }
+  const visitor = (ip = '10.0.0.1'): Visitor => {
+    const jar = cookieJar(() => now)
+    return {
+      jar,
+      api: async (method, path, body, headers = {}) => {
+        const cookie = jar.header(path)
+        const res = await app.fetch(new Request('http://test' + path, {
+          method, body: body === undefined ? undefined : JSON.stringify(body),
+          headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(cookie ? { cookie } : {}), ...headers },
+        }), { ip })
+        jar.keep(res.headers)
+        const type = res.headers.get('content-type') || ''
+        return { status: res.status, data: type.includes('json') ? await res.json() : await res.arrayBuffer(), headers: res.headers }
+      },
+    }
   }
+  const { api, jar } = visitor()
   const detail = (await api('GET', `/api/runs/test-show-testville`)).data
   const id = (code: string) => detail.tickets.find((t: any) => t.code === code)?.id ?? detail.addons.find((a: any) => a.code === code)?.id
   return {
-    db, app, orgId, runId, slug: 'test-show-testville', api,
+    db, app, orgId, runId, slug: 'test-show-testville', api, jar, visitor,
     setNow: iso => { now = new Date(iso) },
     signIn: async () => { const r = await api('POST', '/api/auth/login', OWNER); if (r.status !== 200) throw new Error('sign-in failed: ' + JSON.stringify(r.data)) },
     ids: { adult: id('adult'), child: id('child'), family: id('family'), day: id('day'), flex: id('flex'), photo: id('photo-1'), guide: id('guide') },

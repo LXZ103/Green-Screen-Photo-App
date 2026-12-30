@@ -11,7 +11,7 @@ import { Badge, Button, Failed, Field, Loading, Note, Segmented, Stepper, TextAr
 import type { StaffAreaProps } from '../types'
 import { Done } from './Done'
 import { Pay } from './Pay'
-import { Bar, DatePick, dayWords, en, moneyFor, plural, SlotGrid, Totals, useDay, useQuote, type Money } from './parts'
+import { Bar, DatePick, dayWords, en, leftOut, moneyFor, plural, SlotGrid, Totals, useDay, useQuote, type Money } from './parts'
 import './sell.css'
 
 // Selling in person: what, when and who on one screen, then the money, then the tickets.
@@ -177,7 +177,11 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
   })
 
   const changeMode = (m: Mode) => { setMode(m); setGone(null); if (m === 'voucher') setVouchers([]) }
-  const changeKind = (k: Access) => { setAccess(k); setQty({}); setGone(null); setTime(k === 'timed' ? firstFree() : null) }
+  const changeKind = (k: Access) => {
+    if (k === kind) return
+    setGone(leftOut(types.flatMap(t => (qty[t.id] ? [{ qty: qty[t.id]!, name: en(t.name) }] : []))))
+    setAccess(k); setQty({}); setTime(k === 'timed' ? firstFree() : null)
+  }
   const changeDate = (date: string) => { if (date === d.day.date && !stale) return; onDate(date); setTime(null); setGone(null) }
   const applyPromo = (e: FormEvent) => { e.preventDefault(); setPromo(promoText.trim()) }
 
@@ -239,6 +243,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
                 <h2 className="staff-bo-h">when</h2>
                 {kinds.length > 1 ? <Segmented value={kind} onChange={changeKind} label="kind of ticket" options={kinds.map(k => ({ value: k, label: KINDS[k] }))} /> : null}
               </div>
+              {kinds.length > 1 ? <p className="small muted">{kinds.map(k => `${KINDS[k]}: ${d.tickets.filter(t => t.access === k).map(t => en(t.name)).join(', ')}`).join(' · ')}</p> : null}
               {!kinds.length ? <p className="muted">no tickets are set up for this exhibition yet. a manager can add them in the back office.</p> : null}
               {kinds.length && kind !== 'open' && offDay ? <p className="small muted">{offDay}</p> : null}
               {kinds.length && kind !== 'open' ? <DatePick value={wanted ?? d.day.date} onChange={changeDate} today={d.run.today} dates={d.open_dates} min={d.run.starts_on} max={d.run.ends_on} /> : null}

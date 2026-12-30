@@ -43,10 +43,11 @@ export default function RunTickets({ run, onChanged }: { run: AdminRun; onChange
                     </div>
                   </td>
                   <td><div className="bo-two-line"><span>{ACCESS[t.access]}</span><small>admits {people(t.admits)}</small></div></td>
-                  <td className="right num bo-nowrap">
+                  <td className="right num">
                     <div className="bo-two-line">
-                      <span className="strong">{fmt(t.price)}</span>
-                      {t.weekend_price != null || t.peak_price != null ? <small>{[t.weekend_price != null ? `weekends ${fmt(t.weekend_price)}` : '', t.peak_price != null ? `peak ${fmt(t.peak_price)}` : ''].filter(Boolean).join(' · ')}</small> : null}
+                      <span className="strong bo-nowrap">{fmt(t.price)}</span>
+                      {t.weekend_price != null ? <small className="bo-nowrap">weekends {fmt(t.weekend_price)}</small> : null}
+                      {t.peak_price != null ? <small className="bo-nowrap">peak {fmt(t.peak_price)}</small> : null}
                     </div>
                   </td>
                   <td className="right num bo-wide-only">{t.sold}</td>

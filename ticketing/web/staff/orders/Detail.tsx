@@ -36,7 +36,7 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
     : v.access === 'open' || !v.visit_date ? 'any open day'
     : `${longDate(v.visit_date, 'en')} · ${v.visit_time ? clock(v.visit_time, 'en') : 'any time that day'}`
   const done = (next: StaffOrder, words: string) => { order.set(next); setSheet(null); say(words) }
-  const notes = (o.notes ?? '').split('\n').filter(Boolean).map(line => /^\[(.+?)\] (.*)$/.exec(line) ?? [line, '', line])
+  const notes = (o.notes ?? '').split('\n').filter(Boolean).map(line => /^\[(.+?) · (.+?)\] (.*)$/.exec(line) ?? [line, '', '', line])
 
   return (
     <div className="staff-bo staff-orders">
@@ -65,7 +65,7 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
             <dd>{v.run.name} · {v.run.venue.name}</dd>
             {when ? <><dt>visit</dt><dd><span className="strong">{when}</span>{o.moved ? <span className="muted"> · moved {o.moved === 1 ? 'once' : `${o.moved} times`}</span> : null}</dd></> : null}
             <dt>bought</dt>
-            <dd>{at(v.created_at, tz)} · {channelWords(v.channel)}{o.sold_by ? ` · ${o.sold_by}` : ''}</dd>
+            <dd>{at(v.created_at, tz)} · {channelWords(v.channel)}{o.sold_by ? <> · <span className="keep">{o.sold_by}</span></> : null}</dd>
           </dl>
           {v.practice_over ? <Note tone="warn">{onlyPractice(v.kind)}</Note> : null}
           <div className="staff-orders-actions">
@@ -140,8 +140,8 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
                   {o.payments.map(p => (
                     <li key={p.id}>
                       <div className="grow">
-                        <div className="strong">{p.kind === 'refund' ? 'refund' : 'paid'} · {wayWords(p.provider)}{p.status === 'failed' ? ' · did not go through' : ''}</div>
-                        <div className="small muted">{at(p.at, tz)}{p.by ? ` · ${p.by}` : ''}</div>
+                        <div className="strong">{p.status === 'failed' ? 'did not go through' : p.kind === 'refund' ? 'refund' : 'paid'} · {wayWords(p.provider)}</div>
+                        <div className="small muted">{at(p.at, tz)}{p.by ? <> · <span className="keep">{p.by}</span></> : null}</div>
                         {p.tendered !== null && p.change !== null ? <div className="small muted num">handed over {money(p.tendered)} · change {money(p.change)}</div> : null}
                         {p.reference ? <div className="small muted">{p.provider === 'comp' ? <span className="keep">“{p.reference}”</span> : <>{p.provider === 'voucher' ? 'voucher ' : 'reference '}<span className="mono">{p.reference}</span></>}</div> : null}
                         {p.reason ? <div className="small muted keep">“{p.reason}”</div> : null}
@@ -157,7 +157,7 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
               <section className="card pad stack">
                 <h2 className="staff-bo-h">notes</h2>
                 <ul className="staff-orders-rows">
-                  {notes.map((n, i) => <li key={i}><div className="grow"><div className="keep">{n[2]}</div>{n[1] ? <div className="small muted">{n[1]}</div> : null}</div></li>)}
+                  {notes.map((n, i) => <li key={i}><div className="grow"><div className="keep">{n[3]}</div>{n[1] ? <div className="small muted">{n[1]} · <span className="keep">{n[2]}</span></div> : null}</div></li>)}
                 </ul>
               </section>
             ) : null}
@@ -182,7 +182,7 @@ export function Detail({ me, run, id, onBack }: { me: Me; run: StaffRun; id: str
               <section className="card pad stack">
                 <h2 className="staff-bo-h">what happened</h2>
                 <ul className="staff-orders-rows">
-                  {o.audit.map(a => <li key={a.id}><div className="grow"><div><ToastText text={happened(a, money)} /></div><div className="small muted">{at(a.at, tz)} · {a.actor}</div></div></li>)}
+                  {o.audit.map(a => <li key={a.id}><div className="grow"><div><ToastText text={happened(a, money)} /></div><div className="small muted">{at(a.at, tz)} · <span className="keep">{a.actor}</span></div></div></li>)}
                 </ul>
               </section>
             ) : null}
@@ -213,7 +213,7 @@ function happened(a: AuditEntry, money: Money): string {
     case 'order.comped': return `made free of charge${str(d.reason) ? ` · “${str(d.reason)}”` : ''}`
     case 'order.moved': return `moved from ${visit(d.from)} to ${visit(d.to)}`
     case 'order.refunded': return `refunded ${typeof d.amount === 'number' ? money(d.amount) : ''}${typeof d.tickets === 'number' && d.tickets > 0 ? ` · ${d.tickets} ${d.tickets === 1 ? 'ticket' : 'tickets'} cancelled` : ''}${str(d.reason) ? ` · “${str(d.reason)}”` : ''}`
-    case 'order.resent': return `sent again${str(d.to) ? ` to ${str(d.to)}` : ''}${d.corrected === true ? ' · address corrected' : ''}`
+    case 'order.resent': return `sent again${d.address_corrected === true || d.corrected === true ? ' · address corrected' : ''}`   // ("corrected" is how the box office wrote it before)
     case 'order.note_added': return 'note added'
     default: return a.action.replace(/^order\./, '').replace(/[._]/g, ' ')
   }

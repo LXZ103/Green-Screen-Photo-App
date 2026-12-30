@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import type { Access, L, Pricing, PublicConfig, RunCard } from '../../shared/api'
 import { hasKey, type Key } from '../../shared/i18n/index'
 import { ApiFailure } from '../lib/api'
@@ -8,8 +8,24 @@ import { Icon, Loading as Circle, type IconName } from '../ui/kit'
 
 // Pieces the store's pages share.
 
-export const StoreConfig = createContext<PublicConfig>({ org: '', practice: true, mail: false, hold_minutes: 10 })
+const NO_TEXT = { en: { id: '', text: '' }, es: { id: '', text: '' } }
+/** the store's settings before the server has answered: nothing is asked, and nothing offered */
+export const NO_CONFIG: PublicConfig = {
+  org: '', practice: true, mail: false, hold_minutes: 10,
+  company: { name: '', postal_address: '', support_email: '', privacy_url: '' }, news: null, waiting: null,
+  privacy: { answer: null, signal: false, ask: 'no', stats: false, ads: [], until_no: [], kept: false, words: NO_TEXT, choices: NO_TEXT },
+}
+export const StoreConfig = createContext<PublicConfig>(NO_CONFIG)
 export const useConfig = (): PublicConfig => useContext(StoreConfig)
+/** the shell fills this. here: the server has answered, or could not be reached. reload: asks it again */
+export const ConfigState = createContext<{ here: boolean; reload: () => void }>({ here: true, reload: () => {} })
+/** loads the settings again, for a page on which the guest has just changed what they say */
+export const useReloadConfig = (): (() => void) => useContext(ConfigState).reload
+/** what a page says in place of "an email was sent" or "will come" on a site that sends none. null: they do go out, or the settings are not here and nobody knows yet */
+export function useNoMail(): string | null {
+  const config = useConfig(), { t } = useI18n()
+  return config.mail || config === NO_CONFIG ? null : t(config.practice ? 'mail.practice' : 'mail.none')
+}
 
 /** the browser tab's name for a page */
 export function useTitle(title: string | undefined): void {
@@ -59,7 +75,7 @@ export function Picture({ src, tall, alt = '', className, eager }: { src: string
 }
 
 /** kinds of trouble the page puts into its own words in English too: the ones it finds itself, and the ones where the server's sentence does not say what the guest can do now */
-const OWN_WORDS = new Set(['offline', 'timeout', 'server', 'error', 'promo_over', 'too_old', 'no_payments', 'not_on_sale', 'no_vouchers', 'held_limit', 'mail_limit', 'unknown_ticket', 'unknown_addon', 'unknown_programme', 'cannot_move', 'bad_text', 'too_big'])
+const OWN_WORDS = new Set(['offline', 'timeout', 'server', 'error', 'promo_over', 'too_old', 'no_payments', 'not_on_sale', 'no_vouchers', 'held_limit', 'mail_limit', 'unknown_ticket', 'unknown_addon', 'unknown_programme', 'cannot_move', 'bad_text', 'too_big', 'heard_closed', 'words_old'])
 /** what went wrong, in the guest's language. The server writes plain English; Spanish comes from our own words for each kind of problem, or from `otherwise` for a kind we have no words for. */
 export function useErrorText(): (e: ApiFailure | Error | null | undefined, otherwise?: Key) => string {
   const { t, locale } = useI18n()
@@ -85,6 +101,18 @@ export const showProblem = (): void => {
 export const focusFirstProblem = (): void => { requestAnimationFrame(showProblem) }
 /** the same for what the server refused */
 export const useProblem = (error: unknown): void => useEffect(() => { if (error) showProblem() }, [error])
+
+const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
+/** the keys of a group of radio buttons: the arrows choose the next one or the one before, and go round at the ends. The Tab key stops only at the one that is chosen */
+export function moveInGroup(e: KeyboardEvent<HTMLElement>): void {
+  if (!STEP[e.key] || e.altKey || e.ctrlKey || e.metaKey) return
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')], at = all.indexOf(document.activeElement as HTMLElement)
+  if (at < 0) return
+  e.preventDefault()
+  const next = all[(at + STEP[e.key] + all.length) % all.length]
+  next.focus()
+  next.click()
+}
 
 export const isEmail = (s: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim())
 

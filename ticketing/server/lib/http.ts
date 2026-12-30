@@ -76,7 +76,22 @@ export function json(data: unknown, status = 200, headers?: Headers): Response {
   return new Response(JSON.stringify(data), { status, headers: h })
 }
 
+/** a list to save as a file */
+export const csvAnswer = (file: { filename: string; text: string }): Response => new Response(file.text, {
+  headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${file.filename}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+})
+
 export const errorResponse = (e: HttpError, headers?: Headers) => json({ error: { code: e.code, message: e.message, ...(e.fields ? { fields: e.fields } : {}) } }, e.status, headers)
+
+/**
+ * An error the way a log may have it: what broke, and where. Not what was being written at that moment, which the built-in database hands back with
+ * its errors: guests' names, addresses and personal links would stay in the log
+ */
+export const forLog = (e: unknown): string => {
+  if (!(e instanceof Error)) return String(e)
+  const { code, cause } = e as { code?: unknown; cause?: unknown }
+  return [e.stack ?? e.message, code && `(${String(code)})`, cause && `because of ${forLog(cause)}`].filter(Boolean).join(' ')
+}
 
 /** in no text anybody typed: a NUL, which the database takes nowhere, and half of an emoji, which is left when a longer text is cut off in the middle of one */
 const NO_TEXT = /[\0\p{Cs}]/u
@@ -121,8 +136,9 @@ export function parseCookies(header: string | null): Record<string, string> {
   return out
 }
 
-export function cookie(name: string, value: string, opts: { maxAgeSec: number; secure: boolean }): string {
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${opts.maxAgeSec}${opts.secure ? '; Secure' : ''}`
+/** path: which addresses the browser sends it to; all of them when left out */
+export function cookie(name: string, value: string, opts: { maxAgeSec: number; secure: boolean; path?: string }): string {
+  return `${name}=${encodeURIComponent(value)}; Path=${opts.path ?? '/'}; HttpOnly; SameSite=Lax; Max-Age=${opts.maxAgeSec}${opts.secure ? '; Secure' : ''}`
 }
 
 /** small helpers for the shapes routes check */

@@ -1,8 +1,8 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { AdminEmailList } from '../../../shared/api-admin'
-import { clock, longDate, mediumDate, moment, shortDate } from '../../../shared/format'
+import { clockOnScreen, longDate, mediumDate, moment, shortDate } from '../../../shared/format'
 import { formatMoney, parseMoney, plainMoney } from '../../../shared/money'
-import { api, qs, type ApiFailure } from '../../lib/api'
+import { api, type ApiFailure } from '../../lib/api'
 import { mailWords } from '../../lib/mail'
 import { Link } from '../../lib/router'
 import { Failed, Field, Icon, Loading, TextInput, type IconName } from '../../ui/kit'
@@ -20,7 +20,7 @@ export const day = (date: string): string => shortDate(date, 'en')
 export const dayLong = (date: string): string => longDate(date, 'en')
 /** "15 Jan 2027" */
 export const dayYear = (date: string): string => mediumDate(date, 'en')
-export const time = (t: string): string => clock(t, 'en')
+export const time = (t: string): string => clockOnScreen(t, 'en')
 const hereZone: string = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } })()
 /** an exact moment, on the reader's own clock: "15 Jan 2027, 14:30" */
 export const atHere = (iso: string): string => moment(iso, hereZone, 'en')
@@ -29,7 +29,7 @@ export const atHereShort = (iso: string): string => { const all = atHere(iso), y
 /** what became of the email just written to somebody: an answer about a group or a voucher does not say, the list of emails does */
 export async function mailed(to: string): Promise<string> {
   try {
-    const { rows } = await api.get<AdminEmailList>(`/api/admin/emails${qs({ to })}`)   // the newest comes first
+    const { rows } = await api.post<AdminEmailList>('/api/admin/emails/find', { to })   // the newest comes first
     const m = rows.find(r => r.to_email.toLowerCase() === to.toLowerCase())!
     return m.status === 'sent' ? `emailed to ${to}` : `email to ${to}: ${mailWords(m, true, hereZone)}`
   } catch { return 'look under emails whether it was sent' }
@@ -144,13 +144,6 @@ export function Cash({ value, currency, country }: { value: number; currency: st
 export const Amount = ({ value, currency, country }: { value: number; currency: string; country?: string | null }) =>
   value ? <Cash value={value} currency={currency} country={country} /> : <span className="admin-ops-zero">–</span>
 export const Num = ({ value }: { value: number }) => (value ? <>{count(value)}</> : <span className="admin-ops-zero">–</span>)
-
-export const SearchBox = ({ value, onChange, label, placeholder }: { value: string; onChange: (v: string) => void; label: string; placeholder?: string }) => (
-  <div className="admin-ops-search">
-    <Icon name="search" size={18} />
-    <TextInput type="search" aria-label={label} placeholder={placeholder ?? label} value={value} onChange={e => onChange(e.target.value)} />
-  </div>
-)
 
 /** a link that looks like a button: for downloads and for going to another view */
 export function LinkButton({ to, href, download, variant = 'quiet', size, icon, children }: { to?: string; href?: string; download?: boolean; variant?: 'quiet' | 'primary' | 'ghost'; size?: 'small'; icon?: IconName; children: ReactNode }) {

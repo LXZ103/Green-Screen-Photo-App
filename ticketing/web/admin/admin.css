@@ -33,7 +33,7 @@
 /* a form laid out in two columns on wide screens; .full spans both */
 .admin-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .admin-form .full { grid-column: 1 / -1; }
-@media (max-width: 700px) { .admin-form { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .admin-form { grid-template-columns: minmax(0, 1fr); } }
 .admin-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 /* big numbers at the top of a page */
 .admin-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }

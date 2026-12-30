@@ -66,7 +66,7 @@ const targetOf = (t: ScanTicket): UndoTarget => ({ ticket_id: t.id, what: whatOf
 const detailsOf = (t: ScanTicket, today: string): Detail[] => [
   { kind: 'ticket', text: whatOf(t) },
   { kind: 'when', text: whenFor(t, today) },
-  ...(t.order_number ? [{ kind: 'order' as const, text: t.order_number }] : t.partner ? [{ kind: 'text' as const, text: t.partner }] : []),
+  ...(t.order_number ? [{ kind: 'order' as const, text: t.order_number }] : t.partner ? [{ kind: 'name' as const, text: t.partner }] : []),
   ...(t.holder_name ? [{ kind: 'name' as const, text: t.holder_name }] : []),
 ]
 
@@ -256,6 +256,7 @@ export default function Door({ me, run, onExit }: StaffAreaProps) {
     return {
       ...base, tone: TONE[r.result], reason: r.reason, headline: r.result === 'ok' ? r.message : HEADLINE[r.reason],
       sentence: r.result === 'ok' ? null : (r.reason === 'already_used' && t ? usedLine(t, run.timezone, today, serverNow()) : null) ?? sentenceOf(r),
+      by: r.reason === 'already_used' ? t?.used_by : null,
       details: t ? base.details : [{ kind: 'code', text: o.code.slice(0, 24) }],
     }
   }

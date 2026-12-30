@@ -7,8 +7,8 @@ import { isAdmission, logWords, type Source, type Tone } from './words'
 
 // The pieces the door screen is made of. They only show what they are given; index.tsx decides.
 
-/** one line under an answer: the ticket, when it is for, the order, the name, a code as it was read, or plain words */
-export interface Detail { kind: 'ticket' | 'when' | 'order' | 'name' | 'code' | 'text'; text: string }
+/** one line under an answer: the ticket, when it is for, the order, the name of the guest or of the partner who sold it, or a code as it was read */
+export interface Detail { kind: 'ticket' | 'when' | 'order' | 'name' | 'code'; text: string }
 /** a scan that can be taken back, and the words to say which one */
 export interface UndoTarget { ticket_id: string; what: string; order_number: string | null }
 /** an answer on the screen */
@@ -20,6 +20,8 @@ export interface Shown {
   reason: string
   headline: string
   sentence: string | null
+  /** who let a used ticket in, said after the sentence */
+  by?: string | null
   details: Detail[]
   note: string | null
   source: Source
@@ -97,12 +99,12 @@ export function Answer({ shown, busy, onClose, onUndo }: { shown: Shown; busy: b
       <div className="staff-door-answer-main">
         <Mark tone={shown.tone} />
         <h2 className="staff-door-headline">{shown.headline}</h2>
-        {shown.sentence ? <p className="staff-door-sentence"><ToastText text={shown.sentence} /></p> : null}
+        {shown.sentence ? <p className="staff-door-sentence"><ToastText text={shown.sentence} />{shown.by ? <>&nbsp;· by <span className="keep">{shown.by}</span></> : null}</p> : null}
         {shown.details.length ? (
           <ul className="staff-door-details">
             {shown.details.map((d, i) => (
               <li key={i} className={d.kind}>
-                {d.kind === 'order' ? <>order <span className="mono keep">{d.text}</span></> : d.kind === 'code' ? <span className="mono keep">{d.text}</span> : d.text}
+                {d.kind === 'order' ? <>order <span className="mono keep">{d.text}</span></> : d.kind === 'code' ? <span className="mono keep">{d.text}</span> : d.kind === 'name' ? <span className="keep">{d.text}</span> : d.text}
               </li>
             ))}
           </ul>
@@ -203,7 +205,7 @@ function Recent({ scans, board, myName, manager, onUndo }: { scans: DoorScan[]; 
                 {what ? <span className="long">{what}</span> : null}
                 {s.order_number ? <span className="mono keep">{s.order_number}</span> : null}
                 {s.code ? <span className="mono keep long">{s.code}</span> : null}
-                {s.staff && s.staff !== myName ? <span>{s.staff}</span> : null}
+                {s.staff && s.staff !== myName ? <span className="keep">{s.staff}</span> : null}
               </span>
             </span>
             {canUndo ? <Button size="small" icon="undo" aria-label="undo this scan" onClick={() => onUndo({ ticket_id: s.ticket_id!, what: what || 'this ticket', order_number: s.order_number })} /> : null}

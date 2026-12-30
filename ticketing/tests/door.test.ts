@@ -3,6 +3,7 @@ import type { DoorBoard, DoorFind } from '../shared/api-door'
 import { sql } from '../server/db/index'
 import { seedOne } from '../server/db/seed/index'
 import { createStaff } from '../server/domain/auth'
+import { saveFeverOrders } from '../server/domain/fever'
 import { refundOrder } from '../server/domain/orders'
 import type { Role } from '../server/lib/http'
 import { newId } from '../server/lib/ids'
@@ -391,6 +392,65 @@ describe('undoing a scan', () => {
   })
 })
 
+describe('a ticket that fever sold', () => {
+  beforeEach(() => w.signIn())
+
+  /** what fever told us today at 09:00: a ticket for each of these, with its code */
+  const told = (tickets: { code: string; state?: 'valid' | 'used' | 'cancelled' | 'moved'; date?: string | null; time?: string | null }[], orgId = w.orgId, ref = '7001', at = '2027-03-10T09:00:00Z') => saveFeverOrders(w.db, orgId, [{
+    ref, parent_ref: null, show: { ref: '880001', name: 'Northlight: The Voyage', city: null, timezone: null }, sold_at: '2027-03-01T12:00:00.000Z', currency: 'USD', paid: 3200, paid_back: [], source: null, medium: null, campaign: null, content: null, term: null, site: null,
+    channel: null, own_shop: false, promo: null, news: null, changed_at: null,
+    tickets: tickets.map((t, i) => ({ ref: String(i + 1), name: 'Adult', kind: 'ticket' as const, free: false, qty: 1, price: 3200, discount: 0, fee: 0, visit_date: t.date === undefined ? TODAY : t.date, visit_time: t.time === undefined ? '14:00' : t.time, state: t.state ?? 'valid', door_code: t.code })),
+  }], { via: 'feed' }, new Date(at))
+  const answer = async (code: string) => (await scan(w.api, w, code)).data
+
+  it('is not let in, and staff read what to say', async () => {
+    await told([{ code: 'NLX7Q2M4AA' }, { code: 'NLX7Q2M4AB', time: null }, { code: 'NLX7Q2M4AC', date: null, time: null }, { code: 'NLX7Q2M4AD', state: 'used' }])
+    expect(await answer('NLX7Q2M4AA')).toEqual({ result: 'reject', reason: 'fever', message: 'for northlight: the voyage, wed 10 mar at 2 pm. fever\'s own scanner checks it.', ticket: null })
+    expect([(await answer('NLX7Q2M4AB')).message, (await answer('NLX7Q2M4AC')).message]).toEqual(['for northlight: the voyage, wed 10 mar. fever\'s own scanner checks it.', 'for northlight: the voyage. fever\'s own scanner checks it.'])
+    // whether it was scanned at fever's door is fever's to say: what we know of it is older
+    expect((await answer('NLX7Q2M4AD')).message).toBe('for northlight: the voyage, wed 10 mar at 2 pm. fever\'s own scanner checks it.')
+    // sending it again with "let in anyway" changes nothing
+    expect((await scan(w.api, w, 'NLX7Q2M4AA', { confirm: true })).data).toMatchObject({ result: 'reject', reason: 'fever' })
+    expect((await board(w)).total).toEqual({ booked: 0, inside: 0 })
+    // the code of another ticket of theirs, which we have never heard of, is still nobody's
+    expect(await answer('NLX7Q2M4ZZ')).toMatchObject({ reason: 'not_found', message: 'this is not one of our tickets' })
+  })
+
+  it('is known however it is read: in a link, in small letters, with spaces', async () => {
+    await told([{ code: 'nlx7 q2m4 aa' }])
+    for (const text of ['NLX7Q2M4AA', 'https://example.com/tickets/nlx7q2m4aa?x=1', ' NLX7 Q2M4 AA '] ) expect((await answer(text)).reason, text).toBe('fever')
+  })
+
+  it('that was cancelled or changed is said to be, with when fever told us', async () => {
+    await told([{ code: 'NLX7Q2M4AA', state: 'cancelled' }, { code: 'NLX7Q2M4AB', state: 'moved' }], w.orgId, '7001', '2027-03-10T07:10:00Z')
+    expect((await answer('NLX7Q2M4AA')).message).toBe('for northlight: the voyage, wed 10 mar at 2 pm. fever\'s own scanner checks it. fever told us today at 7:10 am that it was cancelled.')
+    expect((await answer('NLX7Q2M4AB')).message).toContain('fever told us today at 7:10 am that it was changed for another one.')
+    w.setNow('2027-03-12T09:00:00Z')
+    expect((await answer('NLX7Q2M4AA')).message).toContain('fever told us on wed 10 mar at 7:10 am that it was cancelled.')
+    // the same code on an order that took its place is a good one
+    await told([{ code: 'NLX7Q2M4AB' }], w.orgId, '7002')
+    expect((await answer('NLX7Q2M4AB')).message).toBe('for northlight: the voyage, wed 10 mar at 2 pm. fever\'s own scanner checks it.')
+  })
+
+  it('stands in the door\'s log with the end of its code only, because the whole of it opens fever\'s door', async () => {
+    await told([{ code: 'NLX7Q2M4AA' }, { code: 'SHORT' }])
+    await answer('NLX7Q2M4AA'); await answer('SHORT')
+    expect((await board(w)).scans.map(s => [s.code, s.result, s.ticket_id])).toEqual([['fever …', 'fever', null], ['fever …M4AA', 'fever', null]])
+    expect(JSON.stringify(await w.db.query(sql`select * from checkins`))).not.toContain('NLX7')
+  })
+
+  it('never stands in the way of a ticket or an order of ours, and is none of another company\'s business', async () => {
+    const order = await timed(w, TODAY, '11:00', adult(w)), { code } = order.tickets[0]
+    await told([{ code }, { code: order.token }])
+    w.setNow('2027-03-10T11:00:00Z')
+    expect((await answer(order.token)).reason).toBe('order_code')
+    expect((await answer(code)).result).toBe('ok')
+    await w.db.run(sql`insert into orgs (id, slug, name) values ('org_other', 'other-company', 'Other Company')`)
+    await told([{ code: 'NLX7Q2M4AA' }], 'org_other')
+    expect((await answer('NLX7Q2M4AA')).reason).toBe('not_found')
+  })
+})
+
 describe('who may use the door', () => {
   it('turns away anyone who is not signed in', async () => {
     const order = await timed(w, TODAY, '11:00', adult(w))
@@ -459,7 +519,7 @@ describe('the board', () => {
     expect(b.day).toEqual({ booked: 3, inside: 1 })
     expect(b.open).toEqual({ inside: 1 })
     expect(b.other).toEqual({ inside: 0 })
-    expect(b.total).toEqual({ booked: 10, inside: 7 })
+    expect(b.total).toEqual({ booked: 11, inside: 7 })   // the guest with an open ticket was booked for no day, and counts from the moment they come in
     expect(b.clock).toBe('11:20')
     expect(b.current).toEqual({ time: '11:00', state: 'now' })
 
@@ -470,11 +530,11 @@ describe('the board', () => {
     expect(b.scans[0].ticket_status).toBe('void')
     for (const s of b.scans) { expect(s.at).toMatch(/^\d{4}-\d{2}-\d{2}T/); expect(s.time).toMatch(/^\d{2}:\d{2}$/) }
 
-    // let in on a ticket for tomorrow: in the building today, not booked today
+    // let in on a ticket for tomorrow: in the building today, and so among today's guests
     expect((await scan(w.api, w, tomorrow.tickets[0].code, { confirm: true })).data.result).toBe('ok')
     b = await board(w)
     expect(b.other).toEqual({ inside: 1 })
-    expect(b.total).toEqual({ booked: 10, inside: 8 })
+    expect(b.total).toEqual({ booked: 12, inside: 8 })
     const next = await board(w, `&date=${TOMORROW}`)
     expect(next).toMatchObject({ date: TOMORROW, today: TODAY, current: null, total: { booked: 1, inside: 0 }, day: { booked: 0, inside: 0 } })
     expect(next.slots.find(s => s.time === '11:00')).toEqual({ time: '11:00', booked: 1, inside: 1 })
@@ -483,8 +543,23 @@ describe('the board', () => {
     expect((await w.api('POST', '/api/door/undo', { ticket_id: await ticketId(w, familyTicket.code) })).status).toBe(200)
     b = await board(w)
     expect(b.slots.find(s => s.time === '11:00')).toEqual({ time: '11:00', booked: 5, inside: 0 })
-    expect(b.total).toEqual({ booked: 10, inside: 4 })
+    expect(b.total).toEqual({ booked: 12, inside: 4 })
     expect(b.scans[0]).toMatchObject({ result: 'undone', ticket_status: 'valid', admits: 4 })
+  })
+
+  it('never has more people in than booked, however they were let in, and forgets them when their scan is undone', async () => {
+    const flex = await buy(w, { access: 'open', tickets: [{ id: w.ids.flex, qty: 2 }] })
+    const tomorrow = await timed(w, TOMORROW, '11:00', [{ id: w.ids.family, qty: 1 }])
+    w.setNow('2027-03-10T11:20:00Z')
+    const total = async () => (await board(w)).total
+    const undo = async (code: string) => expect((await w.api('POST', '/api/door/undo', { ticket_id: await ticketId(w, code) })).status).toBe(200)
+    expect(await total()).toEqual({ booked: 0, inside: 0 })
+    for (const t of [...flex.tickets, ...tomorrow.tickets]) expect((await scan(w.api, w, t.code, { confirm: true })).data.result).toBe('ok')
+    expect(await total()).toEqual({ booked: 6, inside: 6 })
+    await undo(tomorrow.tickets[0].code)
+    expect(await total()).toEqual({ booked: 2, inside: 2 })
+    await undo(flex.tickets[0].code)
+    expect(await total()).toEqual({ booked: 1, inside: 1 })
   })
 
   it('knows which entry time is going on', async () => {
@@ -515,6 +590,17 @@ describe('the board', () => {
     const theirs: DoorBoard = (await w.api('GET', `/api/door/board?run_id=${other.runId}`)).data
     expect(theirs.total).toEqual({ booked: 1, inside: 1 })
     expect(theirs.scans.map(s => s.result)).toEqual(['admitted'])
+  })
+
+  it('keeps the order of scans that fall into one moment: the built-in database counts in milliseconds only', async () => {
+    const { code } = (await timed(w, TOMORROW, '11:00', adult(w))).tickets[0]
+    await w.db.run(sql`alter table checkins alter column at set default '2027-03-10T09:00:00Z'`)
+    for (const other of ['AAA', 'BBB', 'CCC', 'DDD']) await scan(w.api, w, other)
+    await scan(w.api, w, code)
+    await scan(w.api, w, code, { confirm: true })
+    expect((await board(w)).scans.map(s => s.code ?? s.result)).toEqual(['admitted_wrong_day', 'wrong_day', 'DDD', 'CCC', 'BBB', 'AAA'])
+    // and the decision to let that guest in is written down, for which the last scan is looked up
+    expect(await w.db.query(sql`select id from audit_log where action = 'ticket.admitted_anyway'`)).toHaveLength(1)
   })
 
   it('asks for a run that exists and a real date', async () => {

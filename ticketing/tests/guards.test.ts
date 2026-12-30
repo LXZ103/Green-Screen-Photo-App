@@ -36,6 +36,7 @@ describe('every address says who may call it', () => {
     const open = ROUTES.filter(r => r.access === 'public').map(r => `${r.method} ${r.path}`).sort()
     expect(open).toEqual([
       'GET /api/config',
+      'GET /api/news/:token',
       'GET /api/orders/:token',
       'GET /api/orders/:token/calendar.ics',
       'GET /api/runs',
@@ -44,19 +45,58 @@ describe('every address says who may call it', () => {
       'GET /api/runs/:slug/day',
       'GET /api/tickets/:code',
       'GET /api/tickets/:code/qr.png',
+      'GET /api/trackers',
+      'GET /go/:code',
+      'GET /go/:code/fever',
       'POST /api/auth/login',
       'POST /api/auth/logout',
       'POST /api/find',
+      'POST /api/from',
       'POST /api/groups',
+      'POST /api/news/:token',
       'POST /api/orders',
       'POST /api/orders/:token/cancel',
+      'POST /api/orders/:token/heard',
       'POST /api/orders/:token/move',
       'POST /api/orders/:token/pay',
       'POST /api/orders/:token/resend',
+      'POST /api/orders/:token/told',
+      'POST /api/privacy',
       'POST /api/quote',
       'POST /api/voucher-orders',
       'POST /api/vouchers/check',
+      'POST /api/waiting',
     ])
+  })
+
+  it('and whatever marketing opened to guests has a limit on tries, all but the named links', async () => {
+    const marketing = ['/go/:code', '/go/:code/fever', '/api/from', '/api/privacy', '/api/trackers', '/api/waiting', '/api/news/:token', '/api/orders/:token/told', '/api/orders/:token/heard']
+    const without = ROUTES.filter(r => marketing.includes(r.path) && !r.limit).map(r => r.path)
+    // a whole station or phone network can stand behind one internet address: a guest who met a limit there would read a line of raw text instead of the exhibition
+    expect(without).toEqual(['/go/:code', '/go/:code/fever'])
+    const seen = new Set<number>()
+    for (let i = 0; i < 310; i++) seen.add((await w.app.fetch(new Request('http://test/go/K7QM2X'), { ip: '10.9.9.8' })).status)
+    expect([...seen]).toEqual([302])
+  })
+
+  it('and a crowd behind one internet address stays under it: nobody\'s visit is lost, everybody can answer, and a full venue can sell', async () => {
+    // what is done now and then lets 25 families through in ten minutes, like every limit for guests
+    for (const r of ROUTES.filter(r => r.limit && ['/api/waiting', '/api/news/:token', '/api/orders/:token/told'].includes(r.path))) expect(r.limit!.max * 600 / r.limit!.windowSec, `${r.method} ${r.path}`).toBeGreaterThanOrEqual(25)
+    const ask = async (path: string, body?: object) => (await w.app.fetch(new Request('http://test' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}), { ip: '10.9.9.7' }))
+    const words = (await (await ask('/api/config')).json() as any).privacy.words.en.id, seen = new Set<string>()
+    const all: [string, object?][] = [['/api/from', { query: 'utm_source=poster', site: null }], ['/api/privacy', { link: false, stats: false, ads: false, words }], ['/api/trackers'], ['/api/orders/x/heard', { heard: 'poster' }]]
+    for (let i = 0; i < 310; i++) for (const [path, body] of all) seen.add(`${path} ${(await ask(path, body)).status}`)
+    expect([...seen].filter(s => s.endsWith(' 429'))).toEqual([])
+    expect([...seen]).toEqual(expect.arrayContaining(['/api/from 200', '/api/privacy 200']))
+  })
+
+  it('and about marketing managers decide, but the company\'s own data and the ad trackers belong to the owner', () => {
+    const marketing = ROUTES.filter(r => r.path.startsWith('/api/admin/marketing/'))
+    expect(marketing.length).toBeGreaterThan(1)
+    for (const r of marketing) {
+      const owners = r.method !== 'GET' && /^\/api\/admin\/marketing\/(company|trackers)(\/|$)/.test(r.path)
+      expect(r.access, `${r.method} ${r.path}`).toBe(owners ? 'owner' : 'manager')
+    }
   })
 
   it('keeps each part of the API under its own address', () => {

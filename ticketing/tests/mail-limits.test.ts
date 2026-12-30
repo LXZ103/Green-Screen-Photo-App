@@ -11,7 +11,7 @@ import { FIXTURE, makeWorld, OWNER, type World } from './helpers'
 const SOMEONE = 'someone@example.com', A_DAY = 10
 /** the same world twice: one that really sends emails and one that only keeps them (w.app). sent: to whom an email has left */
 let w: World, app: Pick<App, 'fetch'>, sent: string[]
-const sending = (practice = true) => createApp(w.db, { ...loadConfig({}), practice, email: { provider: 'resend', from: 'tickets@example.com', resendKey: 'none' }, seedExamples: false, ownerEmail: OWNER.email, ownerPassword: OWNER.password }, { now: () => new Date('2027-03-10T09:00:00Z') })
+const sending = (practice = true) => createApp(w.db, { ...loadConfig({}), practice, email: { provider: 'resend', from: 'tickets@example.com', resendKey: 'none', bulkADay: 60 }, seedExamples: false, ownerEmail: OWNER.email, ownerPassword: OWNER.password }, { now: () => new Date('2027-03-10T09:00:00Z') })
 beforeEach(async () => {
   sent = []
   // the sending service: nothing leaves this computer
@@ -124,6 +124,15 @@ describe('emails to one address', () => {
     expect((await move(token, '14:00')).data.visit_time).toBe('14:00')
     expect(sent).toHaveLength(A_DAY)
     expect((await w.api('POST', `/api/staff/orders/${id}/resend`, {})).status).toBe(200)
+  })
+})
+
+describe('emails to one address, once they are counted', () => {
+  it('leave that address nowhere in the counters, not even of somebody who only asked for tickets', async () => {
+    await bought(); await find('nobody@example.com'); await group()
+    const keys = (await w.db.query<{ key: string }>(sql`select key from rate_limits`)).map(r => r.key)
+    for (const name of ['find-to:', 'mail-find:', 'mail-free:', 'mail-group:']) expect(keys.some(k => k.startsWith(name)), name).toBe(true)
+    expect(keys.filter(k => k.includes('@'))).toEqual([])
   })
 })
 

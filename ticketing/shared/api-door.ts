@@ -46,7 +46,7 @@ export interface DoorBoard {
   open: { inside: number } | null
   /** people let in this day on a ticket for another day, because staff said so */
   other: { inside: number }
-  /** booked = everyone with a ticket for this date · inside = everyone let in on this date, whatever their ticket */
+  /** inside = everyone let in on this date, whatever their ticket · booked = everyone with a ticket for this date, and whoever came in on an open one or one for another day */
   total: DoorCount
   /** the entry time going on now; before the first one, the next; after the last one, the last. null on other days. */
   current: { time: string; state: 'now' | 'next' | 'last' } | null

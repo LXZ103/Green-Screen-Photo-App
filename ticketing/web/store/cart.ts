@@ -5,8 +5,8 @@ import { api, ApiFailure, qs } from '../lib/api'
 // that order waits to be paid. A basket is let go when its order is paid or cancelled by the guest, never just because it was ordered.
 // The same goes for a gift voucher that is being filled in.
 
-export interface Cart { qty: Record<string, number>; addons: Record<string, number>; promo: string; name: string; email: string; phone: string; marketing: boolean }
-export const EMPTY: Cart = { qty: {}, addons: {}, promo: '', name: '', email: '', phone: '', marketing: false }
+export interface Cart { qty: Record<string, number>; addons: Record<string, number>; promo: string; name: string; email: string; phone: string; /** the news box is ticked */ news: boolean }
+export const EMPTY: Cart = { qty: {}, addons: {}, promo: '', name: '', email: '', phone: '', news: false }
 
 const read = (key: string): string | null => { try { return sessionStorage.getItem(key) } catch { return null } }
 /** null takes it away */

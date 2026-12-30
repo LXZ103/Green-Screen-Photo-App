@@ -10,7 +10,8 @@ import { buyer, makeWorld, type World } from './helpers'
 // What only a browser can show (where the focus goes, sizes, printing) is not here.
 
 const given = vi.hoisted(() => {
-  Object.assign(globalThis, { window: { addEventListener() {} } })   // the router starts to listen to the back button as soon as it is loaded
+  // as soon as they are loaded, the router starts to listen to the back button, and the store looks at the address and at how it was reached
+  Object.assign(globalThis, { window: { addEventListener() {} }, location: { pathname: '/', search: '', hash: '', host: 'test', origin: 'http://test' }, document: { referrer: '' } })
   return { query: '', data: undefined as unknown, refused: null as unknown }
 })
 vi.mock('../web/lib/router', async original => ({ ...(await original<object>()), useQuery: () => new URLSearchParams(given.query) }))
@@ -195,7 +196,7 @@ describe('the keyboard in a panel', () => {
 describe('the back office\'s today page', () => {
   const run = (over: Partial<TodayRun>): TodayRun => ({
     id: 'run_1', slug: 'a', name: 'A Show', short: 'A', tint: '#102030', venue: 'A Hall', city: 'Aville', country: 'AE', currency: 'AED', timezone: 'UTC', today: '2027-03-10', state: 'open',
-    starts_on: '2027-01-01', ends_on: '2027-12-31', hours: [['10:00', '18:00']], booked: 3, capacity: 10, admitted: 1, taken: 6500, days: [], ...over,
+    starts_on: '2027-01-01', ends_on: '2027-12-31', hours: [['10:00', '18:00']], booked: 3, capacity: 10, left: 7, admitted: 1, admitted_open: 0, taken: 6500, days: [], ...over,
   })
   const view = (runs: TodayRun[]): TodayView => ({ runs, attention: { group_requests: 0, failed_emails: 0, ending: [] }, runs_total: runs.length })
   /** the classes around each piece of text that starts with the letters of a currency */
@@ -209,5 +210,13 @@ describe('the back office\'s today page', () => {
     const one = around(draw(h(Today)))
     expect(one).toHaveLength(2)   // with a single currency it is one of the big numbers at the top
     for (const classes of [...several, ...one]) expect(classes).toContain('keep')
+  })
+  it('says why more people were let in than booked, and how many places can still be sold', () => {
+    given.data = view([run({ booked: 6, capacity: 90, left: 24, admitted: 9, admitted_open: 3 })])
+    const text = draw(h(Today)).replace(/<[^>]+>/g, '|').replace(/\|+/g, '|')
+    expect(text.match(/9\|let in so far, 3 with open tickets/g)).toHaveLength(2)   // at the top, and on the exhibition's own card
+    expect(text).toContain('24|places left today')
+    given.data = view([run({ admitted_open: 1 })])
+    expect(draw(h(Today))).toContain('let in so far, 1 with an open ticket')
   })
 })

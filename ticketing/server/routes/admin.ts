@@ -12,8 +12,9 @@ import {
 import { actorOf, audit } from '../domain/audit'
 import { checkPassword, createDevice, createStaff, SESSION_COOKIE } from '../domain/auth'
 import { dayView, runById } from '../domain/catalog'
-import { flushEmails, queueEmail, REFUSED } from '../domain/emails'
+import { flushEmails, onlyOnce, queueEmail, REFUSED } from '../domain/emails'
 import { countedOrders, countedTickets, moveOrder, orderById, resendConfirmation } from '../domain/orders'
+import { lockRun } from '../domain/places'
 import { hashPassword, sha256 } from '../lib/crypto'
 import { bad, conflict, notFound, parseCookies, ROLE_LEVEL, route, z, zId, zTime, type Ctx, type Role, type Route } from '../lib/http'
 import { newId, tidyCode } from '../lib/ids'
@@ -265,6 +266,19 @@ const deviceView = (d: DeviceRow): AdminDevice => ({ ...d, created_at: iso(d.cre
 const EMAIL = sql`m.id, m.to_email, m.subject, m.kind, m.status, m.error, m.order_id, o.number as order_number, m.created_at, m.sent_at, m.send_after`
 type EmailRow = Omit<AdminEmailRow, 'created_at' | 'sent_at' | 'send_after'> & { created_at: Date; sent_at: Date | null; send_after: Date | null }
 const emailView = <T extends EmailRow>(m: T) => ({ ...m, created_at: iso(m.created_at)!, sent_at: iso(m.sent_at), send_after: iso(m.send_after) })
+const zEmailList = z.object({ kind: z.string().max(40).optional(), status: z.enum(['outbox', 'sent', 'failed'], 'choose one').optional(), to: z.string().trim().max(200).optional(), page: zPage })
+async function listEmails(c: Ctx, f: z.infer<typeof zEmailList>): Promise<AdminEmailList> {
+  const where: Sql[] = [sql`m.org_id = ${c.orgId}`]
+  if (f.kind) where.push(sql`m.kind = ${f.kind}`)
+  if (f.status) where.push(f.status === 'failed' ? REFUSED : sql`m.status = ${f.status}`)
+  if (f.to) where.push(sql`lower(m.to_email) like ${'%' + escLike(f.to.toLowerCase()) + '%'}`)
+  const cond = sql.join(where, sql` and `)
+  const total = (await c.db.one<{ n: number }>(sql`select count(*)::int as n from emails m where ${cond}`))?.n ?? 0
+  const rows = await c.db.query<EmailRow>(sql`select ${EMAIL} from emails m left join orders o on o.id = m.order_id and o.org_id = m.org_id
+    where ${cond} order by m.created_at desc, m.id desc limit ${PER_PAGE} offset ${f.page * PER_PAGE}`)
+  const kinds = await c.db.query<{ kind: string }>(sql`select distinct kind from emails where org_id = ${c.orgId} order by kind`)
+  return { ...paged(rows.map(emailView), f.page, total), kinds: kinds.map(k => k.kind) }
+}
 
 async function settings(c: Ctx): Promise<OrgSettings> {
   const org = await c.db.one<{ name: string; settings: { box_office_refunds?: boolean; support_email?: string | null } | null }>(sql`select name, settings from orgs where id = ${c.orgId}`)
@@ -272,6 +286,12 @@ async function settings(c: Ctx): Promise<OrgSettings> {
   return { name: org.name, box_office_refunds: org.settings?.box_office_refunds === true, support_email: org.settings?.support_email || null }
 }
 
+const zOrderList = z.object({
+  q: z.string().trim().max(120, 'that is too long to search for').optional(), run: zId.optional(),
+  status: z.enum(ORDER_STATUSES as [typeof ORDER_STATUSES[number], ...typeof ORDER_STATUSES], 'choose one').optional(),
+  channel: z.enum(ORDER_CHANNELS as [typeof ORDER_CHANNELS[number], ...typeof ORDER_CHANNELS], 'choose one').optional(),
+  visit_from: zDay.optional(), visit_to: zDay.optional(), bought_from: zDay.optional(), bought_to: zDay.optional(), page: zPage,
+})
 const zReason = z.string('say why, for the record').trim().min(1, 'say why, for the record').max(300, 'at most 300 characters')
 const zTicketIds = z.array(zId, 'choose at least one ticket').min(1, 'choose at least one ticket').max(600, 'that is too many at once')
 /** money of a whole order, which can be far more than one price: as much as an order can hold. What was really paid is checked when it is given back. */
@@ -290,15 +310,10 @@ export const adminRoutes: Route[] = [
   route('GET', '/api/admin/today', 'manager', (c): Promise<TodayView> => todayView(c.db, c.orgId, c.now, c.config.practice)),
 
   // ---- orders ----
-  route('GET', '/api/admin/orders', 'manager', (c): Promise<AdminOrderList> => {
-    const f = query(c, z.object({
-      q: z.string().trim().max(120, 'that is too long to search for').optional(), run: zId.optional(),
-      status: z.enum(ORDER_STATUSES as [typeof ORDER_STATUSES[number], ...typeof ORDER_STATUSES], 'choose one').optional(),
-      channel: z.enum(ORDER_CHANNELS as [typeof ORDER_CHANNELS[number], ...typeof ORDER_CHANNELS], 'choose one').optional(),
-      visit_from: zDay.optional(), visit_to: zDay.optional(), bought_from: zDay.optional(), bought_to: zDay.optional(), page: zPage,
-    }))
-    return listOrders(c.db, c.orgId, f, c.now, c.config.practice)
-  }),
+  // a search word is often a guest's name or address, so it comes in the body: servers keep the addresses of pages in their logs. GET is for a list without one,
+  // and still takes one, because pages that were open during an update ask like that
+  route('GET', '/api/admin/orders', 'manager', (c): Promise<AdminOrderList> => listOrders(c.db, c.orgId, query(c, zOrderList), c.now, c.config.practice)),
+  route('POST', '/api/admin/orders/find', 'manager', async (c): Promise<AdminOrderList> => listOrders(c.db, c.orgId, await c.body(zOrderList), c.now, c.config.practice)),
   route('GET', '/api/admin/orders/:id', 'manager', (c): Promise<AdminOrder> => orderDetail(c.db, c.orgId, c.params.id, c.now, c.config.practice)),
 
   route('POST', '/api/admin/orders/:id/resend', 'manager', async (c): Promise<AdminOrder> => {
@@ -344,7 +359,7 @@ export const adminRoutes: Route[] = [
     const order = await orderById(c.db, c.orgId, c.params.id)
     await c.db.tx(async tx => {
       await addOrderNote(tx, c.orgId, order.id, note, c.staff!.name, c.now)
-      await audit(tx, actorOf(c), 'order.note_added', 'order', order.id, { number: order.number, note })
+      await audit(tx, actorOf(c), 'order.note_added', 'order', order.id, { number: order.number })   // (what it says stands on the order, as at the box office: routes/staff.ts)
     })
     return orderDetail(c.db, c.orgId, order.id, c.now, c.config.practice)
   }),
@@ -586,19 +601,20 @@ export const adminRoutes: Route[] = [
   // capacity and closures
   route('GET', '/api/admin/runs/:id/capacity', 'manager', async (c): Promise<CapacityDay> => {
     const { date } = query(c, z.object({ date: zDay }))
-    return capacityDay(c.db, await runById(c.db, c.orgId, c.params.id), date, c.now)
+    return capacityDay(c.db, await runById(c.db, c.orgId, c.params.id), date, c.now, c.config.practice)
   }),
   route('POST', '/api/admin/runs/:id/capacity', 'manager', async (c): Promise<CapacityDay> => {
     const b = await c.body(z.object({ date: zDay, kind: z.enum(['slot', 'day'], 'choose one'), time: zTime.optional(), closed: zYesNo.optional(), capacity: zInt(0, 1_000_000).nullable().optional() }))
     if (b.kind === 'slot' && !b.time) throw wrong({ time: 'say which entry time' })
     const run = await runById(c.db, c.orgId, c.params.id)
     await c.db.tx(async tx => {
+      await lockRun(tx, { id: run.id, org_id: c.orgId })   // first of all: fever's number for this time is read next, and has to be the last one that was saved
       const { booked } = await setCapacity(tx, run, b)
       const what = { run: run.slug, date: b.date, ...(b.kind === 'slot' ? { time: b.time } : { day_tickets: true }), booked }
       if (b.closed !== undefined) await audit(tx, actorOf(c), b.closed ? 'capacity.closed' : 'capacity.reopened', 'run', run.id, what)
       if (b.capacity !== undefined) await audit(tx, actorOf(c), 'capacity.changed', 'run', run.id, { ...what, capacity: b.capacity ?? 'back to the run\'s own' })
     })
-    return capacityDay(c.db, run, b.date, c.now)
+    return capacityDay(c.db, run, b.date, c.now, c.config.practice)
   }),
   route('POST', '/api/admin/runs/:id/capacity/day', 'manager', async (c): Promise<CapacityDay> => {
     const b = await c.body(z.object({ date: zDay, closed: zYesNo }))
@@ -607,7 +623,7 @@ export const adminRoutes: Route[] = [
       const { booked, times } = await setDayClosed(tx, run, b.date, b.closed)
       await audit(tx, actorOf(c), b.closed ? 'capacity.day_closed' : 'capacity.day_reopened', 'run', run.id, { run: run.slug, date: b.date, entry_times: times, booked })
     })
-    return capacityDay(c.db, run, b.date, c.now)
+    return capacityDay(c.db, run, b.date, c.now, c.config.practice)
   }),
 
   // ---- settings ----
@@ -697,19 +713,8 @@ export const adminRoutes: Route[] = [
   }),
 
   // ---- emails ----
-  route('GET', '/api/admin/emails', 'manager', async (c): Promise<AdminEmailList> => {
-    const f = query(c, z.object({ kind: z.string().max(40).optional(), status: z.enum(['outbox', 'sent', 'failed'], 'choose one').optional(), to: z.string().trim().max(200).optional(), page: zPage }))
-    const where: Sql[] = [sql`m.org_id = ${c.orgId}`]
-    if (f.kind) where.push(sql`m.kind = ${f.kind}`)
-    if (f.status) where.push(f.status === 'failed' ? REFUSED : sql`m.status = ${f.status}`)
-    if (f.to) where.push(sql`lower(m.to_email) like ${'%' + escLike(f.to.toLowerCase()) + '%'}`)
-    const cond = sql.join(where, sql` and `)
-    const total = (await c.db.one<{ n: number }>(sql`select count(*)::int as n from emails m where ${cond}`))?.n ?? 0
-    const rows = await c.db.query<EmailRow>(sql`select ${EMAIL} from emails m left join orders o on o.id = m.order_id and o.org_id = m.org_id
-      where ${cond} order by m.created_at desc, m.id desc limit ${PER_PAGE} offset ${f.page * PER_PAGE}`)
-    const kinds = await c.db.query<{ kind: string }>(sql`select distinct kind from emails where org_id = ${c.orgId} order by kind`)
-    return { ...paged(rows.map(emailView), f.page, total), kinds: kinds.map(k => k.kind) }
-  }),
+  route('GET', '/api/admin/emails', 'manager', (c): Promise<AdminEmailList> => listEmails(c, query(c, zEmailList))),
+  route('POST', '/api/admin/emails/find', 'manager', async (c): Promise<AdminEmailList> => listEmails(c, await c.body(zEmailList))),   // (by somebody's address, as with orders)
   route('GET', '/api/admin/emails/:id', 'manager', async (c): Promise<AdminEmail> => {
     const m = await c.db.one<EmailRow & { html: string; body_text: string }>(sql`select ${EMAIL}, m.html, m.body_text from emails m left join orders o on o.id = m.order_id and o.org_id = m.org_id
       where m.org_id = ${c.orgId} and m.id = ${c.params.id}`)
@@ -723,7 +728,7 @@ export const adminRoutes: Route[] = [
     if (!m) throw notFound('that email does not exist')
     const id = await c.db.tx(async tx => {
       // one that is still being tried goes out now instead of later: a copy beside it would reach the guest as a second email
-      const waiting = await tx.one(sql`update emails set send_after = to_timestamp(0), attempts = 0 where org_id = ${c.orgId} and id = ${m.id} and status = 'outbox' and send_after is not null returning id`)
+      const waiting = await onlyOnce(tx, c.orgId, m) || await tx.one(sql`update emails set send_after = to_timestamp(0), attempts = 0 where org_id = ${c.orgId} and id = ${m.id} and status = 'outbox' and send_after is not null returning id`)
       // of any other a fresh copy goes to the front of the queue; the first one stays as it was, as a record
       const goes = waiting ? m.id : await queueEmail(tx, c.orgId, { to: m.to_email, subject: m.subject, html: m.html, text: m.body_text, kind: m.kind, order_id: m.order_id, keep: m.gift && c.config.practice })
       await audit(tx, actorOf(c), 'email.queued_again', 'email', goes, { ...(waiting ? {} : { copy_of: m.id }), kind: m.kind, subject: m.subject })

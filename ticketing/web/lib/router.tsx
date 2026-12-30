@@ -4,11 +4,25 @@ import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from
 
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach(l => l())
-window.addEventListener('popstate', emit)
+
+/** the store sets this (arrival.ts): the address to load as a whole page instead of moving inside the loaded one, or null to move as usual */
+let whole: (from: string, to: string) => string | null = () => null
+export const setWhole = (f: typeof whole): void => { whole = f }
+/** the page shown now, to compare a step back or forward with */
+let here = location.pathname
+window.addEventListener('popstate', () => {
+  const from = here
+  here = location.pathname
+  if (whole(from, location.pathname + location.search) === null) emit()
+  else location.reload()
+})
 
 export function navigate(to: string, opts: { replace?: boolean; keepScroll?: boolean } = {}): void {
   if (to === location.pathname + location.search) return
-  history[opts.replace ? 'replaceState' : 'pushState'](null, '', to)
+  const load = whole(location.pathname, to)
+  if (load !== null) return location[opts.replace ? 'replace' : 'assign'](load)
+  history[opts.replace ? 'replaceState' : 'pushState'](opts.replace ? null : { inside: true }, '', to)
+  here = location.pathname
   emit()
   if (!opts.keepScroll) window.scrollTo(0, 0)
 }
@@ -36,12 +50,14 @@ export function matchPath(pattern: string, path: string): Record<string, string>
   return out
 }
 
-export function Link({ to, onClick, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {
+/** first: something to finish before the page is left, such as telling a tracker that "book" was pressed */
+export function Link({ to, first, onClick, ...rest }: { to: string; first?: () => Promise<void> } & AnchorHTMLAttributes<HTMLAnchorElement>) {
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e)
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
-    navigate(to)
+    if (first) void first().finally(() => navigate(to))
+    else navigate(to)
   }
   return <a href={to} onClick={click} {...rest} />
 }

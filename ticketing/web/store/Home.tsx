@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { RunCard } from '../../shared/api'
 import { api } from '../lib/api'
 import { useLoad } from '../lib/hooks'
@@ -8,13 +8,19 @@ import { Badge, Failed, Icon, Segmented, Select } from '../ui/kit'
 import { Example, Fact, FromPrice, Loading, Message, mixed, Picture, RunDates, tint, Title, useErrorText, useTitle } from './parts'
 
 type Show = 'all' | 'open' | 'soon'
+/** a show that is not on sale yet is coming, whatever its dates say */
+const isSoon = (r: RunCard): boolean => r.coming || r.state === 'soon'
+
+/** the front page as the guest left it. With the back button it stands there at once, so the browser finds the place again */
+const left: { runs?: RunCard[]; show: Show; country: string } = { show: 'all', country: '' }
 
 export default function Home() {
   const { t, tl, locale } = useI18n()
   const errorText = useErrorText()
-  const runs = useLoad(() => api.get<RunCard[]>('/api/runs'), [])
-  const [show, setShow] = useState<Show>('all')
-  const [country, setCountry] = useState('')
+  const load = useLoad(() => api.get<RunCard[]>('/api/runs'), []), runs = { ...load, data: load.data ?? left.runs }
+  const [show, setShow] = useState<Show>(left.show)
+  const [country, setCountry] = useState(left.country)
+  useEffect(() => { Object.assign(left, { runs: runs.data, show, country }) }, [runs.data, show, country])
   useTitle(undefined)
   const places = useMemo(() => {
     const names = new Intl.DisplayNames([locale], { type: 'region' })
@@ -28,8 +34,8 @@ export default function Home() {
   if (!all.length) return <Message icon="calendar" title={t('home.none')}><p className="muted">{t('home.noneText')}</p></Message>
 
   const feature = all[0]
-  const shown = all.filter(r => (show === 'all' || r.state === show) && (!country || r.venue.country === country))
-  const anySoon = all.some(r => r.state === 'soon')
+  const shown = all.filter(r => (show === 'all' || isSoon(r) === (show === 'soon')) && (!country || r.venue.country === country))
+  const anySoon = all.some(isSoon)
   const letters = mixed(all)
 
   return (
@@ -37,12 +43,12 @@ export default function Home() {
       <section className="store-hero" style={tint(feature.tint)}>
         <div className="store-hero-pic"><Picture src={feature.art.hero} tall={feature.art.tall} eager /></div>
         <div className="wrap store-hero-in">
-          <span className="eyebrow">{feature.state === 'soon' ? t('home.soonIn', { city: feature.venue.city }) : t('home.nowIn', { city: feature.venue.city })}</span>
+          <span className="eyebrow">{isSoon(feature) ? t('home.soonIn', { city: feature.venue.city }) : t('home.nowIn', { city: feature.venue.city })}</span>
           <Title>{feature.name}</Title>
           <p className="store-hero-tag">{tl(feature.tagline)}</p>
           <Example run={feature} />
           <div className="row wrapping" style={{ gap: 14 }}>
-            <Link to={`/e/${feature.slug}`} className="btn primary big">{t('home.getTickets')}</Link>
+            <Link to={`/e/${feature.slug}`} className="btn primary big">{feature.coming ? t('paid.about', { name: feature.short }) : t('home.getTickets')}</Link>
             <FromPrice run={feature} letters={letters} className="store-hero-price" />
           </div>
         </div>
@@ -109,7 +115,8 @@ export function RunTile({ run, letters }: { run: RunCard; letters: boolean }) {
     <Link to={`/e/${run.slug}`} className="store-tile" style={tint(run.tint)}>
       <div className="store-tile-pic">
         <Picture src={run.art.card} />
-        {run.state === 'soon' ? <span className="store-tile-flag"><Badge tone="warn">{t('run.opens', { date: date(run.starts_on, 'short') })}</Badge></span> : null}
+        {run.coming ? <span className="store-tile-flag"><Badge tone="warn">{t('soon.badge')}</Badge></span>
+          : run.state === 'soon' ? <span className="store-tile-flag"><Badge tone="warn">{t('run.opens', { date: date(run.starts_on, 'short') })}</Badge></span> : null}
       </div>
       <div className="store-tile-body">
         <h3>{run.name}</h3>

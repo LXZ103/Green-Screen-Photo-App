@@ -1,18 +1,25 @@
+import { useEffect, useMemo, useRef } from 'react'
 import type { PublicConfig } from '../../shared/api'
 import { api } from '../lib/api'
 import { useLoad } from '../lib/hooks'
 import { LocaleProvider, useI18n } from '../lib/i18n'
 import { Link, matchPath, usePath } from '../lib/router'
 import { Icon, Safely, Wordmark } from '../ui/kit'
+import { configArrived } from './arrival'
+import { Ask } from './Ask'
 import Book from './Book'
 import Exhibition from './Exhibition'
 import Find from './Find'
 import { Gift, GiftBuy } from './Gift'
 import Groups from './Groups'
 import Home from './Home'
+import { News } from './News'
 import Order from './Order'
-import { Message, StoreConfig, useNewScreen, useTitle } from './parts'
+import { ConfigState, Message, NO_CONFIG, StoreConfig, useNewScreen, useTitle } from './parts'
+import { Privacy } from './Privacy'
+import { Thanks } from './Thanks'
 import Ticket from './Ticket'
+import { startTrackers } from './trackers'
 import './store.css'
 
 // The store guests buy from. The address decides the page:
@@ -22,29 +29,55 @@ import './store.css'
 //   /o/:token         an order: paying for it, then the tickets
 //   /t/:code          one ticket (what its QR code opens)
 //   /gift  /find      gift vouchers · find my tickets
+//   /privacy          what this visitor lets us remember
+//   /thanks           between paying and the tickets, only when an ad's company is told of the sale (trackers.ts)
+//   /n/:token         news and waiting lists: what the links in emails open
 
 export default function Store() {
   return <LocaleProvider><Shell /></LocaleProvider>
 }
 
+/** pages on which nobody is asked about privacy: an order, a ticket, what a link in an email opens, and the page that asks it better */
+const NOT_ASKED = ['/o/:token', '/t/:code', '/n/:token', '/thanks', '/privacy']
+
 function Shell() {
   const path = usePath()
   const { t } = useI18n()
   const config = useLoad(() => api.get<PublicConfig>('/api/config'), [])
-  const value = config.data ?? { org: '', practice: true, mail: false, hold_minutes: 10 }
+  const value = config.data ?? NO_CONFIG
+  // a try that failed is an answer too: while they are asked for again a page stays as it is, with the focus on its button, and tickets stay on the screen
+  const tried = useRef(false)
+  if (config.data || config.error) tried.current = true
+  const here = tried.current
+  const state = useMemo(() => ({ here, reload: config.reload }), [here, config.reload])
+  const started = useRef(false)
+  useEffect(() => {
+    if (!config.data) return
+    configArrived(config.data, config.reload)
+    if (!started.current) { started.current = true; startTrackers(config.data) }
+  }, [config.data, config.reload])
+  // without the settings nothing is asked and nothing offered: after a try that failed they are asked for again, soon and when the connection is back
+  const { data: settings, error: missed, reload: again } = config
+  useEffect(() => {
+    if (settings || !missed) return
+    const id = setTimeout(again, 5000)
+    window.addEventListener('online', again)
+    return () => { clearTimeout(id); window.removeEventListener('online', again) }
+  }, [settings, missed, again])
   useNewScreen(path, true)
   // a ticket is shown on its own, with nothing around it to press by mistake at the door
   const bare = !!matchPath('/t/:code', path)
   return (
-    <StoreConfig.Provider value={value}>
+    <StoreConfig.Provider value={value}><ConfigState.Provider value={state}>
       <div className="store">
         <a className="store-skip" href="#content">{t('nav.skip')}</a>
         {config.data?.practice ? <div className="practice no-print"><b>{t('practice.title')}</b> · {t(config.data.mail ? 'practice.text' : 'practice.textNoMail')}</div> : null}
         {bare ? null : <Header />}
         <main id="content" key={path} className="store-main"><Safely instead={<Broken />}>{page(path)}</Safely></main>
+        {NOT_ASKED.some(p => matchPath(p, path)) ? null : <Safely instead={null}><Ask /></Safely>}
         {bare ? null : <Footer practice={value.practice} />}
       </div>
-    </StoreConfig.Provider>
+    </ConfigState.Provider></StoreConfig.Provider>
   )
 }
 
@@ -59,6 +92,9 @@ function page(path: string) {
   if ((m = matchPath('/t/:code', path))) return <Ticket code={m.code} />
   if (path === '/gift') return <Gift />
   if (path === '/find') return <Find />
+  if (matchPath('/privacy', path)) return <Privacy />
+  if (matchPath('/thanks', path)) return <Thanks />
+  if ((m = matchPath('/n/:token', path))) return <News token={m.token} />
   return <NotFound />
 }
 
@@ -92,6 +128,8 @@ function Footer({ practice }: { practice: boolean }) {
           <Link to="/">{t('nav.exhibitions')}</Link>
           <Link to="/gift">{t('nav.gift')}</Link>
           <Link to="/find">{t('footer.find')}</Link>
+          {/* the law of some american states names this link, capitals and all */}
+          <Link to="/privacy" className="keep">{t('footer.privacy')}</Link>
           <Link to="/staff">{t('footer.staff')}</Link>
         </nav>
       </div>

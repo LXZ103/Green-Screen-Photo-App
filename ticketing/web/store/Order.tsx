@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import type { DayView, OrderView, RunDetail, TicketView } from '../../shared/api'
 import { guestMoment } from '../../shared/format'
 import type { Key } from '../../shared/i18n/index'
@@ -6,28 +6,58 @@ import { api, qs } from '../lib/api'
 import { useAction, useLoad, useNow } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, navigate } from '../lib/router'
-import { Badge, Button, Failed, Icon, Note, Qr, Sheet, TextInput, useToast } from '../ui/kit'
+import { Badge, Button, Failed, Icon, Note, Qr, Safely, Sheet, TextInput, useToast } from '../ui/kit'
 import { DayWait, dayOver, MonthCalendar, SlotPicker } from './Calendar'
 import { finish, overForGood, shares, startAgain } from './cart'
-import { Example, Fact, Loading, Message, Num, Picture, PriceSummary, tint, Title, useErrorText, useTitle } from './parts'
+import { Heard } from './Heard'
+import { OnNews } from './NewsTick'
+import { ConfigState, Example, Fact, Loading, Message, Num, Picture, PriceSummary, tint, Title, useConfig, useErrorText, useNoMail, useTitle } from './parts'
+import { afterPaying } from './trackers'
 
 // An order's own page. While it is unpaid this is where the guest pays; afterwards it is where their tickets live.
 
+/** how long tickets may wait for the store's settings before they are shown all the same */
+const SETTINGS_MS = 2000
+/**
+ * A sale may have to be told on a page of its own before its tickets are shown (trackers.ts). True: show them now, which is at once while no tracker is set up.
+ * Once they are on the screen the page is never left for this any more.
+ */
+function useTicketsNow(order: OrderView | undefined): boolean {
+  const config = useConfig(), { here } = useContext(ConfigState)
+  const paid = order?.status === 'paid' && !order.practice_over
+  const nobody = here && !config.privacy.stats && !config.privacy.ads.length
+  const [now, setNow] = useState(false)
+  useEffect(() => {
+    if (!order || !paid || now) return
+    if (nobody) return setNow(true)
+    if (!here) { const id = setTimeout(() => setNow(true), SETTINGS_MS); return () => clearTimeout(id) }
+    let live = true
+    // the page was left, and the guest stepped back to it
+    const back = (e: PageTransitionEvent) => { if (e.persisted) setNow(true) }
+    window.addEventListener('pageshow', back)
+    void afterPaying(order, config).catch(() => false).then(leaving => { if (live && !leaving) setNow(true) })
+    return () => { live = false; window.removeEventListener('pageshow', back) }
+  }, [paid, here, nobody])   // eslint-disable-line react-hooks/exhaustive-deps
+  return nobody || now
+}
+
 export default function Order({ token }: { token: string }) {
   const { t, suggest } = useI18n()
-  const errorText = useErrorText()
+  const errorText = useErrorText(), noMail = useNoMail()
   const load = useLoad(() => api.get<OrderView>(`/api/orders/${encodeURIComponent(token)}`), [token])
   const order = load.data
   useTitle(order ? `${order.run.short} · ${order.number}` : undefined)
   useEffect(() => { if (order) suggest(order.locale) }, [order, suggest])
   useEffect(() => { if (order?.status === 'paid') finish(order) }, [order])
+  // after the line above: whoever tells the sale looks first whether a name still lies in this tab's basket
+  const show = useTicketsNow(order)
   if (load.error && !order) {
-    if (load.error.status === 404) return <Message icon="search" title={t('order.missing')}><p className="muted">{t('order.missingText')}</p><Link to="/find" className="btn">{t('footer.find')}</Link></Message>
+    if (load.error.status === 404) return <Message icon="search" title={t('order.missing')}><p className="muted">{t(noMail ? 'missing.text' : 'order.missingText')}</p><Link to="/find" className="btn">{t('footer.find')}</Link></Message>
     return <Failed error={new Error(errorText(load.error))} retry={load.reload} label={t('common.tryAgain')} />
   }
   if (!order) return <Loading />
   if (order.status === 'pending') return <Pay order={order} onChange={load.set} />
-  if (order.status === 'paid' && !order.practice_over) return <Paid order={order} onChange={load.set} />
+  if (order.status === 'paid' && !order.practice_over) return show ? <Paid order={order} onChange={load.set} /> : <Loading />
   return <Closed order={order} />
 }
 
@@ -94,6 +124,9 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
   })
   const again = useAction(async () => navigate(await startAgain(order)))
   const lost = !!pay.error && overForGood(pay.error)
+  // the pay button is gone, and the focus with it: it goes on to the words that say why
+  const why = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (lost) why.current?.focus() }, [lost])
 
   return (
     <div className="store-order">
@@ -129,7 +162,7 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
           asking ? (
             <form className="stack" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); void check.run() }}>
               <div className="row">
-                <TextInput className="grow keep" aria-label={t('pay.voucherCode')} placeholder="GIFT-XXXX-XXXX-XXXX" value={draft} onChange={e => setDraft(e.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} maxLength={40} />
+                <TextInput className="grow keep" autoFocus aria-label={t('pay.voucherCode')} placeholder="GIFT-XXXX-XXXX-XXXX" value={draft} onChange={e => { setDraft(e.target.value); check.clear() }} autoCapitalize="characters" autoComplete="off" spellCheck={false} maxLength={40} />
                 <Button type="submit" busy={check.busy} disabled={!draft.trim()}>{t('pay.voucherUse')}</Button>
               </div>
               {check.error ? <p className="small store-bad">{errorText(check.error)}</p> : null}
@@ -142,7 +175,7 @@ function Pay({ order, onChange }: { order: OrderView; onChange: (o: OrderView) =
           <section className="card pad stack store-paybox">
             {order.practice ? <div className="row" style={{ gap: 10 }}><Icon name="card" /><span className="strong">{t('pay.practiceCard')}</span></div> : null}
             {order.practice && due > 0 && !lost ? <p className="muted small">{t('pay.practiceText')}</p> : null}
-            {pay.error ? <Note tone="bad">{errorText(pay.error, lost ? 'pay.over' : undefined)}</Note> : null}
+            {pay.error ? <div ref={why} tabIndex={-1}><Note tone="bad">{errorText(pay.error, lost ? 'pay.over' : undefined)}</Note></div> : null}
             {lost ? (
               <>
                 <p className="muted small">{t(order.kind === 'voucher' ? 'closed.cancelledText' : 'pay.overText')}</p>
@@ -199,7 +232,7 @@ const PROVIDER: Record<string, Key> = { practice: 'by.practice', cash: 'by.cash'
 
 function Paid({ order, onChange }: { order: OrderView; onChange: (o: OrderView) => void }) {
   const { t, tx, n, tl, money, locale } = useI18n()
-  const errorText = useErrorText()
+  const errorText = useErrorText(), noMail = useNoMail()
   const say = useToast()
   const when = useWhen(order)
   const m = (amount: number) => money(amount, order.currency, order.run.venue.country)
@@ -209,7 +242,7 @@ function Paid({ order, onChange }: { order: OrderView; onChange: (o: OrderView) 
   const resend = useAction(async () => {
     const o = await api.post<OrderView>(`/api/orders/${order.token}/resend`)
     onChange(o)
-    say(o.mailed ? t('paid.resent', { email: o.buyer.email ?? '' }) : t('paid.noMail'))
+    say(o.mailed ? t('paid.resent', { email: o.buyer.email ?? '' }) : noMail ?? t('paid.noMail'))
   })
   useEffect(() => { if (resend.error) say(errorText(resend.error), true) }, [resend.error])   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -284,11 +317,15 @@ function Paid({ order, onChange }: { order: OrderView; onChange: (o: OrderView) 
         <section className="row wrapping no-print narrow-pad" style={{ gap: 10 }}>
           {order.visit_date ? <a className="btn ghost" href={`/api/orders/${order.token}/calendar.ics`}><Icon name="calendar" size={18} />{t('paid.calendar')}</a> : null}
           <Button variant="ghost" icon="print" onClick={() => window.print()}>{t('paid.print')}</Button>
-          {order.buyer.email ? <Button variant="ghost" icon="mail" busy={resend.busy} onClick={() => void resend.run()}>{t('paid.resend')}</Button> : null}
+          {/* like the page that sends them again (Find.tsx): not in a shop that sends no emails, but in practice mode it can be tried */}
+          {order.buyer.email && (!noMail || order.practice) ? <Button variant="ghost" icon="mail" busy={resend.busy} onClick={() => void resend.run()}>{t('paid.resend')}</Button> : null}
           {order.can_move ? <Button variant="ghost" icon="refresh" onClick={() => setMoving(true)}>{t('paid.move')}</Button> : null}
         </section>
         {order.kind === 'tickets' && order.access !== 'open' && !order.can_move ? <p className="faint small narrow-pad no-print">{t('paid.moveStaff')}</p> : null}
         {order.can_move && order.move_until ? <p className="faint small narrow-pad no-print">{t('paid.moveUntil', { when: guestMoment(order.move_until, order.run.venue.timezone, locale) })}</p> : null}
+
+        {/* nothing on this page may depend on these two */}
+        <Safely instead={null}><OnNews order={order} />{order.ask_heard ? <Heard order={order} /> : null}</Safely>
 
         <section className="card pad stack">
           <h2>{t('paid.receipt')}</h2>

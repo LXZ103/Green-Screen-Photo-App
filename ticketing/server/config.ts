@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { trackerCompanies, type TrackerCompany } from './lib/headers'
 
 export interface Config {
   /** Postgres address; without one the embedded database in dataDir is used */
@@ -22,7 +23,8 @@ export interface Config {
   seedExamples: boolean
   /** and, while there are no orders yet, three weeks of invented sales for them, so reports and the door have something to show */
   seedSales: boolean
-  email: { provider: 'outbox' | 'resend'; from: string; resendKey?: string }
+  /** bulkADay: how many emails to people on a waiting list go out in a day, so that tickets keep the rest of what the sending service allows */
+  email: { provider: 'outbox' | 'resend'; from: string; resendKey?: string; bulkADay: number }
   holdMinutes: number
   sessionDays: number
   /**
@@ -30,6 +32,10 @@ export interface Config {
    * so the visitor is that many places from the end; anything before that is what the visitor typed.
    */
   proxies: number
+  /** whose ad trackers the store's open pages may let in (server/lib/headers.ts); none = no outside script anywhere. The hosted site takes them when it is built */
+  adTrackers: TrackerCompany[]
+  /** the name and password fever gives an organiser for its sales figures; null = they come from files alone. Never in the database, on a page or in a message */
+  fever: { username: string; password: string } | null
 }
 
 /** the owner password written in .env.example. The whole world can read it, so it is only good on the computer the server runs on. */
@@ -87,6 +93,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (ownerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) wrong.push(`OWNER_EMAIL is "${ownerEmail}": that is not an email address`)
   if (ownerPassword && ownerPassword.length < PASSWORD_LENGTH) wrong.push(`OWNER_PASSWORD is too short: use at least ${PASSWORD_LENGTH} characters`)
 
+  const adTrackers = trackerCompanies(text('AD_TRACKERS'))
+  if (!adTrackers) wrong.push(`AD_TRACKERS is "${text('AD_TRACKERS')}": use google, meta and tiktok, with commas between them`)
+  const username = text('FEVER_USERNAME'), password = text('FEVER_PASSWORD')
+  if (!username !== !password) wrong.push(`${username ? 'FEVER_PASSWORD' : 'FEVER_USERNAME'} is not set: fever's sales can only be read with both the name and the password`)
+
   const proxies = flag('TRUST_PROXY', !!env.VERCEL || !!text('TRUSTED_PROXIES')) ? whole('TRUSTED_PROXIES', 1, 1, 10) : 0
   // Vercel knows the project's own address, so there the setting may be left out
   const address = text('PUBLIC_URL') ?? (env.VERCEL && text('VERCEL_PROJECT_PRODUCTION_URL') ? `https://${text('VERCEL_PROJECT_PRODUCTION_URL')}` : undefined)
@@ -104,10 +115,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ownerPassword,
     seedExamples: flag('SEED_EXAMPLES', true),
     seedSales: flag('SEED_SALES', true),
-    email: { provider: provider === 'resend' ? 'resend' : 'outbox', from: from ?? 'imagination station tickets <tickets@example.com>', resendKey },
+    email: { provider: provider === 'resend' ? 'resend' : 'outbox', from: from ?? 'imagine tickets <tickets@example.com>', resendKey,
+      // (on Vercel one call a day sends them, and it has 20 seconds: server/vercel.ts)
+      bulkADay: whole('EMAIL_BULK_A_DAY', 60, 0, env.VERCEL ? 60 : 10_000) },
     holdMinutes: whole('HOLD_MINUTES', 10, 1, 1440),
     sessionDays: whole('SESSION_DAYS', 14, 1, 365),
     proxies,
+    adTrackers: adTrackers ?? [],
+    fever: username && password ? { username, password } : null,
   }
   if (wrong.length) throw new StartError(`these settings have to be put right first:\n${wrong.map(w => `  ${w}`).join('\n')}`)
   return config

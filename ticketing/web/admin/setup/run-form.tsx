@@ -235,7 +235,7 @@ function Loaded({ run, onSaved, exhibitions, venues }: { run: AdminRun | null; o
           <div className="stack" style={{ gap: 8 }}>
             <span className="label small muted" style={{ fontWeight: 500 }}>who may move a booking</span>
             <div><Segmented label="who may move a booking" value={f.guests_move} onChange={guests_move => set({ guests_move })} options={[{ value: 'hours', label: 'guests, online' }, { value: 'staff', label: 'only staff' }]} /></div>
-            <span className="bo-help">{f.guests_move === 'staff' ? 'guests have to ask the box office. staff can always move a booking.' : 'guests can move their own booking from their order page, to a day at the same price.'}</span>
+            <span className="bo-help">{f.guests_move === 'staff' ? 'guests have to ask the box office. staff can always move a booking.' : 'guests can move their own booking from their order page, to a day at the same price or lower. the difference is not paid back.'}</span>
           </div>
           {f.guests_move === 'hours' ? <NumberField label="until how long before the visit" unit="hours" value={f.cutoff} onChange={cutoff => set({ cutoff })} error={form.say('reschedule_cutoff_hours')} hint="after that, only staff can move it" /> : <span />}
           <NumberField label="the door lets people in early by" unit="minutes" value={f.early} onChange={early => set({ early })} error={form.say('early_minutes')} hint="before their entry time" />

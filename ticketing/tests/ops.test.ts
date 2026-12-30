@@ -340,6 +340,11 @@ describe('gift vouchers', () => {
     expect((await find('guest5@')).total).toBe(1)
     expect((await find('Example Guest 5')).total).toBe(1)
     expect((await find('nobody')).rows).toEqual([])
+    // the page sends the word in the body, and what else it was asked for as it stands in its address
+    const sent = async (body: object) => { const r = await w.api('POST', '/api/admin/ops/vouchers/find', body); expect(r.status, JSON.stringify(r.data)).toBe(200); return r.data }
+    expect((await sent({ q: 'guest5@example.com', status: 'active' })).rows.map((r: any) => r.id)).toEqual([v.id])
+    expect(await sent({ q: 'guest5@example.com', status: 'void' })).toEqual({ rows: [], total: 0 })
+    expect(await sent({ q: 'guest5@example.com', offset: '100' })).toEqual({ rows: [], total: 1 })
     expect((await find('%')).rows).toEqual([])
   })
 
@@ -424,6 +429,11 @@ describe('gift vouchers', () => {
     expect(await from('1.5')).toEqual([200, 0])
     expect(await from('-3')).toEqual([200, 1])
     expect(await from('soon')).toEqual([200, 1])
+  })
+
+  it('begin in the currency most venues use, and not in the first of the alphabet', async () => {
+    await addRun(w, 'gulf', { name: 'Gulf Hall', city: 'Gulfville', country: 'AE', currency: 'AED' }); await addRun(w, 'north', { name: 'North Hall', city: 'Northville' })
+    expect((await w.api('GET', '/api/admin/ops/currencies')).data.map((c: any) => c.currency)).toEqual(['USD', 'AED'])
   })
 
   it('are only issued in a currency one of the venues uses', async () => {
@@ -814,7 +824,7 @@ describe('example sales', () => {
 
 describe('who may use the back office', () => {
   const GETS = ['/api/admin/ops/runs', '/api/admin/ops/currencies', '/api/admin/ops/reports/sales', '/api/admin/ops/reports/sales.csv', '/api/admin/ops/vouchers', '/api/admin/ops/groups', '/api/admin/ops/partners', '/api/admin/ops/partner-imports']
-  const POSTS = ['/api/admin/ops/vouchers', '/api/admin/ops/partners', '/api/admin/ops/partner-imports/check', '/api/admin/ops/partner-imports', '/api/admin/ops/example-sales', '/api/admin/ops/groups/grp_x/confirm', '/api/admin/ops/vouchers/vch_x/adjust']
+  const POSTS = ['/api/admin/ops/vouchers', '/api/admin/ops/vouchers/find', '/api/admin/ops/partners', '/api/admin/ops/partner-imports/check', '/api/admin/ops/partner-imports', '/api/admin/ops/example-sales', '/api/admin/ops/groups/grp_x/confirm', '/api/admin/ops/vouchers/vch_x/adjust']
   const everything = async (who: World) => [
     ...await Promise.all(GETS.map(async p => (await who.api('GET', p)).status)),
     ...await Promise.all(POSTS.map(async p => (await who.api('POST', p, {})).status)),

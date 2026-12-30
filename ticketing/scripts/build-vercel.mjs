@@ -20,6 +20,13 @@ if (!host || closed.includes(host)) {
   stop(`PUBLIC_URL is ${address ? `"${address}"` : 'not set'}${host ? ', an address that VERCEL_CLOSED_HOSTS closes' : ''}. Links in emails and QR codes are made from it: set it to the address people open, with nothing after it, like https://tickets.example.com, here and in the project's settings on Vercel. Then build again.`)
 }
 
+// The headers come from the file the self-hosted server reads (server/lib/headers.ts): it is put together here and read, so that nothing is written down twice.
+const { outputFiles } = await build({ entryPoints: ['server/lib/headers.ts'], bundle: true, write: false, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning' })
+const { CLOSED_PAGES, OPEN_PAGES, pageHeaders, SECURITY_HEADERS, trackerCompanies } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+// AD_TRACKERS is read now and stands in the hosted rules from then on: a change needs a new build
+const trackers = trackerCompanies(process.env.AD_TRACKERS)
+if (!trackers) stop(`AD_TRACKERS is "${process.env.AD_TRACKERS}": use google, meta and tiktok, with commas between them`)
+
 if (!existsSync('dist/index.html')) stop('dist/ is missing: run "vite build" first (npm run build:vercel does)')
 if (!existsSync('dist/exhibits')) stop('dist/exhibits is missing: run "npm run art" first, then build again')
 
@@ -49,35 +56,33 @@ writeFileSync(join(out, 'functions/api.func/.vc-config.json'), JSON.stringify({
   shouldAddHelpers: false,
   // send the answer the moment it is written; without this the launcher holds it until nothing at all is left running
   supportsResponseStreaming: true,
-  maxDuration: 30,
+  maxDuration: 60,
   regions: [process.env.VERCEL_FUNCTION_REGION || 'iad1'],
 }, null, 2))
 
-// the same headers the self-hosted server sends (server/lib/nodehttp.ts), plus: keep search engines away from a practice site
-const headers = {
-  'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'same-origin',
-  'permissions-policy': 'camera=(self), microphone=(), geolocation=()',
-  'x-robots-tag': 'noindex, nofollow',
-}
+// the same headers the self-hosted server sends, plus: keep search engines away from a practice site
+const hosted = headers => ({ ...headers, 'x-robots-tag': 'noindex, nofollow' })
 if (closed.length) writeFileSync(join(out, 'static/_closed.txt'), 'there is nothing at this address\n')
 writeFileSync(join(out, 'static/_missing.txt'), 'there is no such file\n')
 
-// once a day, the most the free plan allows, Vercel asks the function to send the emails that are still waiting (server/vercel.ts)
-const cron = '/api/cron/emails'
+// once a day each, the most the free plan allows, Vercel asks the function to send the emails that are still waiting, and to bring fever's sales and
+// delete what need not be kept (server/vercel.ts)
+const crons = [{ path: '/api/cron/emails', schedule: '0 13 * * *' }, { path: '/api/cron/fever', schedule: '0 6 * * *' }]
 
 writeFileSync(join(out, 'config.json'), JSON.stringify({
   version: 3,
-  crons: [{ path: cron, schedule: '0 13 * * *' }],
+  crons,
   routes: [
-    { src: '/(.*)', headers, continue: true },
+    // every address is one or the other, never both. Outside scripts may run on the open ones, when AD_TRACKERS names a company
+    { src: OPEN_PAGES, headers: hosted(pageHeaders('/', trackers)), continue: true },
+    { src: CLOSED_PAGES, headers: hosted(SECURITY_HEADERS), continue: true },
     // Vercel asks at the project's own address, also when that one is closed
-    { src: cron, has: [{ type: 'header', key: 'user-agent', value: 'vercel-cron/.*' }], dest: '/api' },
+    { src: '/api/cron/(emails|fever)', has: [{ type: 'header', key: 'user-agent', value: 'vercel-cron/.*' }], dest: '/api' },
     ...closed.map(host => ({ src: '/(.*)', has: [{ type: 'host', value: host.replace(/[.]/g, '\\.') }], dest: '/_closed.txt', status: 404 })),
     { src: '/assets/(.*)', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true },
     { src: '/(exhibits|fonts|logo)/(.*)', headers: { 'cache-control': 'public, max-age=86400' }, continue: true },
     { src: '/api/(.*)', dest: '/api' },
+    { src: '/go/(.*)', dest: '/api' },   // named links: posters, newsletters, ads
     { handle: 'filesystem' },
     // A script or picture that is not there (its name changed with the last build) must say so. Shown the page instead, a browser would keep
     // that page under the script's name for a year. What is said here goes over what was said about these addresses above.

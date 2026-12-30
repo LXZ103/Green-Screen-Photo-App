@@ -33,7 +33,7 @@ export interface ScanTicket {
 /** ok = let them in · warn = staff decide (send again with confirm) · reject = do not let them in */
 export interface ScanResult {
   result: 'ok' | 'warn' | 'reject'
-  reason: 'admitted' | 'already_used' | 'void' | 'not_found' | 'order_code' | 'wrong_exhibition' | 'wrong_day' | 'early' | 'late'
+  reason: 'admitted' | 'already_used' | 'void' | 'not_found' | 'order_code' | 'wrong_exhibition' | 'wrong_day' | 'early' | 'late' | 'fever'
   /** a short sentence for the person at the door */
   message: string
   ticket: ScanTicket | null

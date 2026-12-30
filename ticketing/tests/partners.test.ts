@@ -83,6 +83,14 @@ describe('partner tickets without a date', () => {
   })
 })
 
+describe('a list in the activity log', () => {
+  it('goes by the name of its file only when it has one: a list that was pasted has none', async () => {
+    const kept = async (row: string, extra: Record<string, unknown>) => (await w.db.one<{ detail: object }>(sql`select detail from audit_log where entity_id = ${(await send('', list([row]), extra)).data.id}`))!.detail
+    expect(await kept('PASS-01,A,,,Open,1', {})).toMatchObject({ filename: 'list.csv', created: 1 })
+    expect(await kept('PASS-02,B,,,Open,1', { filename: undefined })).not.toHaveProperty('filename')
+  })
+})
+
 describe('a long text in a list', () => {
   it('is cut between two characters: half an emoji would keep the whole list out', async () => {
     const face = String.fromCodePoint(0x1f600)   // two units long

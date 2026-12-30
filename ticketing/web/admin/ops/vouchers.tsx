@@ -6,8 +6,9 @@ import { api, qs } from '../../lib/api'
 import { useAction, useLoad } from '../../lib/hooks'
 import { Link, matchPath, navigate, useQuery } from '../../lib/router'
 import { Badge, Button, Field, Note, Select, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
+import { findIn, SearchBox, useSearch } from '../parts/parts'
 import type { AdminPageProps } from '../types'
-import { atHere, Chips, count, Empty, Facts, Kpis, LinkButton, mailed, money, MoneyField, moneyFrom, OpsPage, orderHref, SearchBox, Share, TableCard, useProblems, Waiting } from './ui'
+import { atHere, Chips, count, Empty, Facts, Kpis, LinkButton, mailed, money, MoneyField, moneyFrom, OpsPage, orderHref, Share, TableCard, useProblems, Waiting } from './ui'
 
 // Gift vouchers: /admin/vouchers is the list, /admin/vouchers/new gives one without a sale, /admin/vouchers/<id> is one voucher.
 
@@ -24,24 +25,29 @@ function State({ v }: { v: Pick<OpsVoucherRow, 'status' | 'balance' | 'practice_
   return v.practice_over ? <Badge tone="off" line>only practice</Badge> : v.status === 'void' ? <Badge tone="off" line>switched off</Badge> : v.balance > 0 ? <Badge tone="ok">can be spent</Badge> : <Badge tone="off">all spent</Badge>
 }
 
+/** the currency where an amount does not say it: "$25" is one of many dollars, "COP 25,000" says it itself */
+const unsaid = (v: OpsVoucherRow): string => (/[a-z]{3}/i.test(money(v.initial, v.currency, v.country)) ? '' : v.currency)
+
 // ---- the list ----
 
 function List() {
-  const query = useQuery()
-  const now = { q: query.get('q') ?? '', status: query.get('status') ?? '', offset: Math.max(0, Number(query.get('offset')) || 0) }
-  const asked = qs({ q: now.q, status: now.status, offset: now.offset || undefined })
-  const list = useLoad(() => api.get<OpsVoucherList>(`/api/admin/ops/vouchers${asked}`), [asked])
-  const go = (change: Partial<typeof now>) => navigate(`/admin/vouchers${qs({ ...now, offset: undefined, ...change })}`, { replace: true, keepScroll: true })
-  const data = list.data
+  const query = useQuery(), [q, show] = useSearch('q')
+  const now = { status: query.get('status') ?? '', offset: Math.max(0, Number(query.get('offset')) || 0) }
+  const asked = qs({ status: now.status, offset: now.offset || undefined })
+  const list = useLoad(() => findIn<OpsVoucherList>('/api/admin/ops/vouchers', asked, { q }), [asked, q])
+  const go = (change: Partial<typeof now>, word = q) => show(`/admin/vouchers${qs({ status: now.status, ...change })}`, word)
+  const currencies = useLoad(() => api.get<OpsCurrency[]>('/api/admin/ops/currencies'), [])
+  // (a search can leave those of one currency alone. "$25" would then look like the dollars staff see most)
+  const data = list.data, several = new Set([...currencies.data ?? [], ...data?.rows ?? []].map(x => x.currency)).size > 1
   return (
     <OpsPage title="gift vouchers" sub="every voucher sold in the store or given by staff, and what is left on each" actions={<LinkButton to="/admin/vouchers/new" variant="primary" icon="plus">give a voucher</LinkButton>}>
       <div className="stack" style={{ gap: 12 }}>
-        <SearchBox value={now.q} onChange={q => go({ q })} label="search vouchers" placeholder="code, or the name or email of who bought it or who it is for" />
+        <SearchBox value={q} onChange={word => go({}, word)} label="search vouchers" placeholder="code, or the name or email of who bought it or who it is for" />
         <Chips label="which vouchers" value={now.status} onChange={status => go({ status })} options={[{ value: '', label: 'all' }, { value: 'active', label: 'switched on' }, { value: 'void', label: 'switched off' }]} />
       </div>
       <Waiting of={list}>
         {() => !data || !data.rows.length ? (
-          <Empty>{now.q || now.status ? 'no voucher matches that.' : 'no gift vouchers yet. they appear here when one is bought in the store, or when you give one.'}</Empty>
+          <Empty>{q || now.status ? 'no voucher matches that.' : 'no gift vouchers yet. they appear here when one is bought in the store, or when you give one.'}</Empty>
         ) : (
           <>
             <TableCard dim={list.loading}>
@@ -55,7 +61,7 @@ function List() {
                       <td className="admin-ops-wide">
                         {v.source === 'issued' ? <span className="muted">given by staff</span> : <div className="admin-ops-two"><span className="keep">{v.purchaser_name || 'a guest'}</span><small>order <span className="mono">{v.order_number}</span></small></div>}
                       </td>
-                      <td className="right num"><div className="admin-ops-two"><span className="strong">{money(v.balance, v.currency, v.country)}</span><small>of {money(v.initial, v.currency, v.country)}</small></div></td>
+                      <td className="right num"><div className="admin-ops-two"><span className="strong">{money(v.balance, v.currency, v.country)}</span><small>of {money(v.initial, v.currency, v.country)}{several && unsaid(v) ? <span className="keep"> · {v.currency}</span> : null}</small></div></td>
                       <td style={{ width: '14%' }}><Share part={v.initial ? v.balance / v.initial : 0} label={`${money(v.balance, v.currency, v.country)} left of ${money(v.initial, v.currency, v.country)}`} /></td>
                       <td><State v={v} /></td>
                       <td className="admin-ops-wide">{atHere(v.created_at)}</td>
@@ -166,7 +172,7 @@ function One({ id }: { id: string }) {
         return (
           <OpsPage
             title={<span className="mono">{v.code}</span>}
-            sub={<span className="row wrapping" style={{ gap: 10 }}><span>gift voucher · {v.source === 'issued' ? 'given by staff' : 'bought by a guest'}</span><State v={v} /></span>}
+            sub={<span className="row wrapping" style={{ gap: 10 }}><span>gift voucher{unsaid(v) ? <> in <span className="keep">{v.currency}</span></> : null} · {v.source === 'issued' ? 'given by staff' : 'bought by a guest'}</span><State v={v} /></span>}
             crumb={{ to: '/admin/vouchers', label: 'gift vouchers' }}
             actions={<>
               <Button icon="edit" onClick={() => setOpen('adjust')}>change the balance</Button>

@@ -29,8 +29,8 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 .bo-dialog { display: flex; flex-direction: column; gap: 16px; }
 .bo-problem { font-size: 13px; color: var(--im-bad); }
 
-/* on or off: white when on */
-.bo-switch { display: inline-flex; align-items: center; gap: 12px; background: none; border: 0; padding: 4px 0; cursor: pointer; text-align: left; color: inherit; min-height: 44px; }
+/* on or off: white when on. relative: the words for a screen reader stay inside it, instead of making the page wider where a table is cut off */
+.bo-switch { position: relative; display: inline-flex; align-items: center; gap: 12px; background: none; border: 0; padding: 4px 0; cursor: pointer; text-align: left; color: inherit; min-height: 44px; }
 .bo-switch > i { flex: none; width: 46px; height: 28px; border-radius: 99px; background: var(--im-s3); position: relative; transition: background .15s; }
 .bo-switch > i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--im-t2); transition: transform .15s, background .15s; }
 .bo-switch[aria-checked='true'] > i { background: #fff; }
@@ -42,8 +42,7 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 @media (min-width: 701px) { .admin-form > .bo-switch { align-self: start; margin-top: 30px; } }
 
 /* the parts of one thing, as a row of links: the one you are on is white */
-.bo-tabs { display: flex; gap: 2px; overflow-x: auto; background: var(--im-sunk); border-radius: 999px; padding: 4px; max-width: 100%; align-self: flex-start; scrollbar-width: none; }
-.bo-tabs::-webkit-scrollbar { display: none; }
+.bo-tabs { display: flex; flex-wrap: wrap; gap: 2px; background: var(--im-sunk); border-radius: 26px; padding: 4px; max-width: 100%; align-self: flex-start; }
 .bo-tabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 999px; font-weight: 600; font-size: 14px; color: var(--im-t2); text-decoration: none; white-space: nowrap; }
 @media (hover: hover) { .bo-tabs a:hover { color: #fff; } }
 .bo-tabs a[aria-current='page'] { background: #fff; color: #000; }
@@ -61,7 +60,7 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 .bo-table-card .table a { text-decoration: none; }
 .bo-table-card .table a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .bo-two-line { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.bo-two-line small { color: var(--im-t3); font-size: 13px; overflow-wrap: anywhere; }
+.bo-two-line small { color: var(--im-t3); font-size: 13px; overflow-wrap: break-word; }
 .bo-nowrap { white-space: nowrap; }
 .bo-off td { color: var(--im-t3); }
 @media (max-width: 1100px) {
@@ -73,6 +72,8 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 @media (max-width: 1000px) { .bo-wide-only { display: none; } }
 /* the order list needs more room than any iPad has beside the menu */
 @media (max-width: 1400px) { .bo-orders .bo-wide-only { display: none; } }
+/* on a narrow screen the name is enough: the address stands on the order itself */
+@media (max-width: 760px) { .bo-orders .bo-two-line small.keep { display: none; } }
 
 /* filters above a list: small fields with their names above them */
 .bo-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; align-items: end; }
@@ -169,13 +170,21 @@ body:has(.bo-savebar) .toasts { bottom: calc(92px + env(safe-area-inset-bottom))
 .bo-time[aria-pressed='true'] { background: #fff; color: #000; border-color: #fff; }
 .bo-time[aria-pressed='true'] small { color: rgba(0, 0, 0, .6); }
 .bo-time:disabled { opacity: .35; cursor: not-allowed; }
-.bo-cap-row { display: grid; grid-template-columns: 104px minmax(120px, 1fr) minmax(0, 150px) auto; gap: 16px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--im-line); font-size: 14px; }
+.bo-cap-row { display: grid; grid-template: 'time count state acts' / 104px minmax(120px, 1fr) minmax(0, 150px) auto; gap: 16px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--im-line); font-size: 14px; }
 .bo-cap-row:first-child { border-top: 0; }
-.bo-cap-row .time { font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
-.bo-cap-row .acts { display: flex; gap: 8px; justify-content: flex-end; }
+.bo-cap-row .time { grid-area: time; font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
+.bo-cap-row .state { grid-area: state; }
+.bo-cap-row .acts { grid-area: acts; display: flex; gap: 8px; justify-content: flex-end; }
 .bo-cap-row.shut .time, .bo-cap-row.gone .time { color: var(--im-t3); }
-.bo-cap-count { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-@media (max-width: 760px) { .bo-cap-row { grid-template-columns: 64px minmax(0, 1fr) auto; } .bo-cap-row .state { display: none; } }
+.bo-cap-row .troubles { grid-column: 1 / -1; gap: 8px; }
+.bo-cap-count { grid-area: count; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* narrow: that a time is on sale, or over, goes without saying. closed, full and only fever do not: they stand under the time, and the rows of 1fr keep the two in the middle. on a phone how it sells gets a line of its own */
+@media (max-width: 760px) {
+  .bo-cap-row { grid-template: '. count acts' 1fr 'time count acts' 'state count acts' '. count acts' 1fr / 96px minmax(0, 1fr) auto; row-gap: 0; }
+  .bo-cap-row .state.quiet { display: none; }
+  .bo-cap-row .troubles { margin-top: 12px; }
+}
+@media (max-width: 560px) { .bo-cap-row { grid-template: '. acts' 1fr 'time acts' 'state acts' '. acts' 1fr 'count count' / minmax(0, 1fr) auto; } .bo-cap-count { margin-top: 10px; } }
 
 /* a key shown once */
 .bo-key { background: var(--im-sunk); border: 1.5px solid var(--im-line-2); border-radius: var(--im-r2); padding: 16px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 15px; text-transform: none; overflow-wrap: anywhere; user-select: all; line-height: 1.5; }

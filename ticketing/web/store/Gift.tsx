@@ -5,8 +5,9 @@ import { useAction, useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, navigate } from '../lib/router'
 import { Button, Failed, Field, Note, TextArea, TextInput } from '../ui/kit'
+import { visit } from './arrival'
 import { loadGift, rememberGift, saveGift } from './cart'
-import { BackLink, Cur, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, mixed, Num, Picture, tint, Title, useConfig, useErrorText, useProblem, useTitle } from './parts'
+import { BackLink, Cur, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, mixed, moveInGroup, Num, Picture, tint, Title, useConfig, useErrorText, useNoMail, useProblem, useTitle } from './parts'
 
 // Gift vouchers. Every exhibition has its own design; a voucher can be spent on any exhibition priced in the same currency.
 
@@ -46,7 +47,7 @@ export function Gift() {
       <section className="card pad stack" style={{ maxWidth: 560 }}>
         <h2>{t('gift.checkTitle')}</h2>
         <form className="row wrapping" onSubmit={e => { e.preventDefault(); void check.run() }}>
-          <TextInput className="store-code keep" aria-label={t('pay.voucherCode')} placeholder="GIFT-XXXX-XXXX-XXXX" value={code} onChange={e => setCode(e.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} maxLength={40} />
+          <TextInput className="store-code keep" aria-label={t('pay.voucherCode')} placeholder="GIFT-XXXX-XXXX-XXXX" value={code} onChange={e => { setCode(e.target.value); check.clear() }} autoCapitalize="characters" autoComplete="off" spellCheck={false} maxLength={40} />
           <Button type="submit" busy={check.busy} disabled={code.trim().length < 4}>{t('gift.check')}</Button>
         </form>
         {check.error ? <p className="small store-bad">{errorText(check.error)}</p> : null}
@@ -65,7 +66,7 @@ export function Balance({ voucher, runs }: { voucher: { code: string; currency: 
 
 export function GiftBuy({ slug }: { slug: string }) {
   const { t, tx, tl, money, locale, suggest } = useI18n()
-  const { practice, mail } = useConfig()
+  const { practice, mail } = useConfig(), noMail = useNoMail()
   const errorText = useErrorText()
   const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
   const run = load.data
@@ -88,7 +89,7 @@ export function GiftBuy({ slug }: { slug: string }) {
     try {
       const order = await api.post<OrderView>('/api/voucher-orders', {
         run: slug, amount, locale, recipient_name: f.recipient_name.trim(), recipient_email: f.recipient_email.trim(), ...(f.message.trim() ? { message: f.message.trim() } : {}),
-        buyer: { name: f.name.trim(), email: f.email.trim() },
+        buyer: { name: f.name.trim(), email: f.email.trim() }, ...visit(),
       })
       rememberGift(slug, order.token)   // what is filled in stays until the voucher is paid for, for a guest who comes back
       navigate(`/o/${order.token}`)
@@ -109,7 +110,7 @@ export function GiftBuy({ slug }: { slug: string }) {
   const m = (a: number) => money(a, run.currency, run.venue.country)
   /** practice mode writes to nobody but the buyer */
   const kept = practice && !(mail && isEmail(f.email) && f.recipient_email.trim().toLowerCase() === f.email.trim().toLowerCase())
-  const set = (k: 'recipient_name' | 'recipient_email' | 'message' | 'name' | 'email') => (e: { target: { value: string } }) => setF(prev => ({ ...prev, [k]: e.target.value }))
+  const set = (k: 'recipient_name' | 'recipient_email' | 'message' | 'name' | 'email') => (e: { target: { value: string } }) => { setF(prev => ({ ...prev, [k]: e.target.value })); setProblems(p => (p[k] ? { ...p, [k]: undefined } : p)); if (buy.error?.fields) buy.clear() }
 
   return (
     <div className="wrap store-gift" style={tint(run.tint)}>
@@ -135,20 +136,20 @@ export function GiftBuy({ slug }: { slug: string }) {
           <Title>{t('gift.buyTitle')}</Title>
           <div className="stack" style={{ gap: 8 }}>
             <span className="eyebrow">{t('gift.amount')}</span>
-            <div className="store-amounts" role="radiogroup" aria-label={t('gift.amount')}>
-              {run.voucher.amounts.map(a => <button key={a} type="button" role="radio" aria-checked={a === amount} className="store-amount num" onClick={() => setF(prev => ({ ...prev, amount: a }))}>{m(a)}</button>)}
+            <div className="store-amounts" role="radiogroup" aria-label={t('gift.amount')} onKeyDown={moveInGroup}>
+              {run.voucher.amounts.map(a => <button key={a} type="button" role="radio" aria-checked={a === amount} tabIndex={a === amount ? 0 : -1} className="store-amount num" onClick={() => setF(prev => ({ ...prev, amount: a }))}>{m(a)}</button>)}
             </div>
           </div>
           <div className="stack" style={{ gap: 14 }}>
             <span className="eyebrow">{t('gift.who')}</span>
             <Field label={t('gift.theirName')} error={problems.recipient_name}><TextInput value={f.recipient_name} bad={!!problems.recipient_name} onChange={set('recipient_name')} maxLength={120} autoComplete="off" /></Field>
-            <Field label={t('gift.theirEmail')} hint={t(kept ? 'gift.theirEmailKept' : 'gift.theirEmailHint')} error={problems.recipient_email}><TextInput type="email" inputMode="email" autoCapitalize="none" value={f.recipient_email} bad={!!problems.recipient_email} onChange={set('recipient_email')} maxLength={200} autoComplete="off" /></Field>
+            <Field label={t('gift.theirEmail')} hint={t(kept ? 'gift.theirEmailKept' : noMail ? 'gift.theirEmailNone' : 'gift.theirEmailHint')} error={problems.recipient_email}><TextInput type="email" inputMode="email" autoCapitalize="none" value={f.recipient_email} bad={!!problems.recipient_email} onChange={set('recipient_email')} maxLength={200} autoComplete="off" /></Field>
             <Field label={t('gift.message')} hint={`${f.message.length} / 500`}><TextArea value={f.message} onChange={set('message')} maxLength={500} rows={3} /></Field>
           </div>
           <div className="stack" style={{ gap: 14 }}>
             <span className="eyebrow">{t('gift.you')}</span>
             <Field label={t('form.name')} error={problems.name}><TextInput name="name" autoComplete="name" value={f.name} bad={!!problems.name} onChange={set('name')} maxLength={120} /></Field>
-            <Field label={t('form.email')} hint={t('gift.yourEmailHint')} error={problems.email}><TextInput type="email" name="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={f.email} bad={!!problems.email} onChange={set('email')} maxLength={200} /></Field>
+            <Field label={t('form.email')} hint={noMail ?? t('gift.yourEmailHint')} error={problems.email}><TextInput type="email" name="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={f.email} bad={!!problems.email} onChange={set('email')} maxLength={200} /></Field>
           </div>
           {buy.error ? <Note tone="bad">{errorText(buy.error)}</Note> : null}
           <Button type="submit" variant="primary" size="big" block busy={buy.busy} disabled={amount == null}>{amount != null ? <span>{tx('gift.toPay', { amount: <Num>{m(amount)}</Num> })}</span> : t('common.continue')}</Button>

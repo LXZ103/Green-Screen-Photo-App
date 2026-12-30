@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import type { L } from '../../../shared/api'
 import type { Paged } from '../../../shared/api-admin'
-import { ApiFailure } from '../../lib/api'
-import { Link } from '../../lib/router'
+import { api, ApiFailure } from '../../lib/api'
+import { Link, navigate, useQuery } from '../../lib/router'
 import { Button, Field, Icon, Loading, Failed, Sheet, TextArea, TextInput, ToastText, type IconName } from '../../ui/kit'
 import './parts.css'
 
@@ -283,7 +283,13 @@ export function Switch({ on, onChange, label, hint, disabled }: { on: boolean; o
 }
 
 export function Tabs({ tabs, current }: { tabs: { to: string; label: string }[]; current: string }) {
-  return <nav className="bo-tabs" aria-label="parts of this page">{tabs.map(t => <Link key={t.to} to={t.to} aria-current={t.to === current ? 'page' : undefined}>{t.label}</Link>)}</nav>
+  const bar = useRef<HTMLElement>(null)
+  // with more tabs than room the bar moves sideways: the open one goes to its middle, so that it is seen, and so are its neighbours
+  useEffect(() => {
+    const all = bar.current?.getBoundingClientRect(), open = bar.current?.querySelector('[aria-current]')?.getBoundingClientRect()
+    if (all && open) bar.current!.scrollLeft += (open.left + open.right - all.left - all.right) / 2
+  }, [current])
+  return <nav ref={bar} className="bo-tabs" aria-label="parts of this page">{tabs.map(t => <Link key={t.to} to={t.to} aria-current={t.to === current ? 'page' : undefined}>{t.label}</Link>)}</nav>
 }
 
 export function Pager({ list, onPage, what }: { list: Paged<unknown>; onPage: (page: number) => void; what: string }) {
@@ -322,6 +328,26 @@ export function SearchBox({ value, onChange, placeholder, label }: { value: stri
     </label>
   )
 }
+
+/**
+ * What a list is searched for, and the way to another view of it. A guest's name or address may stand in no address, neither of a page nor of a request, because servers
+ * and browsers write those down. So the word stays beside the page in the browser's history, and whoever comes back from an opened order finds the same search.
+ * A link inside the app can bring one along, such as an order's number
+ */
+export function useSearch(name: string): [word: string, show: (to: string, word: string) => void] {
+  const linked = useQuery().get(name) ?? '', kept: unknown = history.state?.[name]
+  const [, draw] = useState(0)
+  return [typeof kept === 'string' ? kept : linked, (to, word) => {
+    // the address says no more than that something is looked for. With that the menu leads back to the whole list: a link to the address somebody is at does nothing
+    const at = word ? `${to}${to.includes('?') ? '&' : '?'}find=1` : to
+    navigate(at, { replace: true, keepScroll: true })
+    history.replaceState({ ...history.state, [name]: word }, '', at)
+    draw(n => n + 1)   // (the address may be the same as before)
+  }]
+}
+/** one page of a list, by the filters in its address. With a search word it is asked for in the body */
+export const findIn = <T,>(path: string, filters: string, word: Record<string, string>): Promise<T> =>
+  Object.values(word).some(Boolean) ? api.post<T>(`${path}/find`, { ...Object.fromEntries(new URLSearchParams(filters)), ...word }) : api.get<T>(path + filters)
 
 /** copies a text and says so */
 export function CopyButton({ text, label = 'copy', onCopied, white }: { text: string; label?: string; onCopied?: () => void; white?: boolean }) {

@@ -421,7 +421,7 @@ describe('finding orders', () => {
     const sent = (await w.api('POST', `/api/staff/orders/${a.order.id}/resend`, { email: 'Guest@Example.com' })).data as StaffOrder
     expect(sent.view.buyer.email).toBe('guest@example.com')
     expect(sent.emails.map(m => [m.kind, m.to])).toEqual([['confirmation', 'guest@example.com']])
-    expect(sent.audit.find(x => x.action === 'order.resent')).toMatchObject({ actor: 'Owner', detail: { to: 'guest@example.com', corrected: true } })
+    expect(sent.audit.find(x => x.action === 'order.resent')).toMatchObject({ actor: 'Owner', detail: { address_corrected: true } })
     const again = (await w.api('POST', `/api/staff/orders/${a.order.id}/resend`, {})).data as StaffOrder
     expect(again.emails).toHaveLength(2)
     expect((await w.api('POST', `/api/staff/orders/${a.order.id}/resend`, { email: 'nope' })).status).toBe(400)

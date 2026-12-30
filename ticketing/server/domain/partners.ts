@@ -1,12 +1,13 @@
 import type { Access, L } from '../../shared/api'
 import type { ImportDone, ImportOutcome, ImportProblem, OpsImport, OpsImportRow, OpsPartner, PartnerInput } from '../../shared/api-ops'
 import { codeFromScan } from '../../shared/codes'
+import { CsvError, parseCsv as splitCsv, separatorOf } from '../../shared/csv'
 import { sql, type Db } from '../db/index'
 import { bad, conflict, notFound } from '../lib/http'
 import { newId } from '../lib/ids'
 import { isDate } from '../lib/tz'
 import { audit } from './audit'
-import { capacityOf, hoursOn, releaseExpiredHolds, runState, slotTimesOn, ticketTypesOf, type RunRow } from './catalog'
+import { capacityOf, hoursOn, releaseExpiredHolds, roomFor, runState, slotTimesOn, ticketTypesOf, type RunRow } from './catalog'
 
 // Partner sellers: other companies sell tickets on their own systems and send us the list, so their tickets scan at our door.
 // A list is checked first (nothing is saved), then imported: every good row becomes a ticket of ours with the partner's own code.
@@ -71,51 +72,10 @@ export async function updatePartner(db: Db, who: Who, id: string, input: Partial
 
 // ---- reading a list ----
 
-/**
- * Splits CSV text into rows of cells. Fields may be quoted, and a quoted field may hold the separator, line breaks and doubled quotes.
- * Lines may end in any of the usual ways; a byte-order mark at the start is dropped. A blank line comes back as a row with one empty cell.
- */
+export { separatorOf }
+/** the reader the browser uses too (shared/csv.ts); what is wrong with a list is answered like any other refusal */
 export function parseCsv(input: string, separator: string): string[][] {
-  const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input
-  const rows: string[][] = []
-  let row: string[] = []
-  let cell = ''
-  let quoted = false     // inside a quoted field
-  let wasQuoted = false  // the field being read began with a quote
-  let i = 0
-  const endCell = () => { row.push(wasQuoted ? cell : cell.trim()); cell = ''; wasQuoted = false }
-  const endRow = () => { endCell(); rows.push(row); row = [] }
-  while (i < text.length) {
-    const ch = text[i]
-    if (quoted) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') { cell += '"'; i += 2; continue }
-        quoted = false; i++; continue
-      }
-      cell += ch; i++; continue
-    }
-    if (ch === '"' && !wasQuoted && cell.trim() === '') { quoted = true; wasQuoted = true; cell = ''; i++; continue }
-    if (ch === separator) { endCell(); i++; continue }
-    if (ch === '\r' || ch === '\n') { endRow(); i += ch === '\r' && text[i + 1] === '\n' ? 2 : 1; continue }
-    if (!wasQuoted || ch.trim() !== '') cell += ch   // spaces after a closing quote are dropped
-    i++
-  }
-  if (quoted) throw bad('open_quote', `row ${rows.length + 1} opens a quote (") that is never closed: fix that row and try again`)
-  if (cell !== '' || wasQuoted || row.length) endRow()
-  return rows
-}
-
-/** commas, semicolons or tabs: whichever the first line with anything on it uses most, counting only outside quotes */
-export function separatorOf(input: string): string {
-  const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input
-  const first = text.split(/\r\n|\r|\n/).find(line => line.trim() !== '') ?? ''
-  const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0 }
-  let quoted = false
-  for (const ch of first) {
-    if (ch === '"') quoted = !quoted
-    else if (!quoted && ch in counts) counts[ch]++
-  }
-  return counts[';'] > counts[','] && counts[';'] >= counts['\t'] ? ';' : counts['\t'] > counts[','] ? '\t' : ','
+  try { return splitCsv(input, separator) } catch (e) { throw e instanceof CsvError ? bad(e.code, e.message) : e }
 }
 
 interface Good { row: number; code: string; holder: string | null; label: L; admits: number; access: Access; date: string | null; time: string | null }
@@ -290,21 +250,20 @@ export async function runImport(db: Db, who: Who, run: RunRow, input: { partner_
     for (const rows of byPlace(fresh).values()) {
       const kind = kindOf(rows[0].access)
       const date = rows[0].date ?? '', time = rows[0].time ?? ''
-      const capacity = capacityOf(run, kind)
       await tx.run(sql`insert into slots (id, run_id, kind, date, time) values (${newId('slt')}, ${run.id}, ${kind}, ${date}, ${time}) on conflict (run_id, kind, date, time) do nothing`)
       // the one statement that decides: the count goes up only if everything still fits
       const take = (n: number) => tx.one<{ id: string }>(sql`
         update slots set sold = sold + ${n}
         where run_id = ${run.id} and kind = ${kind} and date = ${date} and time = ${time} and not closed
-          and sold + held + ${n} <= coalesce(capacity_override, ${capacity})
+          and sold + held + ${n} <= ${roomFor(kind)}
         returning id`)
       let fits = rows
       let slot = await take(rows.reduce((n, g) => n + g.admits, 0))
       if (!slot) {
         // not all of them fit. Hold the row still, see what is left, and take as many as fit, in the order of the file.
-        const s = (await tx.one<{ capacity_override: number | null; sold: number; held: number; closed: boolean }>(sql`
-          select capacity_override, sold, held, closed from slots where run_id = ${run.id} and kind = ${kind} and date = ${date} and time = ${time} for update`))!
-        fits = fit(rows, (s.capacity_override ?? capacity) - s.sold - s.held, s.closed, list.problems)
+        const s = (await tx.one<{ room: number; sold: number; held: number; closed: boolean }>(sql`
+          select ${roomFor(kind)} as room, sold, held, closed from slots where run_id = ${run.id} and kind = ${kind} and date = ${date} and time = ${time} for update`))!
+        fits = fit(rows, s.room - s.sold - s.held, s.closed, list.problems)
         const n = fits.reduce((sum, g) => sum + g.admits, 0)
         slot = n ? await take(n) : undefined
         if (n && !slot) throw conflict('busy', 'places changed while this list was being imported: nothing was saved. try again')
@@ -335,7 +294,7 @@ export async function runImport(db: Db, who: Who, run: RunRow, input: { partner_
     const result = outcome(list.total, made, list.problems)
     await tx.run(sql`insert into partner_imports (id, org_id, partner_id, run_id, filename, total, created, skipped, problems, staff_id, created_at)
       values (${id}, ${orgId}, ${partner.id}, ${run.id}, ${input.filename?.trim().slice(0, 200) || null}, ${result.total}, ${result.created}, ${result.skipped}, ${sql.json(result.problems)}, ${who.staffId ?? null}, ${now})`)
-    await audit(tx, who, 'partner.imported', 'partner_import', id, { partner: partner.name, run: run.slug, filename: input.filename ?? null, total: result.total, created: result.created, skipped: result.skipped, people: result.people })
+    await audit(tx, who, 'partner.imported', 'partner_import', id, { partner: partner.name, run: run.slug, ...(input.filename ? { filename: input.filename } : {}), total: result.total, created: result.created, skipped: result.skipped, people: result.people })
     return { id, ...result }
   })
 }

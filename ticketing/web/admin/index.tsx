@@ -3,15 +3,17 @@ import type { Me } from '../../shared/api-staff'
 import { Link, matchPath, usePath } from '../lib/router'
 import { atLeast, PracticeStrip, StaffOnly } from '../lib/session'
 import { Button, Icon, Loading, Wordmark } from '../ui/kit'
+import { MARKETING_PAGES } from './marketing/pages'
 import { OPS_PAGES } from './ops/pages'
 import { ADMIN_PAGES } from './pages'
 import type { AdminPage } from './types'
 import './admin.css'
 
 // The back office's frame: sign-in, the menu, and whichever page the address names.
-// Pages register themselves in pages.tsx and ops/pages.tsx; nothing here knows what they do.
+// Pages register themselves in pages.tsx, ops/pages.tsx and marketing/pages.tsx; nothing here knows what they do.
 const GROUPS: { id: AdminPage['group']; label: string }[] = [
-  { id: 'overview', label: 'overview' }, { id: 'sales', label: 'sales' }, { id: 'setup', label: 'set up' }, { id: 'people', label: 'people and devices' },
+  { id: 'overview', label: 'overview' }, { id: 'sales', label: 'sales' }, { id: 'marketing', label: 'marketing' },
+  { id: 'setup', label: 'set up' }, { id: 'people', label: 'people and devices' },
 ]
 
 export default function Admin() {
@@ -21,7 +23,7 @@ export default function Admin() {
 function Frame({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
   const path = usePath()
   const [menu, setMenu] = useState(false)
-  const pages = [...ADMIN_PAGES, ...OPS_PAGES].filter(p => atLeast(me, p.min ?? 'manager'))
+  const pages = [...ADMIN_PAGES, ...OPS_PAGES, ...MARKETING_PAGES].filter(p => atLeast(me, p.min ?? 'manager'))
   // the longest matching address wins, so /admin/runs/123 goes to "runs", not to a page at /admin
   const current = pages.filter(p => matchPath(`/admin/${p.path}/*`, path)).sort((a, b) => b.path.length - a.path.length)[0] ?? (matchPath('/admin', path) ? pages[0] : undefined)
   const Page = current?.component

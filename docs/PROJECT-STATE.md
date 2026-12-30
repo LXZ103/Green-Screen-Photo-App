@@ -43,7 +43,7 @@ it. The project's own guessable address answers "nothing here". The owner passwo
 `ticketing/README.md` ("On Vercel with a Postgres database"); always use the `vercel` command line with `--scope goodsuits-team`,
 and run the database set-up first when `server/db/schema.ts` changed.
 
-**Verified for tickets (2026-12-28 and 29, on a Mac, in headless Chrome and the real desktop app):** 575 tests and the type check;
+**Verified for tickets (2026-12-28 and 29, on a Mac, in headless Chrome and the real desktop app):** its tests and the type check;
 the production build; a whole purchase on a phone-sized screen in English and Spanish (timed, day and open tickets, promo
 code, gift voucher bought and spent, group request, finding and moving an order); the box office on a tablet-sized screen (cash
 sale with change, voucher sale, lookup, move, part and full refund, day totals); the door with a pretend camera, a handheld
@@ -58,6 +58,32 @@ Vercel, a native speaker's read of the Spanish, legal and tax wording.
 staff see, and these documents) led to well over a hundred repairs. The rules that came with it are marked *(review)* in `TICKETS-DECISIONS.md`.
 Database version 4: run the set-up before sending this version to a hosted copy. Two things now stop that build or start on purpose:
 no `PUBLIC_URL`, and an owner password under ten characters.
+
+**Marketing, next to Fever (since 2026-12-29).** The owner wants to see which marketing sold which ticket, while Fever goes on selling
+too. This part has named links with QR codes for our own pages and for pages at Fever, one report over both sellers, the question
+whether a visitor's link may be remembered, "how did you hear about us", a news list, waiting lists for shows that are only coming,
+Fever's sales (from a file, or directly once Fever gives access), places that two sellers share, and ad trackers for Google, Meta and
+TikTok. `ticketing/README.md` ("Marketing") says how it works, `TICKETS-DECISIONS.md` what was chosen for it. Database version 5: run
+the set-up before sending this version to a hosted copy.
+**Not switched on yet:** ad trackers (`AD_TRACKERS` is empty, so no page lets a script from outside in, and nobody has typed in an id);
+Fever's direct figures (no name and password from Fever yet); and, outside practice mode, news and waiting lists too, until an owner has filled in the
+postal address, a support email and the address of a privacy page. Nothing has been sent to or asked from Fever, Google, Meta or TikTok:
+everything was built and tried with invented answers.
+**Only the company can do this:** fill in those three facts; get one real list of orders out of Fever (without names and emails), because its
+columns are not public; ask Fever for its sales figures and whether another desk may sell part of the places; try one link and one real
+purchase on a Fever page before anything is printed; have a lawyer read the texts guests say yes to; decide on a paid host before real
+guests come (Vercel's free plan is for non-commercial use).
+
+**Verified for the marketing part (2026-12-29, on a Mac, in headless Chrome):** all 1,426 tests of the tickets app and the type check; `scripts/check-trackers.mjs`,
+58 of 58 (nothing is kept and no outside script loads before a yes); the same money in four reports over about 2,400 random orders in five
+time zones; about 25,500 random steps on places that two sellers share, none sold twice; the same Fever list loaded twice counts once;
+19,000 rows load; the update from version 2 and from 4 keeps every old row, also when it is stopped halfway and when three servers start at
+once, and it was tried on the hosted Postgres in a transaction that was undone. What five checkers found (71 points) is repaired, apart from
+a few small ones, and three reviewers then tried to break the repairs.
+**NOT verified for the marketing part:** a real list or an answer from Fever (all rules about lists were tried with invented ones; a list
+without ticket codes that is cut by visit day can still replace part of an order), the ad companies' own scripts, a real email service,
+two people at the same moment on the hosted Postgres, Firefox, Safari and real phones, a screen reader, the Spanish by a native speaker, and
+the privacy wording by a lawyer.
 
 Everything that was chosen without asking the owner is listed in `TICKETS-DECISIONS.md`, for the owner to confirm or change.
 

@@ -1,5 +1,5 @@
 import type { L, Locale } from '../../shared/api'
-import { clock, longDate, tl } from '../../shared/format'
+import { clockOnScreen, longDate, tl } from '../../shared/format'
 import { formatMoney } from '../../shared/money'
 
 // Everything the kiosk says to guests, in both languages. Write normal sentences: the page does the lowercasing.
@@ -136,6 +136,18 @@ const en = {
   'done.clears.other': 'this screen clears in {n} seconds',
   'done.codes': '{from} to {to} of {of}',
   'done.qr': 'ticket code',
+
+  'heard.ask': 'how did you hear about us? (optional)',
+  'heard.thanks': 'thank you.',
+  'heard.poster': 'a poster or flyer',
+  'heard.friends': 'friends or family',
+  'heard.social': 'social media',
+  'heard.search': 'a search or a website',
+  'heard.newsletter': 'a newsletter',
+  'heard.press': 'radio, tv or press',
+  'heard.passing': 'walked past',
+  'heard.fever': 'fever',
+  'heard.other': 'something else',
 
   'idle.title': 'are you still there?',
   'idle.sub.one': 'this screen starts again in 1 second',
@@ -286,6 +298,18 @@ const es: Record<Word, string> = {
   'done.codes': '{from} a {to} de {of}',
   'done.qr': 'código de la entrada',
 
+  'heard.ask': '¿cómo nos conociste? (opcional)',
+  'heard.thanks': 'gracias.',
+  'heard.poster': 'un cartel o folleto',
+  'heard.friends': 'amigos o familia',
+  'heard.social': 'redes sociales',
+  'heard.search': 'un buscador o una web',
+  'heard.newsletter': 'un boletín por correo',
+  'heard.press': 'radio, tele o prensa',
+  'heard.passing': 'pasaba por aquí',
+  'heard.fever': 'fever',
+  'heard.other': 'otra cosa',
+
   'idle.title': '¿sigues ahí?',
   'idle.sub.one': 'esta pantalla empezará de nuevo en 1 segundo',
   'idle.sub.other': 'esta pantalla empezará de nuevo en {n} segundos',
@@ -334,7 +358,7 @@ export function wordsFor(locale: Locale, currency: string, country: string): Wor
     n: (base, count, vars) => say(locale, `${base}.${count === 1 ? 'one' : 'other'}` as Word, { n: count, ...vars }),
     tl: text => tl(text, locale),
     money: amount => formatMoney(amount, currency, locale, country, true),
-    time: time => clock(time, locale),
+    time: time => clockOnScreen(time, locale),
     date: date => longDate(date, locale),
   }
 }

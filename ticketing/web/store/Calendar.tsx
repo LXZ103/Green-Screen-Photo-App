@@ -19,8 +19,21 @@ const addMonth = (month: string, by: number): string => {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
 }
 const STATE: Record<Availability, Key> = { available: 'cal.available', low: 'cal.low', sold_out: 'cal.soldOut', closed: 'cal.closed', past: 'cal.past' }
+/** the months in which there may be a day to choose: two years at most */
+const monthsOf = (from: string, until: string): string[] => {
+  const all: string[] = []
+  for (let month = monthOf(from); month <= monthOf(until) && all.length < 24; month = addMonth(month, 1)) all.push(month)
+  return all
+}
+const loadMonth = (slug: string, access: Access, month: string) => api.get<CalendarView>(`/api/runs/${encodeURIComponent(slug)}/calendar${qs({ access, month })}`)
 
-export function MonthCalendar({ slug, access, country, from, until, value, onPick }: {
+/** the first of these kinds of ticket that has a day to choose, or null when none of them has any more */
+export async function stillFree(slug: string, kinds: Access[], from: string, until: string): Promise<Access | null> {
+  for (const access of kinds) for (const month of monthsOf(from, until)) if ((await loadMonth(slug, access, month)).first_available) return access
+  return null
+}
+
+export function MonthCalendar({ slug, access, country, from, until, value, onPick, onNone }: {
   slug: string
   access: Access
   /** the venue's country, for which day the week starts on */
@@ -31,20 +44,28 @@ export function MonthCalendar({ slug, access, country, from, until, value, onPic
   until: string
   value: string | null
   onPick: (day: CalendarDay) => void
+  /** every month was looked at, and none has a day to choose. Without it, as where a visit is moved, the chosen day stays in view */
+  onNone?: () => void
 }) {
   const { t, month: monthText, date: dateText, locale } = useI18n()
   const errorText = useErrorText()
   const [month, setMonth] = useState(() => monthOf(value && value >= from ? value : from))
-  const hops = useRef(0)
-  const cal = useLoad(() => api.get<CalendarView>(`/api/runs/${encodeURIComponent(slug)}/calendar${qs({ access, month })}`), [slug, access, month])
+  /** the months without a day to choose, until there is one: from then on none is skipped */
+  const empty = useRef(new Set<string>()), found = useRef(false)
+  const cal = useLoad(() => loadMonth(slug, access, month), [slug, access, month])
   const days = cal.data && cal.data.month === month && cal.data.access === access ? cal.data.days : null
 
-  // a month with nothing left to book is skipped, so the guest lands where there is something to choose
+  // a month with nothing left to book is skipped, so the guest lands where there is something to choose. Also when a day was chosen before: its places may have gone
   useEffect(() => {
     const c = cal.data
-    if (!c || c.month !== month || value) return
-    if (!c.first_available && month < monthOf(until) && hops.current < 8) { hops.current++; setMonth(addMonth(month, 1)) }
-  }, [cal.data, month, until, value])
+    if (!c || c.month !== month || (value && !onNone)) return
+    if (c.first_available) found.current = true
+    if (found.current) return
+    empty.current.add(month)
+    const next = monthsOf(from, until).find(m => !empty.current.has(m))
+    if (next) setMonth(next)
+    else onNone?.()
+  }, [cal.data, month, from, until])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const startsOn = SUNDAY_FIRST.has(country) ? 0 : 1
   const lead = (new Date(`${month}-01T00:00:00Z`).getUTCDay() - startsOn + 7) % 7

@@ -42,11 +42,11 @@ export function ResendDialog({ order, mail, open, onClose, onDone }: Props) {
     onClose()
   })
   return (
-    <Dialog open={open} onClose={onClose} title="send the tickets again">
+    <Dialog open={open} onClose={onClose} title={order.kind === 'tickets' ? 'send the tickets again' : 'send the confirmation again'}>
       <Field label="send to" error={form.say('email')} hint={corrected ? 'this also corrects the address on the order' : 'change it here if the guest gave the wrong address'}>
         <TextInput type="email" value={email} bad={!!form.err('email')} onChange={e => setEmail(e.target.value)} autoFocus />
       </Field>
-      <p className="muted small">the same email as when they bought: every ticket, with its code.</p>
+      <p className="muted small">the same email as when they bought{order.kind === 'tickets' ? ': every ticket, with its code' : ''}.</p>
       {mail ? null : <Note tone="warn">no sending service is set up: the email is kept under emails, and the guest gets nothing.</Note>}
       <DialogFoot form={form} label={corrected ? 'correct and send' : 'send again'} onSave={send} onCancel={onClose} />
     </Dialog>

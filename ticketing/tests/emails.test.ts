@@ -1,6 +1,12 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Locale } from '../shared/api'
+import { translate } from '../shared/i18n/index'
+import { loadConfig } from '../server/config'
 import { sql } from '../server/db/index'
-import { flushEmails, keepSending, queueEmail, sendWaiting } from '../server/domain/emails'
+import { runById } from '../server/domain/catalog'
+import { findTickets, flushEmails, groupReceived, keepSending, newsConfirm, orderConfirmation, orderMoved, orderRefunded, queueEmail, sendWaiting, ticketsOnSale, voucherGift, voucherReceipt, type Mail, type MailOrder } from '../server/domain/emails'
+import { groupQuote } from '../server/domain/groups'
 import { buyer, makeWorld, type World } from './helpers'
 
 // Handing emails over to the sending service. Nothing leaves this computer: globalThis.fetch is a stand-in for the service.
@@ -12,7 +18,7 @@ let w: World
 beforeEach(async () => { w = await makeWorld() })
 
 /** the platform with a sending service set up (EMAIL_PROVIDER=resend), or with none again */
-const sending = (on = true) => { w.app.config.email = on ? { provider: 'resend', resendKey: 'not-a-real-key', from: 'tickets <tickets@example.test>' } : { provider: 'outbox', from: 'tickets <tickets@example.test>' } }
+const sending = (on = true) => { w.app.config.email = on ? { provider: 'resend', resendKey: 'not-a-real-key', from: 'tickets <tickets@example.test>', bulkADay: 60 } : { provider: 'outbox', from: 'tickets <tickets@example.test>', bulkADay: 60 } }
 
 type Handed = { to: string; key: string | undefined }
 /** the service: writes down what it is handed, and answers as told */
@@ -94,6 +100,23 @@ describe('an email the sending service refuses', () => {
     await w.signIn()
     const failed = (await w.api('GET', '/api/admin/emails?status=failed')).data
     expect(failed.rows.map((m: any) => [m.to_email, m.error])).toEqual([['ana@example.test', 'the sending service answered 429']])
+  })
+
+  it('was not refused at all when the service has only had its number of emails for the day: that is no try, and it goes out after midnight UTC', async () => {
+    sending()
+    const handed = service(nth => (nth <= 6 ? new Response('{"name":"daily_quota_exceeded"}', { status: 429 }) : new Response('{"id":"x"}')))
+    await write('ana@example.test')
+    await flush(0)
+    // six days in a row, which is more often than a refused email is tried. Each time at 00:05, and not a second sooner
+    for (let day = 1; day <= 6; day++) {
+      expect(await rows()).toEqual([{ to_email: 'ana@example.test', status: 'outbox', error: "the sending service's limit for today is used up" }])
+      const due = day * 86_400 - (T0 / 1000) % 86_400 + 300
+      await flush(due - 1)
+      expect(handed).toHaveLength(day)
+      await flush(due)
+    }
+    expect(handed).toHaveLength(7)
+    expect(await rows()).toEqual([{ to_email: 'ana@example.test', status: 'sent', error: null }])
   })
 
   it('is sent by a later try, also when that is days later', async () => {
@@ -338,6 +361,32 @@ describe('a gift voucher', () => {
     }
   })
 
+  it('leaves its buyer the same receipt when staff send that again to a corrected address, and no word of a visit. The voucher is then found by the right address', async () => {
+    const made = await w.api('POST', '/api/voucher-orders', { run: w.slug, amount: 2500, buyer, locale: 'en', recipient_name: 'Friend', recipient_email: 'friend@example.test', message: '' })
+    await pay(made.data.token)
+    await w.signIn()
+    const [{ id }] = await w.db.query<{ id: string }>(sql`select id from orders`)
+    expect((await w.api('POST', `/api/admin/orders/${id}/resend`, { email: 'right@example.test' })).status).toBe(200)
+    const [first, again] = await w.db.query<{ to_email: string; kind: string; subject: string; html: string; body_text: string }>(sql`select to_email, kind, subject, html, body_text from emails where kind <> 'voucher' order by created_at, id`)
+    expect(again).toEqual({ ...first, to_email: 'right@example.test' })
+    expect(again.html).toContain('>Your gift voucher for friend@example.test</h1>')
+    const found = async (q: string) => (await w.api('POST', '/api/admin/ops/vouchers/find', { q })).data.total
+    expect([await found('right@example.test'), await found(buyer.email)]).toEqual([1, 0])
+  })
+
+  it('is for the corrected address too when the buyer bought it for themselves, and for nobody in particular when the box office did not ask', async () => {
+    await w.signIn()
+    const receipt = async (who: object) => {
+      const { order } = (await w.api('POST', '/api/staff/voucher-sales', { run_id: w.runId, amount: 2500, ...who, tenders: [{ type: 'card_terminal' }] })).data
+      await w.db.run(sql`delete from emails`)
+      const sent = await w.api('POST', `/api/staff/orders/${order.id}/resend`, { email: 'Right@Example.test' })
+      expect(sent.status, JSON.stringify(sent.data)).toBe(200)
+      return (await w.db.query<{ html: string }>(sql`select html from emails`)).map(m => /<h1[^>]*>([^<]*)</.exec(m.html)![1])
+    }
+    expect(await receipt({ buyer })).toEqual(['Your gift voucher for right@example.test'])
+    expect(await receipt({})).toEqual(['Your gift voucher is ready'])
+  })
+
   it('reaches the person it is for once practice mode is off', async () => {
     sending()
     w.app.config.practice = false
@@ -345,6 +394,71 @@ describe('a gift voucher', () => {
     await w.signIn()
     expect((await issue('friend@example.org')).status).toBe(200)
     expect(handed.map(h => h.to)).toEqual(['friend@example.org'])
+  })
+})
+
+describe('the email with the tickets', () => {
+  const offers = async () => (await w.db.query<{ html: string }>(sql`select html from emails where kind = 'confirmation' order by created_at, id`)).map(m => m.html.includes('Need a different time?'))
+
+  it('offers another time only while the guest can still choose one', async () => {
+    const early = await start('11:00', buyer.email)
+    await pay(early)
+    expect(await offers()).toEqual([true])
+    w.setNow('2027-03-10T12:00:00Z')   // 23 hours before the visit, and the order's page offers it no more either
+    expect((await w.api('GET', `/api/orders/${early}`)).data.can_move).toBe(false)
+    await pay(await start('11:00', buyer.email))
+    await w.api('POST', `/api/orders/${early}/resend`)
+    expect(await offers()).toEqual([true, false, false])
+  })
+
+  it('offers none either once somebody has gone in, as the order\'s page does', async () => {
+    const token = await start('11:00', buyer.email)
+    await pay(token)
+    await w.db.run(sql`update tickets set status = 'used', used_at = now()`)
+    expect((await w.api('GET', `/api/orders/${token}`)).data.can_move).toBe(false)
+    await w.api('POST', `/api/orders/${token}/resend`)
+    expect(await offers()).toEqual([true, false])
+  })
+})
+
+describe('every email to a guest', () => {
+  const PRACTICE = { en: 'Practice mode: this is an example. No real ticket was sold and no money moved.', es: 'Modo de práctica: esto es un ejemplo. No se vendió ninguna entrada real ni se movió dinero.' }
+  /** one of each kind */
+  async function all(locale: Locale, practice: boolean): Promise<Mail[]> {
+    const site = 'https://tickets.example.test', to = { email: buyer.email, locale, token: 'x'.repeat(32) }, name = { en: 'Adult', es: 'Adulto' }
+    const company = { name: 'Example Company', postal_address: '9 Sample Road, Springfield', support_email: 'help@sample.example', privacy_url: 'https://sample.example/privacy' }
+    const pricing = { currency: 'USD', lines: [{ kind: 'ticket' as const, id: 'a', code: 'adult', name, qty: 1, unit: 2000, total: 2000, admits: 1 }], subtotal: 2000, discount: 0, promo: null, fees: 200, tax: 220, tax_mode: 'added' as const, tax_rate_bps: 1000, tax_label: { en: 'amusement tax', es: 'impuesto de espectáculos' }, total: 2420, places: 1 }
+    const order: MailOrder = { number: 'ABCD-2345', token: to.token, locale, currency: 'USD', country: 'US', kind: 'tickets', buyer_name: buyer.name, buyer_email: buyer.email, exhibition: 'Test Show', venue: 'Test Hall', city: 'Testville', address: 'Old Town, Testville', access: 'timed', visit_date: '2027-03-11', visit_time: '11:00', pricing, tickets: [{ code: 'T-1', label: name, admits: 1 }], has_photos: true, can_move: true }
+    const group = { reference: 'GRP-1', contact_email: buyer.email, locale, group_name: 'Example School', size: 12 }
+    return [
+      orderConfirmation(order, site, practice), orderMoved(order, site, practice), orderRefunded(order, 2420, true, site, practice), voucherReceipt(order, 'Friend', site, practice), groupReceived({ ...group, exhibition: 'Test Show' }, practice),
+      findTickets(buyer.email, locale, [{ number: order.number, token: to.token, exhibition: 'Test Show', visit_date: '2027-03-11' }], site, practice), findTickets(buyer.email, locale, [], site, practice),
+      voucherGift({ code: 'GIFT-1', amount: 2500, currency: 'USD', country: 'US', locale, from: buyer.name, to_name: 'Friend', to_email: 'friend@example.test', message: null, title: 'Gift of a test' }, site, practice),
+      newsConfirm(to, company, site, practice), ticketsOnSale(to, { show: 'Test Show', opens: null, venue: 'Test Hall', city: 'Testville', company, href: site }, site, practice),
+      groupQuote({ ...group, preferred_date: null, preferred_time: null, price_per_head: 900, message: null }, await runById(w.db, w.orgId, w.runId), practice),
+    ]
+  }
+
+  it('begins by saying so in practice mode, also in the plain version that some mail programs and watches show', async () => {
+    for (const locale of ['en', 'es'] as const) for (const practice of [true, false]) for (const mail of await all(locale, practice)) {
+      const plain = mail.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+      expect([mail.text.startsWith(`${PRACTICE[locale]}\n\n`), plain.startsWith(PRACTICE[locale])], `${mail.kind} ${locale}`).toEqual([practice, practice])
+      expect(mail.text.split(PRACTICE[locale]), mail.kind).toHaveLength(practice ? 2 : 1)
+    }
+  })
+
+  it('comes under the name the shop has on its pages, and nothing in the table of what was paid begins small', async () => {
+    const mails = [...await all('en', false), ...await all('es', false)]
+    for (const { kind, html } of mails) {
+      const shop = translate(html.includes('lang="es"') ? 'es' : 'en', 'app.name')
+      expect(html.replace(/<[^>]*>/g, '').trim(), kind).toMatch(new RegExp(`^imagine\\. ${shop}\\n`))
+      expect(html, kind).not.toMatch(/imagination station/i)
+    }
+    expect(loadConfig({}).email.from).toMatch(/^imagine tickets </)
+    // the tab while a page is loading, and what a chat shows of a link to it
+    expect(readFileSync(new URL('../web/index.html', import.meta.url), 'utf8')).toContain('<title>imagine tickets</title>')
+    expect(mails[0].html).toContain('<td>Amusement tax</td>')
+    expect(mails.find(m => m.kind === 'confirmation' && m.html.includes('lang="es"'))!.html).toContain('<td>Impuesto de espectáculos</td>')
   })
 })
 

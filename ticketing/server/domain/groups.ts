@@ -8,8 +8,9 @@ import { bad, conflict, HttpError, notFound } from '../lib/http'
 import { todayIn } from '../lib/tz'
 import { audit } from './audit'
 import { runById, ticketTypesOf, type RunRow, type TicketTypeRow } from './catalog'
-import { queueEmail, type Mail } from './emails'
+import { layout, queueEmail, row as mailRow, type Mail } from './emails'
 import { createOrder, settleOrder, type Acting } from './orders'
+import { NOT_KNOWN, writeSource, type OrderFrom } from './source'
 
 // Group and school bookings. A request arrives from the store; staff quote a price per person, then confirm it,
 // which makes a real paid order with one ticket per person at the agreed price. Or they decline it, or cancel it.
@@ -21,10 +22,12 @@ interface GroupRow {
   size: number; locale: Locale; preferred_date: string | null; preferred_time: string | null; notes: string | null; price_per_head: number | null; staff_notes: string | null
   order_id: string | null; programme_id: string | null; run_id: string; created_at: Date; updated_at: Date
   run: string; city: string; currency: string; country: string
+  /** where whoever asked came from (source.ts); it is for the order that this becomes, and on no screen of the group's */
+  came_from: OrderFrom | null
 }
 const GROUPS = sql`
   select g.id, g.reference, g.kind, g.status, g.group_name, g.contact_name, g.contact_email, g.contact_phone, g.size, g.locale, g.preferred_date, g.preferred_time,
-         g.notes, g.price_per_head, g.staff_notes, g.order_id, g.programme_id, g.run_id, g.created_at, g.updated_at, e.name as run, v.city, v.currency, v.country
+         g.notes, g.price_per_head, g.staff_notes, g.order_id, g.programme_id, g.run_id, g.created_at, g.updated_at, g.came_from, e.name as run, v.city, v.currency, v.country
   from group_bookings g join runs r on r.id = g.run_id and r.org_id = g.org_id join venues v on v.id = r.venue_id join exhibitions e on e.id = r.exhibition_id`
 
 const rowView = (g: GroupRow): OpsGroupRow => ({
@@ -87,7 +90,6 @@ export async function getGroup(db: Db, orgId: string, id: string, now: Date): Pr
 // ---- the quote email ----
 
 const W = {
-  practice: { en: 'Practice mode: this is an example. No real ticket was sold and no money moved.', es: 'Modo de práctica: esto es un ejemplo. No se vendió ninguna entrada real ni se movió dinero.' },
   subject: { en: 'Your group quote for', es: 'Tu presupuesto de grupo para' },
   heading: { en: 'Here is your quote', es: 'Aquí tienes tu presupuesto' },
   reference: { en: 'Your reference', es: 'Tu referencia' },
@@ -100,15 +102,13 @@ const W = {
   next: { en: 'To go ahead, reply to this email with the date and time you would like. Nothing is booked until we confirm it.', es: 'Para seguir adelante, responde a este correo con la fecha y la hora que prefieras. Nada queda reservado hasta que lo confirmemos.' },
 } satisfies Record<string, L>
 
-const mailRow = (label: string, value: string) => `<tr><td style="padding:4px 16px 4px 0;color:#666;vertical-align:top">${h(label)}</td><td style="padding:4px 0;font-weight:600">${value}</td></tr>`
-
 /** the same sum an order makes: no booking fee for a group, and the venue's tax */
 const groupPricing = (run: RunRow, size: number, each: number) => computePricing({
   currency: run.currency, promo: null, tax: run.tax, fee: { per_ticket: run.fee_per_ticket, display: run.fee_display }, chargeFee: false,
   lines: [{ kind: 'ticket', id: 'group', code: 'group', name: { en: 'Group', es: 'Grupo' }, qty: size, unit: each, total: each * size, admits: 1 }],
 })
 
-/** a short quote for a group, in the contact's language. The same plain look as every other email (server/domain/emails.ts). */
+/** a short quote for a group, in the contact's language */
 export function groupQuote(g: { reference: string; contact_email: string; locale: Locale; group_name: string; size: number; preferred_date: string | null; preferred_time: string | null; price_per_head: number; message: string | null }, run: RunRow, practice: boolean): Mail {
   const L = g.locale
   const t = (key: keyof typeof W) => W[key][L]
@@ -126,20 +126,12 @@ ${mailRow(`${t('total')} ${g.size} ${t('people')}`, `${h(money(pricing.total))}$
 </table>
 ${g.message ? `<p style="background:#f6f6f6;border-radius:14px;padding:14px 16px;margin:20px 0 0;white-space:pre-line">${h(g.message)}</p>` : ''}
 <p style="color:#666;font-size:14px;margin:20px 0 0">${h(t('next'))}</p>`
-  const html = `<!doctype html><html lang="${L}"><body style="margin:0;background:#f2f2f2;font-family:Poppins,'Helvetica Neue',Arial,sans-serif;color:#181818">
-<div style="max-width:560px;margin:0 auto;padding:24px 16px">
-${practice ? `<p style="background:#fff3cd;border-radius:12px;padding:10px 14px;font-size:13px;margin:0 0 12px">${h(t('practice'))}</p>` : ''}
-<div style="background:#181818;color:#fff;border-radius:20px 20px 0 0;padding:20px 28px;font-weight:700;font-size:18px;letter-spacing:.02em">imagination station<span style="color:#e0153b">.</span> <span style="font-weight:400;opacity:.7">tickets</span></div>
-<div style="background:#fff;border-radius:0 0 20px 20px;padding:28px">
-<h1 style="font-size:22px;line-height:1.25;margin:0 0 16px">${h(t('heading'))}</h1>
-${body}
-</div></div></body></html>`
   const text = [
     t('heading'), `${t('reference')}: ${g.reference}`, `${g.group_name}: ${g.size} ${t('people')}`, `${t('exhibition')}: ${run.name}, ${run.venue_name}, ${run.city}`,
     when ? `${t('asked')}: ${when}` : '', `${t('each')}: ${money(g.price_per_head)}`, `${t('total')} ${g.size} ${t('people')}: ${money(pricing.total)}${tax ? ` (${tax})` : ''}`,
     g.message ?? '', t('next'),
   ].filter(Boolean).join('\n')
-  return { to: g.contact_email, kind: 'group_quote', subject: `${t('subject')} ${run.name} · ${g.reference}`, html, text }
+  return { to: g.contact_email, kind: 'group_quote', subject: `${t('subject')} ${run.name} · ${g.reference}`, ...layout({ locale: L, practice, heading: h(t('heading')), body, text }) }
 }
 
 // ---- what staff do with a request ----
@@ -202,6 +194,7 @@ export async function confirmGroup(db: Db, who: Who, id: string, input: GroupCon
       if (e instanceof HttpError && e.code === 'sold_out') throw conflict('no_room', `there are not enough places for ${input.size} people ${when}. nothing was booked: choose another time or a smaller number`)
       throw e
     }
+    await writeSource(tx, who.orgId, order.id, { ...NOT_KNOWN, ...g.came_from })
     const paid = await settleOrder(tx, order.id, [{ provider: input.pay, reference: input.reference?.trim() || g.reference }], acting)
     await tx.run(sql`update group_bookings set status = 'confirmed', order_id = ${paid.id}, size = ${input.size}, updated_at = ${acting.now} where id = ${g.id} and org_id = ${who.orgId}`)
     await audit(tx, who, 'group.confirmed', 'group_booking', g.id, {

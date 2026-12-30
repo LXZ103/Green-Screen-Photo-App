@@ -47,7 +47,7 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
       {me.practice ? <PracticeStrip mail={me.mail} /> : null}
       <header className="staff-top">
         <div className="row"><Wordmark size={20} /><span className="muted strong">staff</span></div>
-        <div className="row"><span className="muted small">{me.name}</span><Button size="small" icon="logout" onClick={signOut}>sign out</Button></div>
+        <div className="row"><span className="muted small keep">{me.name}</span><Button size="small" icon="logout" onClick={signOut}>sign out</Button></div>
       </header>
       <main className="wrap stack" style={{ gap: 28, paddingBottom: 48 }}>
         {run ? (
@@ -88,7 +88,7 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
                 <button key={r.id} className="staff-pick" style={{ ['--tint' as string]: r.tint }} onClick={() => setRunId(r.id)}>
                   <span className="strong" style={{ fontSize: 18 }}>{r.name}</span>
                   <span className="muted small">{r.venue} · {r.city}</span>
-                  <span className="row" style={{ gap: 6 }}>
+                  <span className="row wrapping" style={{ gap: 6 }}>
                     {r.state === 'soon' ? <Badge tone="warn">opens {mediumDate(r.starts_on, 'en')}</Badge> : <Badge tone="ok">open</Badge>}
                     {r.status !== 'on_sale' ? <Badge tone="off">{r.status}</Badge> : null}
                     {r.is_example ? <Badge line>example</Badge> : null}

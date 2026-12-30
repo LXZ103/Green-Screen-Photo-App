@@ -1,7 +1,7 @@
 import type { Me } from '../../shared/api-staff'
 import { sql } from '../db/index'
 import { signIn, signOut } from '../domain/auth'
-import { countTry, forgiveTry } from '../domain/ratelimit'
+import { blurred, countTry, forgiveTry } from '../domain/ratelimit'
 import { HttpError, route, tooMany, z, zEmail, type Ctx, type Limit, type Route } from '../lib/http'
 
 async function me(c: Ctx): Promise<Me> {
@@ -33,7 +33,7 @@ const blockOf = (ip: string): string => (ip.endsWith('::/64') ? `${ip.split(':')
 export const authRoutes: Route[] = [
   route('POST', '/api/auth/login', 'public', async c => {
     const { email, password } = await c.body(z.object({ email: zEmail, password: z.string().min(1).max(200) }))
-    const account = email // already tidied: no spaces around it, no capitals
+    const account = await blurred(c.db, email) // already tidied: no spaces around it, no capitals. The counters keep nobody's address
     const block = blockOf(c.ip)
     // every try is counted before it is looked at, so many tries sent at once are all counted; a right one is given back
     const giveBack = () => Promise.all([forgiveTry(c.db, FROM_ONE_ADDRESS, c.ip), forgiveTry(c.db, FROM_ONE_BLOCK, block), forgiveTry(c.db, AT_ONE_ACCOUNT, account)])

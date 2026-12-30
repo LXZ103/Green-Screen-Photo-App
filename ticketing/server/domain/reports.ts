@@ -54,7 +54,7 @@ function daysOf(from: string, to: string): string[] {
 /** the currencies this company's venues use, each with its country when that is the same everywhere it is used */
 export async function currenciesOf(db: Db, orgId: string): Promise<OpsCurrency[]> {
   const rows = await db.query<{ currency: string; country: string; n: number }>(sql`
-    select currency, min(country) as country, count(distinct country)::int as n from venues where org_id = ${orgId} group by currency order by currency`)
+    select currency, min(country) as country, count(distinct country)::int as n from venues where org_id = ${orgId} group by currency order by count(*) desc, currency`)
   return rows.map(r => ({ currency: r.currency, country: r.n === 1 ? r.country : null }))
 }
 
@@ -392,8 +392,8 @@ export async function partnerTickets(db: Db, s: Scope, partnerId: string | null)
  * stays a number in a spreadsheet. Text never gets this treatment, whatever it looks like: see csvCell.
  */
 class Num { constructor(readonly text: string) {} }
-const n = (value: number): Num => new Num(String(value))
-const money = (amount: number, currency: string): Num => new Num(plainMoney(amount, currency))
+export const n = (value: number): Num => new Num(String(value))
+export const money = (amount: number, currency: string): Num => new Num(plainMoney(amount, currency))
 export type Cell = string | null | undefined | Num
 
 /**

@@ -8,7 +8,7 @@ export interface AdminPage {
   /** the page lives at /admin/<path> and everything below it */
   path: string
   label: string
-  group: 'overview' | 'sales' | 'setup' | 'people'
+  group: 'overview' | 'sales' | 'marketing' | 'setup' | 'people'
   icon?: IconName
   /** who may see it; managers by default */
   min?: Role

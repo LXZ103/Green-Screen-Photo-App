@@ -49,7 +49,7 @@ export const doorRoutes: Route[] = [
     const out = await scanTicket(c.db, c.orgId, input, { now: c.now, staffId: c.staff!.id, practice: c.config.practice })
     // every scan is in the door's own log (checkins). Letting someone in against a warning is a decision a person made, so it is also in the audit log.
     if (input.confirm && out.result === 'ok' && out.ticket) {
-      const last = await c.db.one<{ result: string }>(sql`select result from checkins where org_id = ${c.orgId} and ticket_id = ${out.ticket.id} order by at desc limit 1`)
+      const last = await c.db.one<{ result: string }>(sql`select result from checkins where org_id = ${c.orgId} and ticket_id = ${out.ticket.id} order by at desc, ctid desc limit 1`)
       if (last?.result.startsWith('admitted_')) await audit(c.db, actorOf(c), 'ticket.admitted_anyway', 'ticket', out.ticket.id, { why: last.result.slice('admitted_'.length), order: out.ticket.order_number, run_id: input.run_id })
     }
     return out
@@ -94,7 +94,7 @@ export const doorRoutes: Route[] = [
           left join orders o on o.id = t.order_id and o.org_id = k.org_id
           left join staff s on s.id = k.staff_id and s.org_id = k.org_id
         where k.org_id = ${c.orgId} and k.run_id = ${run.id}
-        order by k.at desc, k.id desc limit ${MOST_SCANS}`),
+        order by k.at desc, k.ctid desc limit ${MOST_SCANS}`),   // lines are only ever added, so of two in one moment the later one is the one written later
     ])
 
     const timed = new Map(booked.filter(r => r.access === 'timed' && r.time).map(r => [r.time, r]))
@@ -121,7 +121,8 @@ export const doorRoutes: Route[] = [
       day: types.some(t => t.access === 'day') || untimed.booked ? untimed : null,
       open: types.some(t => t.access === 'open') || openIn ? { inside: openIn } : null,
       other: { inside: used?.other_in ?? 0 },
-      total: { booked: slots.reduce((n, s) => n + s.booked, 0) + untimed.booked, inside: used?.everyone ?? 0 },
+      // somebody with a ticket for any day, or for another one, is expected from the moment they come in: without them, more people could be in than were booked
+      total: { booked: slots.reduce((n, s) => n + s.booked, 0) + untimed.booked + openIn + (used?.other_in ?? 0), inside: used?.everyone ?? 0 },
       current,
       scans: scans.map((k): DoorScan => {
         const when = utcToZoned(k.at, run.timezone)

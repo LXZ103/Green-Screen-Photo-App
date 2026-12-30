@@ -1,11 +1,12 @@
 // Requests no screen of ours sends on purpose, but a phone, a file or a slow line can: each gets an answer in words, and none of them is "our side".
 import { createServer } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { format } from 'node:util'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { sql } from '../server/db/index'
 import { errorResponse, HttpError } from '../server/lib/http'
 import { sendResponse, toRequest } from '../server/lib/nodehttp'
-import { makeWorld, type World } from './helpers'
+import { buyer, makeWorld, type World } from './helpers'
 
 let w: World
 beforeEach(async () => { w = await makeWorld() })
@@ -57,5 +58,22 @@ describe('a request that is too big', () => {
       expect(said).toMatch(/^HTTP\/1\.1 413 /)
       expect(said).toContain('too_big')
     } finally { server.close() }
+  })
+})
+
+describe('a request that breaks on our side', () => {
+  it('is in the server’s log with its reason, but without the links of a guest and what they typed', async () => {
+    const { token } = (await w.api('POST', '/api/orders', { run: w.slug, access: 'open', tickets: [{ id: w.ids.flex, qty: 1 }], addons: [], buyer, locale: 'en' })).data, link = 'k7'.repeat(16)
+    const words = (await w.api('GET', '/api/config')).data.waiting.en.id
+    await w.db.run(sql`update runs set status = 'draft', announced = true, starts_on = '2027-05-01', ends_on = '2027-08-31'`)
+    for (const table of ['payments', 'news', 'waiting']) await w.db.run(sql`alter table ${sql.raw(table)} rename to ${sql.raw(`${table}_gone`)}`)
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const broken = [await w.api('GET', `/api/orders/${token}`), await w.api('GET', `/api/news/${link}`), await w.api('POST', '/api/waiting', { run: w.slug, email: buyer.email, locale: 'en', words })]
+      expect(broken.map(r => r.status)).toEqual([500, 500, 500])
+      const log = said.mock.calls.map(c => format(...c)).join('\n')   // as the console prints it
+      for (const part of ['GET /api/orders/:token', 'GET /api/news/:token', 'POST /api/waiting', 'relation "payments" does not exist', 'relation "news" does not exist', 'relation "waiting" does not exist']) expect(log).toContain(part)
+      for (const secret of [token, link, buyer.email, buyer.name]) expect(log).not.toContain(secret)
+    } finally { said.mockRestore() }
   })
 })

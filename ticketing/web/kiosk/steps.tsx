@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import type { AddonView, DayView, OrderView, RunDetail, SlotView, TicketTypeView } from '../../shared/api'
 import { useNow } from '../lib/hooks'
-import { Icon, Qr } from '../ui/kit'
+import { Icon, Qr, Safely } from '../ui/kit'
+import { Heard } from './Heard'
 import { Counter, KButton, Lang, Notice, Paged, PracticeStrip } from './parts'
 import { addDays, countdown } from './time'
 import { MOST_EXTRAS, MOST_PEOPLE, partyOf, type Basket, type Choice, type Nothing, type Offer } from './today'
@@ -398,7 +399,9 @@ export function Done({ w, run, order, emailed }: {
           </div>
         )}
       </Paged>
-      {photos || others ? <Notice>{w.t(others ? 'done.extras' : 'done.photos')}</Notice> : null}
+      {photos || others ? <div className="kiosk-done-more"><Notice>{w.t(others ? 'done.extras' : 'done.photos')}</Notice></div> : null}
+      {/* the codes above must not depend on this question */}
+      <Safely instead={null}><Heard w={w} order={order} /></Safely>
     </>
   )
 }

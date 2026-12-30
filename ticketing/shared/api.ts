@@ -1,5 +1,6 @@
 // What the server and the web app say to each other: the guest side of the platform.
-// Staff screens add their own shapes in api-staff.ts, the back office in api-admin.ts.
+// Staff screens add their own shapes in api-staff.ts, the back office in api-admin.ts, marketing in api-marketing.ts.
+import type { GuestMarketing, Heard, VisitInput } from './api-marketing'
 
 export type Locale = 'en' | 'es'
 export const LOCALES: Locale[] = ['en', 'es']
@@ -17,7 +18,8 @@ export interface Art { hero: string; card: string; tall: string; voucher: string
 /** every error the API answers with */
 export interface ApiError { error: { code: string; message: string; fields?: Record<string, string> } }
 
-export interface PublicConfig {
+/** the store's settings, with what this visitor is asked and told about news and about being remembered */
+export interface PublicConfig extends GuestMarketing {
   org: string
   /** true while no real money can move: payments are pretend. Whether emails are really sent is a setting of its own */
   practice: boolean
@@ -52,6 +54,8 @@ export interface RunCard {
   /** gift vouchers are sold for it */
   gift: boolean
   is_example: boolean
+  /** shown as coming soon: guests can leave their email, nothing is sold and no price is said */
+  coming: boolean
 }
 
 /** an extra that comes with a ticket, inside its price */
@@ -140,12 +144,14 @@ export interface Quote { pricing: Pricing; promo_problem: PromoProblem | null }
 
 export interface Buyer { name: string; email: string; phone?: string }
 /** a kiosk (a request carrying a kiosk's key) may leave the buyer out, or give only part of it */
-export interface CreateOrderInput extends QuoteInput {
-  buyer: Buyer; locale: Locale; marketing?: boolean
+export interface CreateOrderInput extends QuoteInput, VisitInput {
+  buyer: Buyer; locale: Locale
+  /** the guest ticked the news box: the id of the words next to it. Not there = not ticked */
+  news?: string
   /** the total the guest was shown; the order is refused when the price has changed since */
   expect_total?: number
 }
-export interface CreateVoucherOrderInput {
+export interface CreateVoucherOrderInput extends VisitInput {
   run: string
   amount: number
   buyer: Buyer
@@ -203,6 +209,11 @@ export interface OrderView {
   practice: boolean
   /** made in practice mode, which is over: nobody paid for it, so nothing on it is good for anything */
   practice_over: boolean
+  /** the buyer is on the news list: the token that stops it */
+  news?: string
+  /** put the question "how did you hear about this exhibition?", and what the buyer has answered */
+  ask_heard?: boolean
+  heard?: Heard | null
 }
 
 export interface PayInput {
@@ -222,7 +233,7 @@ export interface TicketPage {
   practice_over: boolean
 }
 
-export interface GroupRequestInput {
+export interface GroupRequestInput extends VisitInput {
   run: string
   programme: string
   group_name: string

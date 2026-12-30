@@ -67,9 +67,9 @@ export function FindPanel({ runId, timezone, today, changed, active, busy, mayUn
         return (
           <article key={o.id ?? tickets[0]?.id} className="staff-door-order" data-order={o.number ?? 'partner'}>
             <header className="staff-door-order-head">
-              <span className="strong">{o.buyer_name || 'no name'}{o.email_hint ? <span className="muted keep staff-door-order-mail"> {o.email_hint}</span> : null}</span>
+              <span className="strong">{o.buyer_name ? <span className="keep">{o.buyer_name}</span> : 'no name'}{o.email_hint ? <span className="muted keep staff-door-order-mail"> {o.email_hint}</span> : null}</span>
               <span className="muted small">
-                {o.number ? <span className="mono keep">{o.number}</span> : (tickets[0]?.partner ?? 'partner ticket')} · {whenFor({ access: o.access ?? 'open', visit_date: o.visit_date, visit_time: o.visit_time }, today)}
+                {o.number ? <span className="mono keep">{o.number}</span> : tickets[0]?.partner ? <span className="keep">{tickets[0].partner}</span> : 'partner ticket'} · {whenFor({ access: o.access ?? 'open', visit_date: o.visit_date, visit_time: o.visit_time }, today)}
               </span>
               {whyNot ? <Note tone="bad">{whyNot}</Note> : null}
             </header>

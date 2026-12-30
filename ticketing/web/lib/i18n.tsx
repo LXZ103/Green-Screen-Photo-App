@@ -1,6 +1,6 @@
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { L, Locale } from '../../shared/api'
-import { clock, longDate, mediumDate, monthName, shortDate, tl } from '../../shared/format'
+import { clockOnScreen, longDate, mediumDate, monthName, shortDate, tl } from '../../shared/format'
 import { plural, translate, type Key, type PluralBase } from '../../shared/i18n/index'
 import { formatMoney } from '../../shared/money'
 
@@ -60,7 +60,7 @@ export function LocaleProvider({ children, fixed }: { children: ReactNode; fixed
     money: (amount, currency, country) => formatMoney(amount, currency, locale, country, true),
     date: (date, style = 'long') => (style === 'long' ? longDate : style === 'short' ? shortDate : mediumDate)(date, locale),
     month: m => monthName(m, locale),
-    time: time => clock(time, locale),
+    time: time => clockOnScreen(time, locale),
   }), [locale])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

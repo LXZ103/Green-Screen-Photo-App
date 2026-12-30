@@ -43,6 +43,10 @@ export const STATUS: Record<string, { words: string; tone: 'ok' | 'warn' | 'bad'
 export const statusOf = (status: string, refunded: number): { words: string; tone: 'ok' | 'warn' | 'bad' | 'off' } =>
   status === 'paid' && refunded > 0 ? { words: 'part refunded', tone: 'warn' } : STATUS[status] ?? { words: status, tone: 'off' }
 export const plural = (n: number, one: string, many = one + 's'): string => `${n} ${n === 1 ? one : many}`
+/** one sale holds one kind of ticket. What was chosen of the other kind goes, and staff are told so: the guest is standing there */
+export const leftOut = (chosen: { qty: number; name: string }[]): string | null => (chosen.length
+  ? `one sale holds one kind of ticket: ${chosen.map(t => `${t.qty} × ${t.name}`).join(', ')} ${chosen.length > 1 || chosen[0].qty > 1 ? 'are' : 'is'} not in it any more. take payment for one kind first, then start a second sale.`
+  : null)
 
 /** the day at the box office: places left and everything that can be sold. No date = today, or the next day the doors are open. */
 export const useDay = (runId: string, date: string | undefined) => useLoad(() => api.get<BoxOfficeDay>(`/api/staff/runs/${runId}/day${qs({ date })}`), [runId, date])

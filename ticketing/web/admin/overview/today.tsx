@@ -6,6 +6,8 @@ import { useLoad } from '../../lib/hooks'
 import { mailWords } from '../../lib/mail'
 import { Link, navigate } from '../../lib/router'
 import { Icon } from '../../ui/kit'
+import { FeverLine, MarketingLines, TodayMarketing } from '../marketing/attention'
+import '../marketing/marketing.css'
 import { OPS_PAGES } from '../ops/pages'
 import { Bar, MainButton, Page, Section, Waiting } from '../parts/parts'
 import { day, dayYear, hereZone, hoursText, money, people, plural } from '../parts/words'
@@ -22,14 +24,16 @@ export default function Today({ me }: AdminPageProps) {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', again) }
   }, [today.reload])
   return (
-    <Page title="today" sub="every run on sale: who is booked, who has come in, and what has been taken">
-      <Waiting of={today}>{t => <Loaded view={t} me={me} />}</Waiting>
-    </Page>
+    <TodayMarketing>
+      <Page title="today" sub="every run on sale: who is booked, who has come in, and what has been taken">
+        <Waiting of={today}>{t => <Loaded view={t} me={me} />}</Waiting>
+      </Page>
+    </TodayMarketing>
   )
 }
 
 function Loaded({ view, me }: { view: TodayView; me: Me }) {
-  const { runs, attention } = view
+  const { runs } = view
   if (!runs.length) {
     return (
       <>
@@ -42,7 +46,7 @@ function Loaded({ view, me }: { view: TodayView; me: Me }) {
     )
   }
   const booked = runs.reduce((n, r) => n + r.booked, 0)
-  const admitted = runs.reduce((n, r) => n + r.admitted, 0)
+  const admitted = runs.reduce((n, r) => n + r.admitted, 0), withOpen = runs.reduce((n, r) => n + r.admitted_open, 0)
   // money in different currencies is never added together
   const taken = new Map<string, { amount: number; country: string }>()
   for (const r of runs) taken.set(r.currency, { amount: (taken.get(r.currency)?.amount ?? 0) + r.taken, country: taken.get(r.currency)?.country ?? r.country })
@@ -50,12 +54,11 @@ function Loaded({ view, me }: { view: TodayView; me: Me }) {
   const one = all.length === 1 ? all[0] : null
   // with many currencies, only those where money moved today are worth a place
   const moved = all.filter(([, v]) => v.amount !== 0)
-  const waiting = attention.group_requests + attention.failed_emails + attention.ending.length
   return (
     <>
       <div className="admin-kpis">
         <div className="admin-kpi"><span className="value">{booked}</span><span className="label">people booked for today</span></div>
-        <div className="admin-kpi"><span className="value">{admitted}</span><span className="label">let in so far</span></div>
+        <div className="admin-kpi"><span className="value">{admitted}</span><span className="label">{letIn(withOpen)}</span></div>
         <div className="admin-kpi"><span className="value">{runs.length}</span><span className="label">{runs.length === 1 ? 'run' : 'runs'} on sale</span></div>
         {one ? <div className="admin-kpi"><span className="value bo-nowrap keep">{money(one[1].amount, one[0], one[1].country)}</span><span className="label">taken today</span></div> : null}
       </div>
@@ -67,7 +70,7 @@ function Loaded({ view, me }: { view: TodayView; me: Me }) {
             : <span className="faint small">nothing has been taken or refunded yet today</span>}
         </div>
       )}
-      {waiting ? <Attention view={view} me={me} /> : null}
+      <Attention view={view} me={me} />
       <Section title="runs on sale" hint="today is each venue's own today. money taken is what was paid today less what was refunded today; gift vouchers spent and free tickets are not money.">
         <div className="bo-runs">{runs.map(r => <RunCard key={r.id} run={r} />)}</div>
       </Section>
@@ -92,9 +95,9 @@ function Refused({ view, me }: { view: TodayView; me: Me }) {
   )
 }
 
+/** always drawn, because what marketing adds arrives later: with nothing in its list the whole section is hidden (marketing.css) */
 function Attention({ view, me }: { view: TodayView; me: Me }) {
   const a = view.attention
-  if (!a.group_requests && !a.failed_emails && !a.ending.length) return null
   // groups are looked after on someone else's page: link to it only when it exists
   const groups = OPS_PAGES.find(p => /group/.test(p.path))
   const groupWords = <span><b className="strong">{plural(a.group_requests, 'group request')}</b> waiting for an answer</span>
@@ -112,10 +115,14 @@ function Attention({ view, me }: { view: TodayView; me: Me }) {
             <Icon name="chevron-right" size={18} />
           </Link>
         ))}
+        <MarketingLines />
       </div>
     </Section>
   )
 }
+
+/** open tickets are never booked for a day. Without a word about them, more people let in than booked looks like a mistake */
+const letIn = (open: number) => `let in so far${open ? `, ${open} with ${open === 1 ? 'an open ticket' : 'open tickets'}` : ''}`
 
 function RunCard({ run: r }: { run: TodayRun }) {
   const fmt = (n: number) => money(n, r.currency, r.country)
@@ -137,10 +144,11 @@ function RunCard({ run: r }: { run: TodayRun }) {
         <Bar part={r.capacity ? r.booked / r.capacity : 0} label={`${r.booked} of ${r.capacity} places booked today`} />
       </div>
       <div className="bo-run-nums">
-        <div><span className="n">{r.admitted}</span><span className="l">let in so far</span></div>
-        <div><span className="n">{open ? Math.max(0, r.capacity - r.booked) : '—'}</span><span className="l">places left today</span></div>
+        <div><span className="n">{r.admitted}</span><span className="l">{letIn(r.admitted_open)}</span></div>
+        <div><span className="n">{open ? r.left : '—'}</span><span className="l">places left today</span></div>
         <div><span className="n keep" title={fmt(r.taken)}>{fmt(r.taken)}</span><span className="l">taken today</span></div>
       </div>
+      <FeverLine runId={r.id} />
       <div className="stack" style={{ gap: 8 }}>
         <span className="tiny faint">people booked, the next seven days</span>
         <ol className="bo-week">

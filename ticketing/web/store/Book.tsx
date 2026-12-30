@@ -5,10 +5,12 @@ import { useAction, useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, navigate, useQuery } from '../lib/router'
 import { Badge, Button, Failed, Field, Icon, Note, Spinner, Stepper, TextInput } from '../ui/kit'
-import { DayWait, dayOver, MonthCalendar, SlotPicker } from './Calendar'
+import { visit } from './arrival'
+import { DayWait, dayOver, MonthCalendar, SlotPicker, stillFree } from './Calendar'
 import { askAgainIn, loadCart, rememberOrder, saveCart, startAgain, waitingOrder, type Cart } from './cart'
+import { NewsTick } from './NewsTick'
 import { useWhen } from './Order'
-import { ACCESS_ICON, ComesWith, Example, Fact, fieldProblem, focusFirstProblem, isEmail, Loading, Message, Num, Picture, PriceSummary, tint, Title, useConfig, useErrorText, useNewScreen, useProblem, useTitle } from './parts'
+import { ACCESS_ICON, ComesWith, Example, Fact, fieldProblem, focusFirstProblem, isEmail, Loading, Message, moveInGroup, Num, Picture, PriceSummary, tint, Title, useConfig, useErrorText, useNewScreen, useNoMail, useProblem, useTitle } from './parts'
 
 // Buying tickets, one decision at a time: when · who · your details. Paying happens on the order's own page.
 
@@ -70,9 +72,19 @@ function Unpaid({ order, onOpened }: { order: OrderView; onOpened: () => void })
   )
 }
 
+/** nothing is left of the kind of ticket that was chosen. Another kind is named only when it still has a day, or the guest would be sent round in a circle */
+function NoneLeft({ run, access, from }: { run: RunDetail; access: Access; from: string }) {
+  const { t } = useI18n()
+  const others = run.access.filter(a => a !== access)
+  const { data: other } = useLoad(() => stillFree(run.slug, others, from, run.ends_on), [run.slug, access])
+  if (!others.length || other === null) return <Note tone="warn">{t('cal.none')}</Note>
+  const instead = !other ? '' : access === 'open' ? ` ${t('book.tryDate')}` : ` ${t('book.tryKind', { kind: t(`way.${other}.title`) })}`
+  return <Note tone="warn">{t(access === 'open' ? 'book.openGone' : 'book.kindGone') + instead}</Note>
+}
+
 export function Flow({ run }: { run: RunDetail }) {
   const { t, tx, n, tl, money, date: dateText, time: timeText, locale } = useI18n()
-  const config = useConfig()
+  const config = useConfig(), noMail = useNoMail()
   const errorText = useErrorText()
   const query = useQuery()
   const [cart, patch] = useCart(run.slug)
@@ -100,6 +112,9 @@ export function Flow({ run }: { run: RunDetail }) {
   const pool = access === 'timed' ? (time ? day?.slots.find(s => s.time === time) ?? null : null) : access === 'day' ? day?.day ?? null : day?.open ?? null
   const bookable = !!pool && (pool.state === 'available' || pool.state === 'low')
   const left = bookable ? pool.left : 0
+  /** the calendar whose months have no day left to choose */
+  const [emptied, setEmptied] = useState<Access | null>(null)
+  const none = access === 'open' ? !!day && !bookable && pool?.state !== 'past' : emptied === access
 
   const types = run.tickets.filter(ty => ty.access === access)
   const chosen = types.map(ty => ({ id: ty.id, qty: cart.qty[ty.id] ?? 0, admits: ty.admits })).filter(x => x.qty > 0)
@@ -149,9 +164,13 @@ export function Flow({ run }: { run: RunDetail }) {
   useEffect(() => { opened.current = performance.now(); window.scrollTo(0, 0) }, [step])
 
   const [promoDraft, setPromoDraft] = useState(cart.promo)
-  const [promoOpen, setPromoOpen] = useState(!!cart.promo)
+  /** 'pressed': opened just now, in place of the button. Then the field takes the focus on, but not when the guest comes back to it from another step */
+  const [promoOpen, setPromoOpen] = useState<boolean | 'pressed'>(!!cart.promo)
+  useEffect(() => { setPromoOpen(open => !!open) }, [step])
   const [fields, setFields] = useState<Record<string, string | undefined>>({})
   const [gone, setGone] = useState('')
+  /** what is typed again is no mistake any more, until the button is pressed once more */
+  const typed = (k: 'name' | 'email' | 'phone') => (e: { target: { value: string } }) => { patch({ [k]: e.target.value }); setFields(f => (f[k] ? { ...f, [k]: undefined } : f)); if (submit.error?.fields) submit.clear() }
 
   const submit = useAction(async () => {
     const problems: Record<string, string | undefined> = {}
@@ -162,7 +181,8 @@ export function Flow({ run }: { run: RunDetail }) {
     try {
       const order = await api.post<OrderView>('/api/orders', {
         ...(JSON.parse(wantedKey) as object), promo: promoOn ? cart.promo : undefined, expect_total: fresh ? quoted.quote.pricing.total : undefined,
-        buyer: { name: cart.name.trim(), email: cart.email.trim(), ...(cart.phone.trim() ? { phone: cart.phone.trim() } : {}) }, locale, marketing: cart.marketing,
+        buyer: { name: cart.name.trim(), email: cart.email.trim(), ...(cart.phone.trim() ? { phone: cart.phone.trim() } : {}) }, locale, ...visit(),
+        ...(cart.news && config.news ? { news: config.news[locale].id } : {}),   // which words the box said when it was ticked
       })
       rememberOrder(run.slug, order.token)   // the basket stays as it is until the order is paid, for a guest who comes back
       navigate(`/o/${order.token}`)
@@ -224,18 +244,18 @@ export function Flow({ run }: { run: RunDetail }) {
         <div className="store-book-cols">
           <div className="store-book-main">
             {waiting ? <Loading /> : step === 'when' ? (
-              <section className="stack" style={{ gap: 22 }}>
+              <section key="when" className="stack" style={{ gap: 22 }}>
                 <div className="stack" style={{ gap: 6 }}>
                   <Title>{t('book.whenTitle')}</Title>
                   <Example run={run} />
                 </div>
-                {gone ? <Note tone="warn">{gone}</Note> : null}
+                {gone && !none ? <Note tone="warn">{gone}</Note> : null}
                 {run.access.length > 1 ? (
-                  <div className="store-ways" role="radiogroup" aria-label={t('book.ways')}>
+                  <div className="store-ways" role="radiogroup" aria-label={t('book.ways')} onKeyDown={moveInGroup}>
                     {run.access.map(a => {
                       const low = lowest(a)
                       return (
-                        <button key={a} type="button" role="radio" aria-checked={a === access} className="store-way" onClick={() => { setGone(''); go({ access: a, date: null, time: null }, { replace: true }) }}>
+                        <button key={a} type="button" role="radio" aria-checked={a === access} tabIndex={a === access ? 0 : -1} className="store-way" onClick={() => { setGone(''); setEmptied(null); go({ access: a, date: null, time: null }, { replace: true }) }}>
                           <Icon name={ACCESS_ICON[a]} size={24} />
                           <span className="stack grow" style={{ gap: 2 }}>
                             <span className="strong">{t(`way.${a}.title`)}</span>
@@ -252,13 +272,13 @@ export function Flow({ run }: { run: RunDetail }) {
                 {access === 'open' ? (
                   <div className="card pad stack">
                     <Fact icon="star">{t('book.openText', { date: dateText(run.ends_on, 'long') })}</Fact>
-                    {!day ? <DayWait error={dayLoad.error} retry={dayLoad.reload} /> : !bookable ? <Note tone="warn">{t(pool?.state === 'past' ? 'show.ended' : 'book.openGone')}</Note> : null}
+                    {!day ? <DayWait error={dayLoad.error} retry={dayLoad.reload} /> : none ? <NoneLeft run={run} access={access} from={from} /> : !bookable ? <Note tone="warn">{t('show.ended')}</Note> : null}
                   </div>
-                ) : (
+                ) : none ? <NoneLeft run={run} access={access} from={from} /> : (
                   <>
                     <div className="stack" style={{ gap: 10 }}>
                       <MonthCalendar key={access} slug={run.slug} access={access} country={run.venue.country} from={from} until={run.ends_on} value={date}
-                        onPick={d => { setGone(''); go({ date: d.date, time: null }, { replace: true }) }} />
+                        onPick={d => { setGone(''); go({ date: d.date, time: null }, { replace: true }) }} onNone={() => setEmptied(access)} />
                       <p className="faint small">{levels()}</p>
                     </div>
                     {date ? (
@@ -279,7 +299,7 @@ export function Flow({ run }: { run: RunDetail }) {
                 )}
               </section>
             ) : step === 'who' && day ? (
-              <section className="stack" style={{ gap: 22 }}>
+              <section key="who" className="stack" style={{ gap: 22 }}>
                 <div className="stack" style={{ gap: 6 }}>
                   <Title>{t('book.whoTitle')}</Title>
                   <p className="muted">{whenLong} · <button type="button" className="link" onClick={() => go({ step: 'when' })}>{t('common.change')}</button></p>
@@ -330,7 +350,7 @@ export function Flow({ run }: { run: RunDetail }) {
                   {promoOpen ? (
                     <>
                       <form className="row" onSubmit={e => { e.preventDefault(); patch({ promo: promoDraft.trim().toUpperCase() }) }}>
-                        <TextInput className="grow keep" aria-label={t('book.promo')} placeholder={t('book.promo')} value={promoDraft} onChange={e => setPromoDraft(e.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} maxLength={40} />
+                        <TextInput className="grow keep" autoFocus={promoOpen === 'pressed'} aria-label={t('book.promo')} placeholder={t('book.promo')} value={promoDraft} onChange={e => setPromoDraft(e.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} maxLength={40} />
                         <Button type="submit" disabled={!promoDraft.trim()}>{t('book.promoApply')}</Button>
                       </form>
                       {promoOn && pricing?.promo ? (
@@ -338,26 +358,26 @@ export function Flow({ run }: { run: RunDetail }) {
                       ) : promoProblem ? <p className="small store-bad">{t(`promo.${promoProblem}`)}</p>
                         : cart.promo && !tickets ? <p className="small faint">{t('promo.no_tickets')}</p> : null}
                     </>
-                  ) : <div><button type="button" className="link" onClick={() => setPromoOpen(true)}>{t('book.promoAsk')}</button></div>}
+                  ) : <div><button type="button" className="link" onClick={() => setPromoOpen('pressed')}>{t('book.promoAsk')}</button></div>}
                 </div>
                 {priceNote}
               </section>
             ) : day ? (
               <form id="book-form" className="stack" style={{ gap: 18 }} noValidate onSubmit={e => { e.preventDefault(); if (!tooSoon(opened.current)) void submit.run() }}>
                 <div className="stack" style={{ gap: 6 }}>
-                  <Title>{t('book.youTitle')}</Title>
+                  <Title>{t(noMail ? 'book.step.you' : 'book.youTitle')}</Title>
                   <p className="muted">{whenLong} · {n('book.tickets', tickets)}</p>
                 </div>
                 <Field label={t('form.name')} error={fields.name}>
-                  <TextInput name="name" autoComplete="name" value={cart.name} bad={!!fields.name} onChange={e => patch({ name: e.target.value })} maxLength={120} required />
+                  <TextInput name="name" autoComplete="name" value={cart.name} bad={!!fields.name} onChange={typed('name')} maxLength={120} required />
                 </Field>
-                <Field label={t('form.email')} hint={t('book.emailHint')} error={fields.email}>
-                  <TextInput type="email" name="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={cart.email} bad={!!fields.email} onChange={e => patch({ email: e.target.value })} maxLength={200} required />
+                <Field label={t('form.email')} hint={noMail ? undefined : t('book.emailHint')} error={fields.email}>
+                  <TextInput type="email" name="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={cart.email} bad={!!fields.email} onChange={typed('email')} maxLength={200} required />
                 </Field>
                 <Field label={t('form.phoneOptional')} hint={t('book.phoneHint')} error={fields.phone}>
-                  <TextInput type="tel" name="phone" autoComplete="tel" value={cart.phone} bad={!!fields.phone} onChange={e => patch({ phone: e.target.value })} maxLength={40} />
+                  <TextInput type="tel" name="phone" autoComplete="tel" value={cart.phone} bad={!!fields.phone} onChange={typed('phone')} maxLength={40} />
                 </Field>
-                <label className="check"><input type="checkbox" checked={cart.marketing} onChange={e => patch({ marketing: e.target.checked })} />{t('book.marketing')}</label>
+                <NewsTick ticked={cart.news} onTick={news => patch({ news })} />
 
                 {pricing ? <div className={`card pad store-book-sums ${fresh ? '' : 'stale'}`}><PriceSummary pricing={pricing} country={run.venue.country} /></div> : null}
                 {promoProblem ? <p className="small store-bad">{t(`promo.${promoProblem}`)}</p> : null}
@@ -365,7 +385,7 @@ export function Flow({ run }: { run: RunDetail }) {
                 <ul className="store-ticks plain small">
                   <li><Icon name="clock" size={17} />{t('book.holdNote', { minutes: config.hold_minutes })}</li>
                   <li><Icon name="refresh" size={17} />{access === 'open' ? t('book.openMoveNote') : run.reschedule_cutoff_hours == null ? t('show.moveStaff') : n('show.move', run.reschedule_cutoff_hours)}</li>
-                  <li><Icon name="mail" size={17} />{t('book.emailNote')}</li>
+                  <li><Icon name="mail" size={17} />{noMail ?? t('book.emailNote')}</li>
                 </ul>
                 {submit.error ? <Note tone="bad">{errorText(submit.error)}</Note> : null}
               </form>
@@ -392,7 +412,7 @@ export function Flow({ run }: { run: RunDetail }) {
         <div className="store-bar-in">
           <div className="stack grow" style={{ gap: 0, minWidth: 0 }}>
             {step === 'when' ? (
-              <span className={bookable ? 'strong store-clip' : 'muted'}>{bookable ? whenShort : access === 'timed' && date ? t('book.chooseTime') : access === 'open' ? t('way.open.title') : t('book.chooseDate')}</span>
+              <span className={bookable ? 'strong store-clip' : 'muted'}>{bookable ? whenShort : none ? t('cal.soldOut') : access === 'timed' && date ? t('book.chooseTime') : access === 'open' ? t('way.open.title') : t('book.chooseDate')}</span>
             ) : pricing || noPrice ? (
               <>
                 {pricing ? <span className={`strong num ${fresh ? '' : 'stale'}`}>{m(pricing.total)}</span> : <span className="muted">{t('book.noPrice')}</span>}

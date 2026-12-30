@@ -1,4 +1,5 @@
 import type { DayView } from '../../shared/api'
+import type { CompanyPage, CompanySettings } from '../../shared/api-marketing'
 import {
   GROUP_STATUSES,
   type GroupStatus, type ImportDone, type ImportOutcome, type OpsCurrency, type OpsGroup, type OpsGroupList, type OpsImport, type OpsImportRow, type OpsPartner, type OpsRun,
@@ -6,22 +7,24 @@ import {
 } from '../../shared/api-ops'
 import { formatMoney } from '../../shared/money'
 import { sql, type Sql } from '../db/index'
+import { seedExampleMarketing } from '../db/seed/marketing'
 import { seedExampleSales } from '../db/seed/sales'
 import { actorOf, audit } from '../domain/audit'
 import { allRuns, dayView, runById, runState } from '../domain/catalog'
 import { flushEmails, queueEmail, voucherGift } from '../domain/emails'
 import { closeGroup, confirmGroup, getGroup, listGroups, quoteGroup } from '../domain/groups'
+import { companyFacts, guestCompany } from '../domain/marketing'
 import { checkImport, createPartner, getImport, getPartner, listImports, listPartners, runImport, undoImport, updatePartner } from '../domain/partners'
 import {
   attendanceReport, channelsReport, CSV_REPORTS, currenciesOf, itemsReport, partnersReport, paymentsReport, promosReport, reportCsv, salesReport, vouchersReport,
   type CsvReport, type Scope,
 } from '../domain/reports'
-import { bad, conflict, notFound, route, z, zDate, zEmail, zId, zLocale, zName, zTime, type Ctx, type Route } from '../lib/http'
+import { bad, conflict, csvAnswer, notFound, ROLE_LEVEL, route, z, zDate, zEmail, zId, zLocale, zName, zTime, type Ctx, type Route } from '../lib/http'
 import { newId, newVoucherCode, tidyCode } from '../lib/ids'
 import { addDays, daysBetween, isDate, todayIn } from '../lib/tz'
 import { acting } from './public'
 
-// The back office's reports, gift vouchers, group and school bookings, and partner sellers.
+// The back office's reports, gift vouchers, group and school bookings, partner sellers, and what guests read about the company.
 // Every route is for managers and owners, reads and writes only its own company's rows, and writes what it changes into the audit log.
 
 // ---- reports ----
@@ -37,7 +40,7 @@ async function todayFor(c: Ctx, timezone: string | null): Promise<string> {
 }
 
 /** the run and the days a report is asked for: ?run= (none = every run), ?from= and ?to= (the last 14 days when left out) */
-async function scopeOf(c: Ctx): Promise<Scope & { today: string }> {
+export async function scopeOf(c: Ctx): Promise<Scope & { today: string }> {
   const asked = z.object({ run: zId.optional(), from: zDate.optional(), to: zDate.optional() }).safeParse({ run: c.query('run') || undefined, from: c.query('from') || undefined, to: c.query('to') || undefined })
   if (!asked.success) throw bad('invalid', 'use dates like 2027-01-15')
   const run = asked.data.run ? await runById(c.db, c.orgId, asked.data.run) : null
@@ -82,6 +85,24 @@ const voucherRow = (v: VoucherRow, countries: Map<string, string | null>, practi
 const countriesOf = async (c: Ctx) => new Map((await currenciesOf(c.db, c.orgId)).map(x => [x.currency, x.country]))
 /** text someone typed, made safe to look for inside other text: % and _ mean themselves */
 const like = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`
+
+async function listVouchers(c: Ctx, f: { q?: string; status?: string; offset?: number }): Promise<OpsVoucherList> {
+  const q = (f.q ?? '').trim().slice(0, 80)
+  const offset = Math.trunc(Math.max(0, Math.min(100_000, f.offset || 0)))
+  const where: Sql[] = [sql`vc.org_id = ${c.orgId}`]
+  if (f.status === 'active' || f.status === 'void') where.push(sql`vc.status = ${f.status}`)
+  if (q) {
+    const bare = tidyCode(q).replace(/-/g, '')
+    where.push(sql`(vc.code ilike ${like(q)} ${bare ? sql`or replace(vc.code, '-', '') ilike ${like(bare)}` : sql``}
+      or vc.purchaser_name ilike ${like(q)} or vc.purchaser_email ilike ${like(q)} or vc.recipient_name ilike ${like(q)} or vc.recipient_email ilike ${like(q)})`)
+  }
+  const [rows, total, countries] = await Promise.all([
+    c.db.query<VoucherRow>(sql`${VOUCHERS} where ${sql.join(where, sql` and `)} order by vc.created_at desc, vc.id limit 100 offset ${offset}`),
+    c.db.one<{ n: number }>(sql`select count(*)::int as n from vouchers vc where ${sql.join(where, sql` and `)}`),
+    countriesOf(c),
+  ])
+  return { rows: rows.map(v => voucherRow(v, countries, c.config.practice)), total: total?.n ?? 0 }
+}
 
 async function voucher(c: Ctx, id: string): Promise<OpsVoucher> {
   const v = await c.db.one<VoucherRow>(sql`${VOUCHERS} where vc.org_id = ${c.orgId} and vc.id = ${id}`)
@@ -145,8 +166,27 @@ const zImport = z.object({
   filename: z.string().trim().max(200).optional(),
 })
 
-const csvAnswer = (file: { filename: string; text: string }): Response => new Response(file.text, {
-  headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${file.filename}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+// ---- the company, as guests see it ----
+
+async function companyPage(c: Ctx): Promise<CompanyPage> {
+  const f = await companyFacts(c.db, c.orgId)
+  return {
+    name: f.name, postal_address: f.postal_address, support_email: f.support_email, privacy_url: f.privacy_url, remember_until_no: f.remember_until_no,
+    missing: guestCompany(f, false).missing, can_change: ROLE_LEVEL[c.staff!.role] >= ROLE_LEVEL.owner,
+  }
+}
+/** guests press it, so it has to be a whole address of an ordinary website, and a safe one */
+function isWebAddress(text: string): boolean {
+  if (!/^https:\/\//i.test(text) || !URL.canParse(text)) return false
+  const url = new URL(text)
+  return !url.username && !url.password && url.hostname.includes('.')
+}
+/** as the activity list names them; what stood there before and stands there now is not repeated */
+const COMPANY_WORDS = { postal_address: 'postal address', privacy_url: 'privacy page', remember_until_no: 'keep the link for guests who have not answered' }
+const zCompany: z.ZodType<CompanySettings> = z.object({
+  // the news box and the foot of an email show it as one line
+  postal_address: z.string().transform(t => t.trim().replace(/\s*,?\s*\n\s*/g, ', ')).pipe(z.string().max(300, 'use 300 characters or fewer')),
+  privacy_url: z.string().trim().max(500, 'use 500 characters or fewer'), remember_until_no: z.boolean(),
 })
 
 export const adminOpsRoutes: Route[] = [
@@ -189,24 +229,9 @@ export const adminOpsRoutes: Route[] = [
 
   // ---- gift vouchers ----
 
-  route('GET', '/api/admin/ops/vouchers', 'manager', async (c): Promise<OpsVoucherList> => {
-    const q = (c.query('q') ?? '').trim().slice(0, 80)
-    const status = c.query('status')
-    const offset = Math.trunc(Math.max(0, Math.min(100_000, Number(c.query('offset')) || 0)))
-    const where: Sql[] = [sql`vc.org_id = ${c.orgId}`]
-    if (status === 'active' || status === 'void') where.push(sql`vc.status = ${status}`)
-    if (q) {
-      const bare = tidyCode(q).replace(/-/g, '')
-      where.push(sql`(vc.code ilike ${like(q)} ${bare ? sql`or replace(vc.code, '-', '') ilike ${like(bare)}` : sql``}
-        or vc.purchaser_name ilike ${like(q)} or vc.purchaser_email ilike ${like(q)} or vc.recipient_name ilike ${like(q)} or vc.recipient_email ilike ${like(q)})`)
-    }
-    const [rows, total, countries] = await Promise.all([
-      c.db.query<VoucherRow>(sql`${VOUCHERS} where ${sql.join(where, sql` and `)} order by vc.created_at desc, vc.id limit 100 offset ${offset}`),
-      c.db.one<{ n: number }>(sql`select count(*)::int as n from vouchers vc where ${sql.join(where, sql` and `)}`),
-      countriesOf(c),
-    ])
-    return { rows: rows.map(v => voucherRow(v, countries, c.config.practice)), total: total?.n ?? 0 }
-  }),
+  // (a search word comes in the body, as in the list of orders: routes/admin.ts)
+  route('GET', '/api/admin/ops/vouchers', 'manager', (c): Promise<OpsVoucherList> => listVouchers(c, { q: c.query('q'), status: c.query('status'), offset: Number(c.query('offset')) })),
+  route('POST', '/api/admin/ops/vouchers/find', 'manager', async (c): Promise<OpsVoucherList> => listVouchers(c, await c.body(z.object({ q: z.string().optional(), status: z.string().optional(), offset: z.coerce.number().optional() })))),
 
   route('GET', '/api/admin/ops/vouchers/:id', 'manager', (c): Promise<OpsVoucher> => voucher(c, c.params.id)),
 
@@ -224,10 +249,10 @@ export const adminOpsRoutes: Route[] = [
       await db.run(sql`insert into voucher_tx (id, voucher_id, kind, amount, staff_id) values (${tx}, ${id}, 'issue', ${input.amount}, ${c.staff?.id ?? null})`)
       // it goes to somebody who did not ask for it. In practice mode there is nothing behind it, so it is never really sent
       await queueEmail(db, c.orgId, { ...voucherGift({
-        code, amount: input.amount, currency: input.currency, country: countries.get(input.currency) ?? '', locale: input.locale, from: org?.name ?? 'Imagination Station',
+        code, amount: input.amount, currency: input.currency, country: countries.get(input.currency) ?? '', locale: input.locale, from: org?.name ?? c.config.orgName,
         to_name: input.recipient_name, to_email: input.recipient_email, message: input.message || null, title: input.locale === 'en' ? 'Gift voucher' : 'Tarjeta de regalo',
       }, c.baseUrl, c.config.practice), keep: c.config.practice })
-      await audit(db, actorOf(c), 'voucher.issued', 'voucher', id, { code, amount: input.amount, currency: input.currency, recipient: input.recipient_email, reason: input.reason, tx })
+      await audit(db, actorOf(c), 'voucher.issued', 'voucher', id, { code, amount: input.amount, currency: input.currency, reason: input.reason, tx })
     })
     await flushEmails(c.db, c.config)
     return voucher(c, id)
@@ -336,6 +361,24 @@ export const adminOpsRoutes: Route[] = [
   route('GET', '/api/admin/ops/partner-imports/:id', 'manager', (c): Promise<OpsImport> => getImport(c.db, c.orgId, c.params.id)),
   route('POST', '/api/admin/ops/partner-imports/:id/undo', 'manager', (c): Promise<OpsImport> => undoImport(c.db, actorOf(c), c.params.id)),
 
+  // ---- the company, as guests see it ----
+
+  route('GET', '/api/admin/marketing/company', 'manager', companyPage),
+  route('PUT', '/api/admin/marketing/company', 'owner', async (c): Promise<CompanyPage> => {
+    const input = await c.body(zCompany)
+    const wrong = 'that is not a web address. it starts with https://'
+    if (input.privacy_url && !isWebAddress(input.privacy_url)) throw bad('not_an_address', wrong, { privacy_url: wrong })
+    await c.db.tx(async tx => {
+      await tx.run(sql`select 1 from orgs where id = ${c.orgId} for update`)
+      const before = await companyFacts(tx, c.orgId)
+      const changed = (Object.keys(COMPANY_WORDS) as (keyof CompanySettings)[]).filter(k => before[k] !== input[k]).map(k => COMPANY_WORDS[k])
+      if (!changed.length) return
+      await tx.run(sql`update orgs set settings = coalesce(settings, '{}'::jsonb) || ${sql.json({ postal_address: input.postal_address, privacy_url: input.privacy_url, remember_until_no: input.remember_until_no })} where id = ${c.orgId}`)
+      await audit(tx, actorOf(c), 'company.changed', 'org', c.orgId, { changed })
+    })
+    return companyPage(c)
+  }),
+
   // ---- example sales ----
 
   // fills the example exhibitions with invented sales, once: it does nothing when the company already has an order
@@ -343,6 +386,7 @@ export const adminOpsRoutes: Route[] = [
     if (!c.config.practice) throw conflict('practice_only', 'example sales can only be loaded in practice mode')
     const started = Date.now()
     const orders = await seedExampleSales(c.db, c.orgId, c.now)
+    await seedExampleMarketing(c.db, c.orgId, c.now)   // the links and fever's sales that go with them
     if (orders) await audit(c.db, actorOf(c), 'example_sales.loaded', 'org', c.orgId, { orders })
     return { orders, ms: Date.now() - started }
   }),

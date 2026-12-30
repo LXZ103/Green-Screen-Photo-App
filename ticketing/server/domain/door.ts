@@ -5,7 +5,8 @@ import { sql, type Db } from '../db/index'
 import { conflict, notFound } from '../lib/http'
 import { newId } from '../lib/ids'
 import { minutesOf, utcToZoned } from '../lib/tz'
-import { capacityOf, releaseExpiredHolds, runById } from './catalog'
+import { releaseExpiredHolds, roomFor, runById } from './catalog'
+import { feverAtDoor } from './fever'
 import type { OrderRow, TicketRow } from './orders'
 
 type Row = TicketRow & { order_number: string | null; partner_name: string | null; used_by_name: string | null }
@@ -35,6 +36,12 @@ export async function scanTicket(db: Db, orgId: string, input: ScanInput, o: { n
     // the page of an order shows one more code, for the photo booth, and guests hold that one up too: it is ours, but it lets nobody in
     const order = code ? await db.one<{ number: string; run_id: string }>(sql`select number, run_id from orders
       where org_id = ${orgId} and kind = 'tickets' and (token = ${code.toLowerCase()} or number = ${orderNumberFrom(code) ?? ''}) limit 1`) : undefined
+    const fever = code && !order ? await feverAtDoor(db, orgId, code, o.now) : null
+    if (fever) {
+      // its code opens fever's door, so the log gets only the end of it
+      await log(db, orgId, input.run_id, null, `fever …${code.length > 7 ? code.slice(-4) : ''}`, 'fever', o.staffId)
+      return { result: 'reject', reason: 'fever', message: fever, ticket: null }
+    }
     await log(db, orgId, input.run_id, null, order?.number ?? (code || input.code), order ? 'order_code' : 'not_found', o.staffId)
     if (!order) return { result: 'reject', reason: 'not_found', message: 'this is not one of our tickets', ticket: null }
     if (order.run_id !== input.run_id) {
@@ -100,7 +107,7 @@ export async function undoScan(db: Db, orgId: string, ticketId: string, o: { now
       const run = await runById(tx, orgId, t.run_id)
       await releaseExpiredHolds(tx, run.id, o.now)
       const room = await tx.one(sql`update slots set sold = sold + ${t.admits} where id = ${order.slot_id} and run_id = ${run.id} and not closed
-        and sold + held + ${t.admits} <= coalesce(capacity_override, ${capacityOf(run, t.access === 'timed' ? 'slot' : t.access)}) returning id`)
+        and sold + held + ${t.admits} <= ${roomFor(t.access === 'timed' ? 'slot' : t.access)} returning id`)
       if (room) {
         moved = { visit_date: order.visit_date, visit_time: order.visit_time }
         await tx.run(sql`update tickets set slot_id = ${order.slot_id}, visit_date = ${moved.visit_date}, visit_time = ${moved.visit_time} where id = ${t.id}`)

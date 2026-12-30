@@ -288,6 +288,14 @@ html.kiosk-locked input { -webkit-user-select: text; user-select: text; }
   .kiosk-card-step .btn.kiosk-btn.kiosk-big { min-height: max(80px, 3.5em); }
   .kiosk-sum { padding: 1em 1.3em; }
 }
+/* a wide screen that is low, like the window of a laptop: every part gives a little, so that the question on the last screen has its room under the codes */
+@media (orientation: landscape) and (max-height: 760px) {
+  .kiosk-top { padding-top: .5em; padding-bottom: .3em; }
+  .kiosk-body { padding-top: .3em; padding-bottom: .3em; }
+  .kiosk-col { gap: .8em; }
+  .kiosk-bottom { padding-top: .5em; padding-bottom: calc(.5em + env(safe-area-inset-bottom)); }
+  .kiosk-done-top .kiosk-tell { padding-top: .5em; padding-bottom: .5em; }
+}
 /* a narrow screen: a tablet held upright, or smaller */
 @media (max-width: 900px) {
   .kiosk-top, .kiosk-body, .kiosk-foot, .kiosk-util { padding-left: 1.2em; padding-right: 1.2em; }
@@ -295,6 +303,8 @@ html.kiosk-locked input { -webkit-user-select: text; user-select: text; }
   .kiosk-util .btn.kiosk-btn { padding: 0 1.1em; }
   .kiosk-lang button { padding: 0 1.1em; }
 }
+/* a tablet on its side, or a screen hardly wider than it is high: the longer words would push the bar onto two lines, and the codes above it lose that height */
+@media (orientation: landscape) and (max-width: 1100px), (orientation: landscape) and (max-aspect-ratio: 7/5) { .kiosk-foot .kiosk-foot-note { max-width: 12em; text-wrap: balance; } }
 @media (orientation: landscape) and (max-width: 900px) {
   .kiosk-bottom { padding-left: 1.2em; padding-right: 1.2em; }
   .kiosk-foot, .kiosk-util { padding-left: 0; padding-right: 0; }

@@ -170,7 +170,7 @@ function DayPrint({ t, money, run, venue, by, practice }: { t: DayTotals; money:
         </div>
         <div className="staff-bo-print-order">
           <p>printed {at(new Date().toISOString(), t.timezone)}</p>
-          <p>by {by}</p>
+          <p>by <span className="keep">{by}</span></p>
         </div>
       </header>
 

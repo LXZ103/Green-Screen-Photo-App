@@ -7,6 +7,7 @@ import { createApp } from './app'
 import { loadConfig, loadEnvFile, StartError, type Config } from './config'
 import { staffWithExamplePassword } from './domain/auth'
 import { openDb, sql } from './db/index'
+import { forLog } from './lib/http'
 
 /** which database, without the name and password in its address */
 function where(config: Config): string {
@@ -34,4 +35,4 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch(e => { console.error(e instanceof StartError ? e.message : e); process.exit(1) })
+void main().catch(e => { console.error(e instanceof StartError ? e.message : forLog(e)); process.exit(1) })

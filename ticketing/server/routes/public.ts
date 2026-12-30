@@ -1,15 +1,21 @@
 import QRCode from 'qrcode'
-import type { L, PublicConfig, Quote, TicketPage } from '../../shared/api'
+import type { L, OrderView, PublicConfig, Quote, TicketPage } from '../../shared/api'
+import type { Heard } from '../../shared/api-marketing'
 import { codeFromScan } from '../../shared/codes'
 import { sql } from '../db/index'
 import { actorOf, audit } from '../domain/audit'
-import { calendarView, capacityOf, dayView, listRunCards, releaseExpiredHolds, runById, runBySlug, runDetail, type RunRow } from '../domain/catalog'
+import { calendarView, capacityOf, dayView, listRunCards, publicRun, releaseExpiredHolds, runById, runDetail, type RunRow } from '../domain/catalog'
 import { findTickets, flushEmails, groupReceived, queueEmail } from '../domain/emails'
+import { askHeard } from '../domain/heard'
+import { guestMarketing, wordsKnown } from '../domain/marketing'
+import { newsOfOrder, newsWithOrder } from '../domain/news'
 import { buildQuote, cancelPending, countedOrders, createOrder, createVoucherOrder, moveOrder, noPayments, orderByToken, orderView, resendConfirmation, runSummary, settleOrder, ticketView, usableVoucher, visitStart, writeEmail, type Acting, type Channel, type NewOrder, type OrderRow, type Tender, type TicketRow } from '../domain/orders'
 import { blurred, checkLimit, countTry, forgiveTry, mayWriteTo } from '../domain/ratelimit'
-import { bad, forbidden, HttpError, notFound, route, z, zDate, zEmail, zId, zLocale, zName, zTime, type Ctx, type Limit, type Route } from '../lib/http'
+import { forgetVisit, sourceForOrder, writeSource, type OrderFrom } from '../domain/source'
+import { bad, HttpError, notFound, route, z, zDate, zEmail, zId, zLocale, zName, zTime, type Ctx, type Limit, type Route } from '../lib/http'
 import { newId, randomCode } from '../lib/ids'
 import { todayIn } from '../lib/tz'
+import { zArrival } from './marketing-public'
 
 export const acting = (c: Ctx): Acting => ({ now: c.now, actor: actorOf(c).actor, staffId: c.staff?.id ?? null, deviceId: c.device?.id ?? null, baseUrl: c.baseUrl, practice: c.config.practice, holdMinutes: c.config.holdMinutes, orgId: c.orgId })
 /** orders started from one address. A venue's guest wifi is one address for everyone in the queue, so every limit here lets 25 families buy within ten minutes;
@@ -29,13 +35,15 @@ const ORDER_MAILS = mails('order', 10)
 /** a kiosk sends its key with the same requests guests make */
 const channelOf = (c: Ctx): Channel => (c.device?.kind === 'kiosk' ? 'kiosk' : 'online')
 
-/** the run a guest asked for; drafts do not exist as far as guests are concerned */
-async function publicRun(c: Ctx, slug: string): Promise<RunRow> {
-  const run = await runBySlug(c.db, c.orgId, slug)
-  if (run.status === 'draft') throw notFound('there is no exhibition at that address')
-  // a kiosk is set up for one exhibition and sells nothing else
-  if (c.device?.kind === 'kiosk' && c.device.run_id && c.device.run_id !== run.id) throw forbidden('this kiosk sells another exhibition')
-  return run
+/** an order as its own page shows it. Once it is paid there are two more things on it: whether the buyer gets news, and "how did you hear about this exhibition?" */
+async function guestOrder(c: Ctx, order: OrderRow): Promise<OrderView> {
+  const view = await orderView(c.db, order, { now: c.now, practice: c.config.practice })
+  if (order.status !== 'paid') return view
+  const [news, ask_heard, said] = await Promise.all([
+    newsOfOrder(c.db, order), askHeard(c.db, order, c.now),
+    c.db.one<{ heard: Heard | null }>(sql`select heard from order_sources where order_id = ${order.id} and org_id = ${order.org_id}`),
+  ])
+  return { ...view, ...(news ? { news } : {}), ask_heard, heard: said?.heard ?? null }
 }
 
 /** a kiosk stands at the door and sells for today */
@@ -46,8 +54,9 @@ function refuseOtherDays(c: Ctx, run: RunRow, input: { access: string; date?: st
 /**
  * An order from the website keeps its places before anybody has paid, so there is a limit to what one visitor can keep: a buyer who starts one order too many
  * for a run gives up the oldest, and one internet address keeps only a share of an entry time. A kiosk and the box office are not held to it: they stand at the venue.
+ * came: where the buyer came from. news: the words he or she said yes to. Both are written with the order or not at all.
  */
-async function startOnline(c: Ctx, run: RunRow, input: NewOrder): Promise<OrderRow> {
+async function startOnline(c: Ctx, run: RunRow, input: NewOrder, came: OrderFrom, news: string | undefined): Promise<OrderRow> {
   const from = await blurred(c.db, c.ip)
   return c.db.tx(async tx => {
     // one at a time for an address: orders started at the same moment would not see each other
@@ -67,6 +76,8 @@ async function startOnline(c: Ctx, run: RunRow, input: NewOrder): Promise<OrderR
     if (slot && slot.held > Math.max(UNPAID_PLACES, Math.floor((slot.capacity_override ?? capacityOf(run, slot.kind)) / 2))) {
       throw new HttpError(429, 'held_limit', 'many tickets for that time are waiting to be paid for from this internet connection: choose another time, or try again in a few minutes')
     }
+    await writeSource(tx, c.orgId, order.id, came)
+    if (news && order.buyer_email) await newsWithOrder(tx, { orgId: c.orgId, orderId: order.id, runId: run.id, email: order.buyer_email, locale: order.locale, wordsId: news, practice: c.config.practice })
     return order
   })
 }
@@ -77,7 +88,7 @@ async function startOnline(c: Ctx, run: RunRow, input: NewOrder): Promise<OrderR
  */
 async function mayMail(c: Ctx, to: string, limit: Limit): Promise<boolean> {
   if (c.config.email.provider === 'outbox') return true
-  return (channelOf(c) === 'kiosk' || await mayWriteTo(c.db, c.ip, to)) && await countTry(c.db, limit, to) <= limit.max
+  return (channelOf(c) === 'kiosk' || await mayWriteTo(c.db, c.ip, to)) && await countTry(c.db, limit, await blurred(c.db, to)) <= limit.max
 }
 /**
  * Whether the email about an order goes over the limit. That never stops the order: the email is then only kept, and the order's page shows all that is in it.
@@ -95,14 +106,19 @@ const zBuyer = z.object({ name: zName, email: zEmail, phone: z.string().trim().m
 /** at a kiosk a guest may walk away with the tickets on the screen and give no name or address at all */
 const zWalkUp = z.object({ name: zName.optional(), email: zEmail.optional(), phone: z.string().trim().max(40).optional() }).default({})
 
+/** what the store says about this visit. Like the news box it is no reason to refuse an order, so anything odd counts as not said */
+const VISIT = { straight: z.boolean().optional().catch(undefined), arrival: zArrival.optional().catch(undefined) }
+
 export const publicRoutes: Route[] = [
+  // the same for everybody but for its last part, which knows what this browser has answered
   route('GET', '/api/config', 'public', async (c): Promise<PublicConfig> => {
-    const org = await c.db.one<{ name: string }>(sql`select name from orgs where id = ${c.orgId}`)
-    return { org: org?.name ?? '', practice: c.config.practice, mail: c.config.email.provider !== 'outbox', hold_minutes: c.config.holdMinutes }
+    const marketing = await guestMarketing(c)
+    forgetVisit(c)
+    return { org: marketing.company.name, practice: c.config.practice, mail: c.config.email.provider !== 'outbox', hold_minutes: c.config.holdMinutes, ...marketing }
   }),
 
   route('GET', '/api/runs', 'public', c => listRunCards(c.db, c.orgId, c.now)),
-  route('GET', '/api/runs/:slug', 'public', async c => runDetail(c.db, await publicRun(c, c.params.slug), c.now)),
+  route('GET', '/api/runs/:slug', 'public', async c => runDetail(c.db, await publicRun(c, c.params.slug, { coming: true }), c.now)),
   route('GET', '/api/runs/:slug/calendar', 'public', async c => {
     const q = z.object({ access: z.enum(['timed', 'day', 'open']), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }).safeParse({ access: c.query('access'), month: c.query('month') })
     if (!q.success) throw bad('invalid', 'say which month and which kind of ticket')
@@ -124,20 +140,27 @@ export const publicRoutes: Route[] = [
   }, { name: 'quote', max: 900, windowSec: 600 }),
 
   route('POST', '/api/orders', 'public', async c => {
-    const input = await c.body(zQuote.extend({ buyer: channelOf(c) === 'kiosk' ? zWalkUp : zBuyer, locale: zLocale, marketing: z.boolean().optional(), expect_total: z.number().int().min(0).max(2_000_000_000).optional() }))
+    const input = await c.body(zQuote.extend({ buyer: channelOf(c) === 'kiosk' ? zWalkUp : zBuyer, locale: zLocale, news: z.string().max(64).optional().catch(undefined), ...VISIT, expect_total: z.number().int().min(0).max(2_000_000_000).optional() }))
     const run = await publicRun(c, input.run)
     refuseOtherDays(c, run, input)
-    const order = channelOf(c) === 'online' ? await startOnline(c, run, input) : await createOrder(c.db, run, input, { ...acting(c), channel: channelOf(c) })
-    return orderView(c.db, order, { now: c.now, practice: c.config.practice })
+    if (channelOf(c) !== 'online') return guestOrder(c, await createOrder(c.db, run, input, { ...acting(c), channel: channelOf(c) }))
+    // a yes counts for words of ours that we still hold; anything else is no yes
+    const news = input.news && await wordsKnown(c.db, c.orgId, 'news', input.news) ? input.news : undefined
+    return guestOrder(c, await startOnline(c, run, { ...input, marketing: !!news }, await sourceForOrder(c, run.country, input), news))
   }, ORDERS),
 
   route('POST', '/api/voucher-orders', 'public', async c => {
-    const input = await c.body(z.object({ run: z.string().min(1).max(120), amount: z.number().int().positive(), buyer: zBuyer, locale: zLocale, recipient_name: zName, recipient_email: zEmail, message: z.string().trim().max(500).optional() }))
-    const order = await createVoucherOrder(c.db, await publicRun(c, input.run), input, { ...acting(c), channel: channelOf(c) })
-    return orderView(c.db, order, { now: c.now, practice: c.config.practice })
+    const input = await c.body(z.object({ run: z.string().min(1).max(120), amount: z.number().int().positive(), buyer: zBuyer, locale: zLocale, recipient_name: zName, recipient_email: zEmail, message: z.string().trim().max(500).optional(), ...VISIT }))
+    const run = await publicRun(c, input.run)
+    const came = channelOf(c) === 'online' ? await sourceForOrder(c, run.country, input) : null
+    return guestOrder(c, await c.db.tx(async tx => {
+      const order = await createVoucherOrder(tx, run, input, { ...acting(c), channel: channelOf(c) })
+      if (came) await writeSource(tx, c.orgId, order.id, came)
+      return order
+    }))
   }, ORDERS),
 
-  route('GET', '/api/orders/:token', 'public', async c => orderView(c.db, await orderByToken(c.db, c.orgId, c.params.token), { now: c.now, practice: c.config.practice })),
+  route('GET', '/api/orders/:token', 'public', async c => guestOrder(c, await orderByToken(c.db, c.orgId, c.params.token))),
 
   route('POST', '/api/orders/:token/pay', 'public', async c => {
     const input = await c.body(z.object({ outcome: z.enum(['approve', 'decline']), vouchers: z.array(z.string().max(40)).max(5).optional() }))
@@ -157,13 +180,13 @@ export const publicRoutes: Route[] = [
     if (c.config.practice) tenders.push({ provider: 'practice' })
     const paid = await settleOrder(c.db, order.id, tenders, { ...acting(c), keepMail: unpaid && await mailsOver(c, order) })
     await flushEmails(c.db, c.config)
-    return orderView(c.db, paid, { now: c.now, practice: c.config.practice })
+    return guestOrder(c, paid)
   }, { name: 'pay', max: 120, windowSec: 600 }),
 
   route('POST', '/api/orders/:token/cancel', 'public', async c => {
     const order = await orderByToken(c.db, c.orgId, c.params.token)
     await cancelPending(c.db, order.id)
-    return orderView(c.db, await orderByToken(c.db, c.orgId, c.params.token), { now: c.now, practice: c.config.practice })
+    return guestOrder(c, await orderByToken(c.db, c.orgId, c.params.token))
   }),
 
   route('POST', '/api/orders/:token/move', 'public', async c => {
@@ -172,7 +195,7 @@ export const publicRoutes: Route[] = [
     const keepMail = await countTry(c.db, ORDER_MAILS, order.id) > ORDER_MAILS.max || await mailsOver(c, order)
     const moved = await moveOrder(c.db, order.id, to, { ...acting(c), byStaff: false, keepMail })
     await flushEmails(c.db, c.config)
-    return orderView(c.db, moved, { now: c.now, practice: c.config.practice })
+    return guestOrder(c, moved)
   }, { name: 'move', max: 60, windowSec: 600 }),
 
   route('POST', '/api/orders/:token/resend', 'public', async c => {
@@ -182,7 +205,7 @@ export const publicRoutes: Route[] = [
     if (await countTry(c.db, ORDER_MAILS, order.id) > ORDER_MAILS.max || await mailsOver(c, order)) throw mailLimit()
     await resendConfirmation(c.db, order, acting(c))
     await flushEmails(c.db, c.config)
-    return orderView(c.db, order, { now: c.now, practice: c.config.practice })
+    return guestOrder(c, order)
   }),
 
   route('GET', '/api/orders/:token/calendar.ics', 'public', async c => {
@@ -201,8 +224,9 @@ export const publicRoutes: Route[] = [
   // asking never says whether an address has bookings: the answer is always the same, the email tells the rest
   route('POST', '/api/find', 'public', async c => {
     const { email, locale } = await c.body(z.object({ email: zEmail, locale: zLocale }))
-    await checkLimit(c.db, { name: 'find-to', max: 3, windowSec: 3600 }, email)
-    if (await countTry(c.db, FIND_MAILS, email) > FIND_MAILS.max) throw mailLimit()
+    const who = await blurred(c.db, email)
+    await checkLimit(c.db, { name: 'find-to', max: 3, windowSec: 3600 }, who)
+    if (await countTry(c.db, FIND_MAILS, who) > FIND_MAILS.max) throw mailLimit()
     const orders = await c.db.query<{ number: string; token: string; exhibition: string; visit_date: string | null }>(sql`
       select o.number, o.token, e.name as exhibition, o.visit_date from orders o join runs r on r.id = o.run_id join exhibitions e on e.id = r.exhibition_id
       where o.org_id = ${c.orgId} and lower(o.buyer_email) = ${email} and o.status = 'paid' and o.created_at > now() - interval '400 days' ${countedOrders(c.config.practice)}
@@ -239,7 +263,7 @@ export const publicRoutes: Route[] = [
   route('POST', '/api/groups', 'public', async c => {
     const g = await c.body(z.object({
       run: z.string().min(1).max(120), programme: z.string().min(1).max(64), group_name: zName, contact_name: zName, contact_email: zEmail, contact_phone: z.string().trim().max(40).optional(),
-      size: z.number().int().min(1).max(2000), preferred_date: zDate.optional(), preferred_time: zTime.optional(), notes: z.string().trim().max(2000).optional(), locale: zLocale,
+      size: z.number().int().min(1).max(2000), preferred_date: zDate.optional(), preferred_time: zTime.optional(), notes: z.string().trim().max(2000).optional(), locale: zLocale, ...VISIT,
     }))
     const run = await publicRun(c, g.run)
     const programme = await c.db.one<{ id: string; kind: 'school' | 'group'; name: L; min_size: number; price_per_head: number }>(sql`select id, kind, name, min_size, price_per_head from programmes where run_id = ${run.id} and active and (id = ${g.programme} or code = ${g.programme})`)
@@ -247,8 +271,10 @@ export const publicRoutes: Route[] = [
     if (g.size < programme.min_size) throw bad('too_small', `this programme is for groups of ${programme.min_size} or more`, { size: `at least ${programme.min_size}` })
     const reference = `GRP-${randomCode(6)}`
     const id = newId('grp')
-    await c.db.run(sql`insert into group_bookings (id, org_id, run_id, reference, programme_id, kind, group_name, contact_name, contact_email, contact_phone, size, locale, preferred_date, preferred_time, notes, price_per_head)
-      values (${id}, ${c.orgId}, ${run.id}, ${reference}, ${programme.id}, ${programme.kind}, ${g.group_name}, ${g.contact_name}, ${g.contact_email}, ${g.contact_phone ?? null}, ${g.size}, ${g.locale}, ${g.preferred_date ?? null}, ${g.preferred_time ?? null}, ${g.notes ?? null}, ${programme.price_per_head})`)
+    // kept until staff make an order of it. By then nobody is on our pages who could be told about the sale, so that part is left out
+    const came: OrderFrom | null = channelOf(c) === 'online' ? { ...await sourceForOrder(c, run.country, g), tell: null } : null
+    await c.db.run(sql`insert into group_bookings (id, org_id, run_id, reference, programme_id, kind, group_name, contact_name, contact_email, contact_phone, size, locale, preferred_date, preferred_time, notes, price_per_head, came_from)
+      values (${id}, ${c.orgId}, ${run.id}, ${reference}, ${programme.id}, ${programme.kind}, ${g.group_name}, ${g.contact_name}, ${g.contact_email}, ${g.contact_phone ?? null}, ${g.size}, ${g.locale}, ${g.preferred_date ?? null}, ${g.preferred_time ?? null}, ${g.notes ?? null}, ${programme.price_per_head}, ${came && sql.json(came)})`)
     // nobody has shown yet that this address is theirs, so what they typed as the group's name stays out of the email: it names the programme instead
     const kept = !await mayMail(c, g.contact_email, GROUP_MAILS)
     await c.db.tx(tx => writeEmail(tx, c.orgId, groupReceived({ reference, contact_email: g.contact_email, locale: g.locale, exhibition: run.name, size: g.size, group_name: programme.name[g.locale] }, c.config.practice), kept))

@@ -4,28 +4,28 @@ import { api, qs } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useQuery } from '../../lib/router'
 import { Button, Failed, Field, Loading, Select, TextInput } from '../../ui/kit'
-import { Empty, Page, Pager, SearchBox } from '../parts/parts'
+import { Empty, findIn, Page, Pager, SearchBox, useSearch } from '../parts/parts'
 import { ACCESS, at, CHANNEL, cityOf, day, money, ONLY_PRACTICE, ORDER_STATUS, people, Status, time } from '../parts/words'
 
-const FILTERS = ['q', 'run', 'status', 'channel', 'visit_from', 'visit_to', 'bought_from', 'bought_to'] as const
+const FILTERS = ['run', 'status', 'channel', 'visit_from', 'visit_to', 'bought_from', 'bought_to'] as const
 type Filter = typeof FILTERS[number]
 
-/** every order, newest first. What is being looked for lives in the address, so coming back from an order finds the list as it was. */
+/** every order, newest first. The filters live in the address, so coming back from an order finds the list as it was; the search word does it another way (useSearch) */
 export default function OrderList() {
-  const query = useQuery()
+  const query = useQuery(), [q, show] = useSearch('q')
   const now = Object.fromEntries(FILTERS.map(name => [name, query.get(name) ?? ''])) as Record<Filter, string>
   const page = Math.max(0, Number(query.get('page')) || 0)
   const asked = qs({ ...now, page: page || undefined })
-  const list = useLoad(() => api.get<AdminOrderList>(`/api/admin/orders${asked}`), [asked])
+  const list = useLoad(() => findIn<AdminOrderList>('/api/admin/orders', asked, { q }), [asked, q])
   const runs = useLoad(() => api.get<AdminRunRow[]>('/api/admin/runs'), [])
-  const go = (change: Partial<Record<Filter, string>> & { page?: number }) => navigate(`/admin/orders${qs({ ...now, ...change, page: change.page || undefined })}`, { replace: true, keepScroll: true })
-  const filtered = FILTERS.some(name => now[name])
+  const go = (change: Partial<Record<Filter, string>> & { page?: number }, word = q) => show(`/admin/orders${qs({ ...now, ...change, page: change.page || undefined })}`, word)
+  const filtered = !!q || FILTERS.some(name => now[name])
   const data = list.data
 
   return (
     <Page title="orders" sub="every order from the store, the box office, kiosks and groups">
       <div className="stack" style={{ gap: 14 }}>
-        <SearchBox value={now.q} onChange={q => go({ q })} label="search orders" placeholder="order number, email, name or ticket code" />
+        <SearchBox value={q} onChange={word => go({}, word)} label="search orders" placeholder="order number, email, name or ticket code" />
         <div className="bo-filters">
           <Field label="exhibition">
             <Select className="small" value={now.run} onChange={e => go({ run: e.target.value })}>
@@ -49,7 +49,7 @@ export default function OrderList() {
           <Field label="visiting until"><TextInput className="small" type="date" value={now.visit_to} min={now.visit_from || undefined} onChange={e => go({ visit_to: e.target.value })} /></Field>
           <Field label="bought from"><TextInput className="small" type="date" value={now.bought_from} max={now.bought_to || undefined} onChange={e => go({ bought_from: e.target.value })} /></Field>
           <Field label="bought until"><TextInput className="small" type="date" value={now.bought_to} min={now.bought_from || undefined} onChange={e => go({ bought_to: e.target.value })} /></Field>
-          {filtered ? <Button size="small" variant="ghost" icon="x" onClick={() => navigate('/admin/orders', { replace: true, keepScroll: true })}>clear</Button> : null}
+          {filtered ? <Button size="small" variant="ghost" icon="x" onClick={() => show('/admin/orders', '')}>clear</Button> : null}
         </div>
       </div>
 

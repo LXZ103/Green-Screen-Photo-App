@@ -19,6 +19,9 @@ import { seedOne } from '../server/db/seed/index'
 // the function on Vercel only ever speaks to a Postgres over the network: here it gets a database in memory instead
 const postgres = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock('../server/db/postgres', () => ({ openPostgres: async () => postgres.db }))
+// and nobody here asks fever for anything: this only notes when it would have been asked, and for how long
+const fever = vi.hoisted(() => ({ asked: [] as (number | undefined)[], meanwhile: async (): Promise<void> => {} }))
+vi.mock('../server/domain/fever-feed', async original => ({ ...(await original<object>()), latestFever: async (_db: unknown, _config: unknown, ms?: number) => { fever.asked.push(ms); await fever.meanwhile() } }))
 
 let w: World
 beforeEach(async () => { w = await makeWorld() })
@@ -51,7 +54,8 @@ describe('settings', () => {
 
   it('that cannot be meant stop the start, and the message names them all', () => {
     for (const [name, value] of [['PRACTICE_MODE', 'maybe'], ['PRACTICE_MODE', 'y'], ['SEED_EXAMPLES', 'nein'], ['TRUST_PROXY', '2'], ['SESSION_DAYS', '0.5'], ['SESSION_DAYS', '0'], ['HOLD_MINUTES', '-5'], ['HOLD_MINUTES', 'ten'],
-      ['PORT', 'abc'], ['PORT', '70000'], ['PUBLIC_URL', 'tickets.example.com'], ['PUBLIC_URL', 'https://example.com/tickets'], ['EMAIL_PROVIDER', 'sendmail'], ['OWNER_EMAIL', 'owner']]) {
+      ['PORT', 'abc'], ['PORT', '70000'], ['PUBLIC_URL', 'tickets.example.com'], ['PUBLIC_URL', 'https://example.com/tickets'], ['EMAIL_PROVIDER', 'sendmail'], ['OWNER_EMAIL', 'owner'],
+      ['EMAIL_BULK_A_DAY', 'many'], ['EMAIL_BULK_A_DAY', '-1'], ['AD_TRACKERS', 'google, bing']]) {
       expect(said({ [name]: value }), `${name}=${value}`).toContain(`${name} is "${value}"`)
     }
     const all = said({ PORT: 'abc', PRACTICE_MODE: 'maybe', OWNER_PASSWORD: 'tiny' })
@@ -62,13 +66,24 @@ describe('settings', () => {
   it('that are fine are taken as they are written', () => {
     expect(loadConfig({ PRACTICE_MODE: 'No', SEED_EXAMPLES: '0', SEED_SALES: ' on ', PORT: '8801', HOLD_MINUTES: '15', SESSION_DAYS: '1', PUBLIC_URL: 'https://Tickets.example.com/', DATABASE_URL: '' }))
       .toMatchObject({ practice: false, seedExamples: false, seedSales: true, port: 8801, holdMinutes: 15, sessionDays: 1, publicUrl: SITE, databaseUrl: undefined })
-    expect(loadConfig({})).toMatchObject({ practice: true, port: 8787, publicUrl: '', proxies: 0, email: { provider: 'outbox' } })
+    expect(loadConfig({})).toMatchObject({ practice: true, port: 8787, publicUrl: '', proxies: 0, email: { provider: 'outbox', bulkADay: 60 }, adTrackers: [], fever: null })
+    expect(loadConfig({ AD_TRACKERS: ' Meta,google, ', EMAIL_BULK_A_DAY: '0' })).toMatchObject({ adTrackers: ['google', 'meta'], email: { bulkADay: 0 } })
+  })
+
+  it('for fever\'s sales are a name and a password, or neither: half of them stops the start, and nothing of them is said', () => {
+    expect(loadConfig({ FEVER_USERNAME: 'reports', FEVER_PASSWORD: 'not-a-real-one' }).fever).toEqual({ username: 'reports', password: 'not-a-real-one' })
+    expect(loadConfig({ FEVER_USERNAME: '', FEVER_PASSWORD: ' ' }).fever).toBeNull()
+    for (const [given, missing] of [[{ FEVER_USERNAME: 'reports' }, 'FEVER_PASSWORD'], [{ FEVER_PASSWORD: 'not-a-real-one' }, 'FEVER_USERNAME']] as [Record<string, string>, string][]) {
+      const all = said(given)
+      expect(all).toContain(`${missing} is not set`)
+      expect(all).not.toMatch(/reports|not-a-real-one/)
+    }
   })
 
   it('for real email need a key, a sender and the address links are made from; without them nothing starts, instead of nothing being sent', () => {
     const all = said({ EMAIL_PROVIDER: 'resend' })
     expect(all).toContain('RESEND_API_KEY'); expect(all).toContain('EMAIL_FROM'); expect(all).toContain('PUBLIC_URL')
-    expect(loadConfig({ EMAIL_PROVIDER: 'resend', RESEND_API_KEY: 're_test', EMAIL_FROM: 'Tickets <tickets@example.com>', PUBLIC_URL: SITE }).email).toEqual({ provider: 'resend', from: 'Tickets <tickets@example.com>', resendKey: 're_test' })
+    expect(loadConfig({ EMAIL_PROVIDER: 'resend', RESEND_API_KEY: 're_test', EMAIL_FROM: 'Tickets <tickets@example.com>', PUBLIC_URL: SITE }).email).toEqual({ provider: 'resend', from: 'Tickets <tickets@example.com>', resendKey: 're_test', bulkADay: 60 })
   })
 
   it('behind a proxy need the address links are made from as well; Vercel knows it by itself', () => {
@@ -275,6 +290,8 @@ describe('somebody guessing at one account from many places', () => {
     expect(await right('10.0.0.7')).toBe(200)
     expect((await wrong('203.0.113.2')).status).toBe(401)
     expect(await tries()).toBe(200)
+    // the counters know an account only by a code of their own: nobody's address stands in them
+    expect((await w.db.query<{ key: string }>(sql`select key from rate_limits`)).filter(r => r.key.includes('@'))).toEqual([])
 
     for (let i = 0; i < 10; i++) expect(await right('10.0.0.7')).toBe(429)
     await later(14, 'login-to-hour:%')
@@ -335,6 +352,29 @@ describe('on Vercel', () => {
     expect(handed).toEqual([])
     expect(await visit(mail, w.db, '/api/cron/emails', { 'user-agent': 'vercel-cron/1.0' })).toEqual({ status: 200, data: { ok: true } })
     expect(handed.sort()).toEqual([0, 1, 2, 3, 4, 5].map(i => `guest${i}@example.test`))
+  })
+
+  it('the other one that comes once a day first deletes what need not be kept, and only then asks fever, which gets no request later than 20 seconds into the call', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const site = { PUBLIC_URL: SITE }, daily = { 'user-agent': 'vercel-cron/1.0' }
+    const old = async () => {
+      await w.db.run(sql`insert into guest_words (id, org_id, kind, locale, body) values ('gw_old', ${w.orgId}, 'ask', 'en', 'x') on conflict (id) do nothing`)
+      await w.db.run(sql`insert into privacy_answers (id, org_id, words_id, link, stats, ads, at) values ('pa_old', ${w.orgId}, 'gw_old', true, false, false, now() - interval '3 years')`)
+    }
+    const left = async () => (await w.db.one<{ n: number }>(sql`select count(*)::int as n from privacy_answers`))!.n
+    fever.asked = []
+    await old()
+    let then = -1
+    fever.meanwhile = async () => { then = await left() }
+    expect(await visit(site, w.db, '/api/cron/fever', daily)).toEqual({ status: 200, data: { ok: true } })
+    expect(then).toBe(0)
+    expect(fever.asked).toHaveLength(1)
+    expect(fever.asked[0]).toBeLessThanOrEqual(20_000); expect(fever.asked[0]).toBeGreaterThan(0)
+    // whatever fever does to us, what we promised to delete is gone
+    await old()
+    fever.meanwhile = async () => { throw new Error('fever is away') }
+    await visit(site, w.db, '/api/cron/fever', daily)
+    expect(await left()).toBe(0)
   })
 
   it('a visitor is who Vercel says, not who the visitor says', async () => {

@@ -12,7 +12,7 @@ export const TONE: Record<ScanResult['result'], Tone> = { ok: 'ok', warn: 'ask',
 
 /** the two or three large words for each answer */
 export const HEADLINE: Record<ScanResult['reason'], string> = {
-  admitted: 'admit one', already_used: 'already used', void: 'cancelled', not_found: 'not our ticket', order_code: 'the order, not a ticket',
+  admitted: 'admit one', already_used: 'already used', void: 'cancelled', not_found: 'not our ticket', order_code: 'the order, not a ticket', fever: 'a fever ticket',
   wrong_exhibition: 'another exhibition', wrong_day: 'wrong day', early: 'early', late: 'late',
 }
 export const admit = (people: number): string => (people === 1 ? 'admit one' : `admit ${people}`)
@@ -38,12 +38,11 @@ export function ago(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`
 }
 
-/** when a used ticket went in and who scanned it: "at 11:05 am · 35 min ago · by dana" */
+/** when a used ticket went in: "at 11:05 am · 35 min ago" */
 export function usedLine(t: ScanTicket, timezone: string, today: string, now: number): string | null {
   if (!t.used_at) return null
   const at = atVenue(t.used_at, timezone)
-  const when = at.date === today ? `at ${clock(at.time, 'en')} · ${ago(now - Date.parse(t.used_at))}` : `on ${shortDate(at.date, 'en')} at ${clock(at.time, 'en')}`
-  return t.used_by ? `${when} · by ${t.used_by}` : when
+  return at.date === today ? `at ${clock(at.time, 'en')} · ${ago(now - Date.parse(t.used_at))}` : `on ${shortDate(at.date, 'en')} at ${clock(at.time, 'en')}`
 }
 
 /** the server puts "early: " or "late: " in front of its sentence; the headline already says that */

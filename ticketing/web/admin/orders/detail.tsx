@@ -7,6 +7,7 @@ import { useLoad } from '../../lib/hooks'
 import { mailState } from '../../lib/mail'
 import { Link } from '../../lib/router'
 import { Badge, Button, Icon, Note } from '../../ui/kit'
+import { CameFrom } from '../marketing/came-from'
 import { actionWords, Detail } from '../parts/log'
 import { Page, Waiting } from '../parts/parts'
 import { at, CHANNEL, cityOf, day, emailKind, money, ONLY_PRACTICE, ORDER_STATUS, people, plural, provider, Status, time } from '../parts/words'
@@ -111,8 +112,8 @@ function Loaded({ order: o, me, set, reload }: { order: AdminOrder; me: Me; set:
                 {o.payments.map(pay => (
                   <div key={pay.id}>
                     <div className="bo-two-line">
-                      <span className="strong">{pay.kind === 'refund' ? 'given back to' : 'paid by'} {provider(pay.provider)}{pay.reference && pay.provider !== 'comp' ? <> <span className="mono faint">{pay.reference}</span></> : null}{pay.status === 'failed' ? ' · failed' : ''}</span>
-                      <small>{when(pay.at)} · {pay.by ? <>{pay.kind === 'refund' ? 'refunded by' : 'taken by'} <span className="keep">{pay.by}</span></> : pay.kind === 'refund' ? 'refunded automatically' : 'paid by the guest'}</small>
+                      <span className="strong">{pay.kind === 'refund' ? 'given back to' : pay.status === 'failed' ? 'not paid by' : 'paid by'} {provider(pay.provider)}{pay.reference && pay.provider !== 'comp' ? <> <span className="mono faint">{pay.reference}</span></> : null}{pay.status === 'failed' ? ': it did not go through' : ''}</span>
+                      <small>{when(pay.at)} · {pay.by ? <>{pay.kind === 'refund' ? 'refunded by' : 'taken by'} <span className="keep">{pay.by}</span></> : pay.kind === 'refund' ? 'refunded automatically' : pay.status === 'failed' ? 'tried by the guest' : 'paid by the guest'}</small>
                       {pay.reason ? <small>why: <span className="keep">{pay.reason}</span></small> : null}
                     </div>
                     <span className="num strong bo-nowrap">{pay.kind === 'refund' ? '−' : ''}{fmt(pay.amount)}</span>
@@ -130,11 +131,12 @@ function Loaded({ order: o, me, set, reload }: { order: AdminOrder; me: Me; set:
               <dt>name</dt><dd className="keep">{o.buyer.name || '—'}</dd>
               <dt>email</dt><dd className="keep">{o.buyer.email || '—'}</dd>
               {o.buyer.phone ? <><dt>phone</dt><dd className="keep">{o.buyer.phone}</dd></> : null}
-              <dt>language</dt><dd>{o.locale === 'es' ? 'spanish' : 'english'}{o.buyer.marketing ? ' · wants news' : ''}</dd>
+              <dt>language</dt><dd>{o.locale === 'es' ? 'spanish' : 'english'}</dd>
               <dt>exhibition</dt><dd><Link to={`/admin/runs/${o.run.id}`}>{o.run.name}</Link></dd>
               <dt>where</dt><dd>{o.run.venue}, {o.run.city}</dd>
               <dt>when</dt><dd>{o.visit_date ? <>{day(o.visit_date)}{o.visit_time ? ` at ${time(o.visit_time)}` : ''}</> : accessWords(o) || '—'}{o.moved ? ` · moved ${o.moved === 1 ? 'once' : `${o.moved} times`}` : ''}</dd>
               {o.places ? <><dt>people</dt><dd>{people(o.places)}</dd></> : null}
+              <CameFrom orderId={o.id} />
             </dl>
           </section>
 

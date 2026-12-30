@@ -1,8 +1,9 @@
 import type { Access, AddonView, Art, Availability, CalendarDay, CalendarView, DayView, L, Locale, ProgrammeView, RunCard, RunDetail, SlotView, TaxRule, TicketTypeView, VoucherDesign, Weekly } from '../../shared/api'
 import { WEEKDAYS } from '../../shared/api'
+import type { PlaceKind, RunTrackers } from '../../shared/api-marketing'
 import { priceOn } from '../../shared/pricing'
-import { sql, type Db } from '../db/index'
-import { notFound } from '../lib/http'
+import { sql, type Db, type Sql } from '../db/index'
+import { forbidden, notFound, type Ctx } from '../lib/http'
 import { addDays, minutesOf, timeOf, todayIn, utcToZoned, weekdayOf } from '../lib/tz'
 
 /** a run with its exhibition and venue: what almost everything needs to know */
@@ -14,6 +15,8 @@ export interface RunRow {
   day_capacity: number | null; open_capacity: number | null
   fee_per_ticket: number; fee_display: 'included' | 'added'
   reschedule_cutoff_hours: number | null; early_minutes: number; late_minutes: number; is_example: boolean
+  /** shown as coming soon while it is not on sale · its ad trackers, null = the company's · how many places fever sells of each kind */
+  announced: boolean; trackers: RunTrackers; kept_slot: number; kept_day: number; kept_open: number
   ex_slug: string; name: string; short: string; tint: string; art: Art; duration_minutes: number
   content: { tagline: L; description: L; highlights: L[]; ages: L; good_to_know: L[]; faq: { q: L; a: L }[] }
   voucher: VoucherDesign | null
@@ -24,7 +27,7 @@ export interface RunRow {
 const RUN_SELECT = sql`
   select r.id, r.org_id, r.exhibition_id, r.venue_id, r.slug, r.status, r.starts_on, r.ends_on, r.weekly, r.closed_dates, r.peak_dates,
          r.slot_minutes, r.slot_capacity, r.last_entry_minutes, r.day_capacity, r.open_capacity, r.fee_per_ticket, r.fee_display,
-         r.reschedule_cutoff_hours, r.early_minutes, r.late_minutes, r.is_example,
+         r.reschedule_cutoff_hours, r.early_minutes, r.late_minutes, r.is_example, r.announced, r.trackers, r.kept_slot, r.kept_day, r.kept_open,
          e.slug as ex_slug, e.name, e.short, e.tint, e.art, e.duration_minutes, e.content, e.voucher,
          v.name as venue_name, v.city, v.region, v.country, v.address, v.timezone, v.currency, v.locale, v.tax
   from runs r join exhibitions e on e.id = r.exhibition_id join venues v on v.id = r.venue_id`
@@ -37,6 +40,17 @@ export async function runBySlug(db: Db, orgId: string, slug: string): Promise<Ru
 export async function runById(db: Db, orgId: string, id: string): Promise<RunRow> {
   const run = await db.one<RunRow>(sql`${RUN_SELECT} where r.org_id = ${orgId} and r.id = ${id}`)
   if (!run) throw notFound('that run does not exist')
+  return run
+}
+/**
+ * the run a guest or a kiosk asks for; drafts do not exist as far as guests are concerned.
+ * coming: for the exhibition's own page and its waiting list, which are also there for one that is shown as coming soon
+ */
+export async function publicRun(c: Ctx, slug: string, o: { coming?: boolean } = {}): Promise<RunRow> {
+  const run = await runBySlug(c.db, c.orgId, slug)
+  if (o.coming ? !guestsMayKnow(run, c.now) : run.status === 'draft') throw notFound('there is no exhibition at that address')
+  // a kiosk is set up for one exhibition and sells nothing else
+  if (c.device?.kind === 'kiosk' && c.device.run_id && c.device.run_id !== run.id) throw forbidden('this kiosk sells another exhibition')
   return run
 }
 export const allRuns = (db: Db, orgId: string) => db.query<RunRow>(sql`${RUN_SELECT} where r.org_id = ${orgId} order by e.sort, e.name, r.starts_on`)
@@ -62,33 +76,42 @@ export function runState(run: Pick<RunRow, 'starts_on' | 'ends_on' | 'timezone'>
   const today = todayIn(run.timezone, now)
   return today < run.starts_on ? 'soon' : today > run.ends_on ? 'ended' : 'open'
 }
+/** guests see it, may leave their email, and find nothing to buy */
+export const isComing = (run: Pick<RunRow, 'announced' | 'status' | 'starts_on' | 'ends_on' | 'timezone'>, now: Date): boolean =>
+  run.announced && (run.status === 'draft' || run.status === 'paused') && runState(run, now) !== 'ended'
+/** a draft is a secret until it is shown as coming soon. Whatever a guest asks about one must be answered as if it were not there */
+export const guestsMayKnow = (run: Pick<RunRow, 'announced' | 'status' | 'starts_on' | 'ends_on' | 'timezone'>, now: Date): boolean => run.status !== 'draft' || isComing(run, now)
 
 const ACCESS_ORDER: Access[] = ['timed', 'day', 'open']
 
 function card(run: RunRow, now: Date, fromPrice: number | null, access: Access[]): RunCard {
+  const coming = isComing(run, now)
   return {
     slug: run.slug, exhibition: run.ex_slug, name: run.name, short: run.short, tagline: run.content.tagline, tint: run.tint, art: run.art,
     venue: { name: run.venue_name, city: run.city, region: run.region, country: run.country, address: run.address, timezone: run.timezone },
     starts_on: run.starts_on, ends_on: run.ends_on, state: runState(run, now), currency: run.currency, locale: run.locale,
-    from_price: fromPrice, access: ACCESS_ORDER.filter(a => access.includes(a)), on_sale: run.status === 'on_sale', gift: !!run.voucher, is_example: run.is_example,
+    from_price: fromPrice, access: ACCESS_ORDER.filter(a => access.includes(a)), on_sale: run.status === 'on_sale', gift: !!run.voucher && !coming, is_example: run.is_example, coming,
   }
 }
 
-/** the exhibitions on sale, for the store's front page */
+/** the exhibitions on sale, for the store's front page, and behind them the ones that are coming */
 export async function listRunCards(db: Db, orgId: string, now: Date): Promise<RunCard[]> {
-  const runs = (await allRuns(db, orgId)).filter(r => r.status === 'on_sale' && runState(r, now) !== 'ended')
-  if (!runs.length) return []
+  const all = await allRuns(db, orgId), coming = all.filter(r => isComing(r, now)).map(r => card(r, now, null, []))
+  const runs = all.filter(r => r.status === 'on_sale' && runState(r, now) !== 'ended')
+  if (!runs.length) return coming
   const types = await db.query<{ run_id: string; access: Access; price: number; admits: number }>(
     sql`select run_id, access, price, admits from ticket_types where active and online and run_id in ${sql.in(runs.map(r => r.id))}`)
-  return runs.map(run => {
+  return [...runs.map(run => {
     const mine = types.filter(t => t.run_id === run.id)
     const single = mine.filter(t => t.admits === 1).map(t => t.price)
     return card(run, now, single.length ? Math.min(...single) : null, mine.map(t => t.access))
-  })
+  }), ...coming]
 }
 
 export async function runDetail(db: Db, run: RunRow, now: Date): Promise<RunDetail> {
-  const [types, addons, programmes] = await Promise.all([ticketTypesOf(db, run.id), addonsOf(db, run.id), programmesOf(db, run.id)])
+  // what is only coming has no prices yet that anybody could hold us to: nothing of what it will sell goes out
+  const coming = isComing(run, now)
+  const [types, addons, programmes] = coming ? [[], [], []] : await Promise.all([ticketTypesOf(db, run.id), addonsOf(db, run.id), programmesOf(db, run.id)])
   const online = types.filter(t => t.online)
   const single = online.filter(t => t.admits === 1).map(t => t.price)
   const view = (t: TicketTypeRow): TicketTypeView => ({ id: t.id, code: t.code, name: t.name, description: t.description, access: t.access, price: t.price, weekend_price: t.weekend_price, peak_price: t.peak_price, admits: t.admits, includes: t.includes })
@@ -97,11 +120,11 @@ export async function runDetail(db: Db, run: RunRow, now: Date): Promise<RunDeta
     id: run.id,
     description: run.content.description, highlights: run.content.highlights, ages: run.content.ages, duration_minutes: run.duration_minutes,
     good_to_know: run.content.good_to_know, faq: run.content.faq, weekly: run.weekly, tax: run.tax,
-    fee: { per_ticket: run.fee_per_ticket, display: run.fee_display }, reschedule_cutoff_hours: run.reschedule_cutoff_hours,
+    fee: { per_ticket: coming ? 0 : run.fee_per_ticket, display: run.fee_display }, reschedule_cutoff_hours: run.reschedule_cutoff_hours,
     tickets: online.map(view),
     addons: addons.map(a => ({ id: a.id, code: a.code, kind: a.kind, name: a.name, description: a.description, price: a.price, photo: a.photo })),
     programmes: programmes.map(p => ({ id: p.id, code: p.code, kind: p.kind, name: p.name, description: p.description, price_per_head: p.price_per_head, min_size: p.min_size })),
-    voucher: run.voucher, today: todayIn(run.timezone, now),
+    voucher: coming ? null : run.voucher, today: todayIn(run.timezone, now),
   }
 }
 
@@ -163,8 +186,15 @@ export async function releaseExpiredHolds(db: Db, runId: string, now: Date): Pro
     update slots s set held = greatest(0, s.held - per.places) from per where s.id = per.slot_id`)
 }
 
-export const capacityOf = (run: Pick<RunRow, 'slot_capacity' | 'day_capacity' | 'open_capacity'>, kind: 'slot' | 'day' | 'open'): number =>
+/** how many people the hall takes */
+export const hallOf = (run: Pick<RunRow, 'slot_capacity' | 'day_capacity' | 'open_capacity'>, kind: PlaceKind): number =>
   kind === 'slot' ? run.slot_capacity : kind === 'day' ? (run.day_capacity ?? 0) : (run.open_capacity ?? 0)
+/** how many of them we may sell: all but the ones fever sells. Every place that sells asks here, or reads slots.capacity_override, which means the same for one time */
+export const capacityOf = (run: Parameters<typeof hallOf>[0] & Partial<Pick<RunRow, 'kept_slot' | 'kept_day' | 'kept_open'>>, kind: PlaceKind): number =>
+  Math.max(0, hallOf(run, kind) - (run[`kept_${kind}`] ?? 0))
+
+/** the same inside a statement that takes places of a row of "slots": read in that moment, so a number that was changed a moment ago counts already */
+export const roomFor = (kind: PlaceKind): Sql => sql`coalesce(capacity_override, (select greatest(0, ${kind === 'slot' ? sql`r.slot_capacity - r.kept_slot` : kind === 'day' ? sql`coalesce(r.day_capacity, 0) - r.kept_day` : sql`coalesce(r.open_capacity, 0) - r.kept_open`}) from runs r where r.id = slots.run_id))`
 
 const leftOf = (run: RunRow, kind: SlotRow['kind'], row: SlotRow | undefined) => {
   const capacity = row?.capacity_override ?? capacityOf(run, kind)
@@ -230,14 +260,14 @@ export async function calendarView(db: Db, run: RunRow, access: Access, month: s
     const base = { date, weekend: wd === 0 || wd === 6, peak: run.peak_dates.includes(date) }
     if (!hoursOn(run, date).length) { days.push({ ...base, state: 'closed', left: null }); continue }
     if (date < here.date) { days.push({ ...base, state: 'past', left: null }); continue }
-    let left = 0, capacity = 0
+    let left = 0, capacity = 0, times = 0
     if (access === 'timed') {
       for (const time of slotTimesOn(run, date)) {
         if (date === here.date && minutesOf(time) <= minutesOf(here.time)) continue
         const s = leftOf(run, 'slot', byKey.get(`${date}|${time}`))
-        left += s.left; capacity += s.capacity
+        left += s.left; capacity += s.capacity; times++
       }
-      if (!capacity) { days.push({ ...base, state: 'past', left: null }); continue }
+      if (!times) { days.push({ ...base, state: 'past', left: null }); continue }
     } else {
       // nobody gets in today any more once the last entry has gone, whichever ticket it is
       const lastEntry = lastEntryOn(run, date)

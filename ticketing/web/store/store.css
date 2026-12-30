@@ -113,6 +113,8 @@
 .store-show-main { min-width: 0; display: flex; flex-direction: column; gap: 36px; }
 .store-block { display: flex; flex-direction: column; gap: 14px; scroll-margin-top: 84px; }
 .store-block h2 { font-size: 22px; }
+/* on the narrowest screens a long button takes two lines instead of pushing the page aside */
+.store-block .btn { max-width: 100%; white-space: normal; text-align: center; padding-block: 8px; }
 .store-prose { color: var(--im-t2); font-size: 17px; line-height: 1.6; max-width: 62ch; text-wrap: pretty; }
 .store-ticks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .store-ticks li { display: flex; align-items: flex-start; gap: 10px; color: var(--im-t2); }
@@ -162,6 +164,9 @@
 
 /* ---- the bar that stays at the bottom with the one thing to press ---- */
 .store-bar { position: sticky; bottom: 0; z-index: 20; margin-top: auto; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: rgba(24, 24, 24, .93); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--im-line); }
+/* the page scrolls with the keyboard, and never stops with the focus under the header or under this bar */
+html:has(.store-top) { scroll-padding-top: 84px; }
+html:has(.store-bar) { scroll-padding-bottom: 104px; }
 .store-bar-in { max-width: 1080px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .store-bar .btn { flex: none; }
 

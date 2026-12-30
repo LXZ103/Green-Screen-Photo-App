@@ -30,8 +30,12 @@ export interface TodayRun {
   hours: [string, string][]
   /** people booked for today, and how many today can take */
   booked: number; capacity: number
+  /** how many places the box office can still sell for today: entry times that are over do not count any more */
+  left: number
   /** people let in at the door so far today */
   admitted: number
+  /** of them with an open ticket: nobody could know that they come today, so they were never in "booked" */
+  admitted_open: number
   /** money paid in today less money refunded today, in the run's currency; gift voucher spends and free tickets are not money */
   taken: number
   /** the seven days after today */
@@ -266,8 +270,15 @@ export interface CapacitySlot {
   override: number | null
   closed: boolean
   past: boolean
+  hall?: CapacityPool['hall']; fever?: CapacityPool['fever']
 }
-export interface CapacityPool { booked: number; held: number; capacity: number; override: number | null; closed: boolean }
+export interface CapacityPool {
+  booked: number; held: number; capacity: number; override: number | null; closed: boolean
+  /** how many people come in altogether; capacity is what we sell of them */
+  hall?: number
+  /** the places fever sells of them, and has sold. own: this time has numbers of its own. null: fever sells none here */
+  fever?: { kept: number; sold: number; own: boolean } | null
+}
 export interface CapacityDay {
   date: string
   today: string

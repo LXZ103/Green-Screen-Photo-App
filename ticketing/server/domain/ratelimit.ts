@@ -34,8 +34,8 @@ export async function checkLimit(db: Db, limit: Limit, who: string): Promise<voi
 export const forgiveTry = (db: Db, limit: Limit, who: string) =>
   db.run(sql`update rate_limits set count = greatest(count - 1, 0) where key = ${`${limit.name}:${who}`}`)
 
-/** an internet or email address the way it may be written down beside an order or a count: hashed with a random key of this installation */
-export async function blurred(db: Db, address: string): Promise<string> {
+/** the random key of this installation that addresses, and codes of other sellers, are hashed with. Read once by whoever has thousands of them to hash */
+export async function addressKey(db: Db): Promise<string> {
   const read = () => db.one<{ value: string }>(sql`select value from meta where key = 'address_key'`)
   let key = await read()
   if (!key) {
@@ -43,8 +43,10 @@ export async function blurred(db: Db, address: string): Promise<string> {
     await db.run(sql`insert into meta (key, value) values ('address_key', ${sql.json(newHashKey())}) on conflict (key) do nothing`)
     key = (await read())!
   }
-  return keyedHash(key.value, address)
+  return key.value
 }
+/** an internet or email address the way it may be written down beside an order or a count: hashed with that key */
+export const blurred = async (db: Db, address: string): Promise<string> => keyedHash(await addressKey(db), address)
 
 /** how many different people one visitor can have emails sent to in a day */
 const PEOPLE = 10

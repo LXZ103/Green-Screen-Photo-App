@@ -1,7 +1,7 @@
 import type { Weekday, Weekly } from '../../../shared/api'
 import type { AddonKind, OrderChannel, OrderStatus, RunStatus } from '../../../shared/api-admin'
 import type { Role } from '../../../shared/api-staff'
-import { clock, longDate, mediumDate, moment, shortDate } from '../../../shared/format'
+import { clockOnScreen, longDate, mediumDate, moment, shortDate } from '../../../shared/format'
 import { formatMoney, parseMoney, plainMoney } from '../../../shared/money'
 import { Field, TextInput, Badge } from '../../ui/kit'
 import type { Errors } from './parts'
@@ -16,7 +16,7 @@ export const day = (date: string): string => shortDate(date, 'en')
 export const dayLong = (date: string): string => longDate(date, 'en')
 /** "15 Jan 2027" */
 export const dayYear = (date: string): string => mediumDate(date, 'en')
-export const time = (t: string): string => clock(t, 'en')
+export const time = (t: string): string => clockOnScreen(t, 'en')
 /** an exact moment, on the venue's clock */
 export const at = (iso: string, timezone: string): string => moment(iso, timezone, 'en')
 export const hereZone: string = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } })()
@@ -65,7 +65,7 @@ export const ACCESS = { timed: 'timed entry', day: 'day ticket', open: 'open tic
 export const ACCESS_MEANS = { timed: 'for one entry time on one date', day: 'for any time on one date', open: 'for any open day of the run' } as const
 const PROVIDERS: Record<string, string> = { practice: 'practice card', card: 'card', stripe: 'card', card_terminal: 'card machine', cash: 'cash', voucher: 'gift voucher', comp: 'free of charge' }
 export const provider = (p: string): string => PROVIDERS[p] ?? p.replace(/_/g, ' ')
-const EMAIL_KINDS: Record<string, string> = { confirmation: 'tickets', moved: 'booking moved', refund: 'refund', find: 'find my tickets', voucher: 'gift voucher', voucher_receipt: 'gift receipt', group: 'group request' }
+const EMAIL_KINDS: Record<string, string> = { confirmation: 'tickets', moved: 'booking moved', refund: 'refund', find: 'find my tickets', voucher: 'gift voucher', voucher_receipt: 'gift receipt', group: 'group request', news_confirm: 'news: please confirm', on_sale: 'tickets are on sale' }
 export const emailKind = (k: string): string => EMAIL_KINDS[k] ?? k.replace(/_/g, ' ')
 
 export const Status = ({ of }: { of: Tone }) => <Badge tone={of.tone} line={of.line}>{of.label}</Badge>

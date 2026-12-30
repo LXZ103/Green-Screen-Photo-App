@@ -5,6 +5,7 @@ import { api } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
 import { Link, matchPath, navigate } from '../../lib/router'
 import { Badge, Icon, Segmented, TextInput } from '../../ui/kit'
+import { RunMarketingPage } from '../marketing/run-marketing'
 import { Empty, MainButton, Page, Tabs, Waiting } from '../parts/parts'
 import { dayYear, plural, RUN_STATUS, Status } from '../parts/words'
 import type { AdminPageProps } from '../types'
@@ -15,7 +16,7 @@ import RunProgrammes from './run-programmes'
 import RunPromos from './run-promos'
 import RunTickets from './run-tickets'
 
-/** /admin/runs is the list · /admin/runs/new a new run · /admin/runs/<id> one run, with its tickets, add-ons, programmes, promo codes and capacity behind tabs */
+/** /admin/runs is the list · /admin/runs/new a new run · /admin/runs/<id> one run, with its tickets, add-ons, programmes, promo codes, capacity and marketing behind tabs */
 export default function Runs({ rest }: AdminPageProps) {
   const first = matchPath('/:first/*', rest)?.first
   if (!first) return <RunList />
@@ -86,7 +87,7 @@ function RunList() {
 
 const TABS = [
   { key: '', label: 'details' }, { key: 'tickets', label: 'ticket types' }, { key: 'addons', label: 'add-ons' }, { key: 'programmes', label: 'schools and groups' },
-  { key: 'promos', label: 'promo codes' }, { key: 'capacity', label: 'capacity and closures' },
+  { key: 'promos', label: 'promo codes' }, { key: 'capacity', label: 'capacity and closures' }, { key: 'marketing', label: 'guests and fever' },
 ]
 
 function RunPage({ id, tab }: { id: string; tab: string }) {
@@ -104,6 +105,7 @@ function RunPage({ id, tab }: { id: string; tab: string }) {
           : tab === 'programmes' ? <RunProgrammes run={r} />
           : tab === 'promos' ? <RunPromos run={r} />
           : tab === 'capacity' ? <RunCapacity run={r} />
+          : tab === 'marketing' ? <RunMarketingPage run={r} />
           : <Empty>there is no page at this address. choose a tab above.</Empty>}
       </Page>
     )}</Waiting>

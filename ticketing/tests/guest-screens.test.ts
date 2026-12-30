@@ -1,41 +1,60 @@
 import { readFileSync } from 'node:fs'
 import { createElement as h, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DayView, Locale, OrderView, Pricing, RunCard, RunDetail } from '../shared/api'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { Access, CalendarView, DayView, Locale, OrderView, Pricing, PublicConfig, RunCard, RunDetail } from '../shared/api'
 import { hasKey, translate, type Key } from '../shared/i18n/index'
+import { sql } from '../server/db/index'
+import { hold } from './browser'
 import { buyer, FIXTURE, makeWorld, type World } from './helpers'
 
 // What a guest reads and can press in the store and at the kiosk: refusals, limits, prices, and forms that lose nothing.
 // Pages are drawn once, as plain HTML, as in screens.test.ts; a button is pressed by running what it would run.
 
 const given = vi.hoisted(() => {
-  Object.assign(globalThis, { window: { addEventListener() {}, scrollTo() {} } })   // the router starts to listen to the back button as soon as it is loaded
-  return { query: '', data: undefined as unknown, refused: null as unknown, actions: [] as ((...a: unknown[]) => Promise<unknown>)[], went: [] as string[], reloads: 0 }
+  // as soon as they are loaded, the router starts to listen to the back button, and the store looks at the address and at how it was reached
+  Object.assign(globalThis, { window: { addEventListener() {}, scrollTo() {} }, location: { pathname: '/', search: '', hash: '', host: 'test', origin: 'http://test' }, document: { referrer: '' } })
+  return {
+    query: '', data: undefined as unknown, failed: null as unknown, refused: null as null | (Error & { fields?: object }), actions: [] as ((...a: unknown[]) => Promise<unknown>)[], went: [] as string[], reloads: 0, cleared: 0, visit: {}, sent: [] as unknown[],
+    /** the calendar's month, and which other kind of ticket still has a day: neither has its answer yet, unless a test gives one. load: what the calendar asks for */
+    month: undefined as unknown, other: undefined as unknown, load: null as null | (() => Promise<unknown>),
+    /** what comes up for a moment at the edge of the screen */
+    said: [] as string[],
+  }
 })
+vi.mock('react', async original => (await import('./browser')).reactThatHolds(await original()))
 vi.mock('../web/lib/router', async original => ({ ...(await original<object>()), useQuery: () => new URLSearchParams(given.query), usePath: () => '/find', navigate: (to: string) => void given.went.push(to) }))
+vi.mock('../web/store/arrival', async original => ({ ...(await original<object>()), visit: () => given.visit }))
 vi.mock('../web/lib/hooks', async original => ({
   ...(await original<object>()),
-  // the calendar never has its answer yet; everything else gets what the test gives
-  useLoad: (load: unknown) => ({ data: String(load).includes('/calendar') ? undefined : given.data, error: null, loading: !given.data, reload() { given.reloads++ }, set() {} }),
-  useAction: (run: (...a: unknown[]) => Promise<unknown>) => { given.actions.push(run); return { run, busy: false, error: String(run).includes('/pay') ? given.refused : null, clear() {} } },
+  useLoad: (load: () => Promise<unknown>) => {
+    const asks = String(load), month = asks.includes('loadMonth'), data = month ? given.month : asks.includes('stillFree') ? given.other : given.data
+    if (month) given.load = load
+    return { data, error: given.failed, loading: data === undefined, reload() { given.reloads++ }, set() {} }
+  },
+  useAction: (run: (...a: unknown[]) => Promise<unknown>) => { given.actions.push(run); return { run, busy: false, error: String(run).includes('/pay') || given.refused?.fields ? given.refused : null, clear() { given.cleared++ } } },
 }))
+vi.mock('../web/ui/kit', async original => ({ ...(await original<object>()), useToast: () => (text: string) => void given.said.push(text) }))
 
 import { Done, Welcome, Who } from '../web/kiosk/steps'
 import { offerFor } from '../web/kiosk/today'
 import { say, wordsFor } from '../web/kiosk/words'
 import { ApiFailure } from '../web/lib/api'
 import { LocaleProvider } from '../web/lib/i18n'
+import { Segmented, Select } from '../web/ui/kit'
 import { Flow, tooSoon } from '../web/store/Book'
-import { dayOver } from '../web/store/Calendar'
+import { dayOver, MonthCalendar, stillFree } from '../web/store/Calendar'
 import { EMPTY, finish, loadCart, loadGift, NO_GIFT, overForGood, rememberGift, saveCart, saveGift, startAgain } from '../web/store/cart'
+import { ComingSoon } from '../web/store/ComingSoon'
 import Exhibition from '../web/store/Exhibition'
+import Find from '../web/store/Find'
 import { Balance, Gift, GiftBuy } from '../web/store/Gift'
 import Groups from '../web/store/Groups'
 import Home from '../web/store/Home'
 import Store from '../web/store/index'
 import Order from '../web/store/Order'
-import { PriceSummary, showProblem, StoreConfig, useErrorText } from '../web/store/parts'
+import { ConfigState, moveInGroup, NO_CONFIG, PriceSummary, showProblem, StoreConfig, useErrorText } from '../web/store/parts'
+import { Thanks } from '../web/store/Thanks'
 import Ticket from '../web/store/Ticket'
 
 const draw = (page: ReactElement, locale: Locale = 'en') => { given.actions = []; return renderToStaticMarkup(h(LocaleProvider, { fixed: locale, children: page })) }
@@ -43,14 +62,24 @@ const draw = (page: ReactElement, locale: Locale = 'en') => { given.actions = []
 const words = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, '\'').replace(/&quot;/g, '"').replace(/\s+/g, ' ')
 const count = (text: string, piece: string) => text.split(piece).length - 1
 /** a page of the store while payments are pretend, or while they are not. mail: a sending service is set up */
-const at = (practice: boolean, page: ReactElement, mail = false) => h(StoreConfig.Provider, { value: { org: 'imagine', practice, mail, hold_minutes: 10 }, children: page })
+const at = (practice: boolean, page: ReactElement, mail = false) => h(StoreConfig.Provider, { value: { ...NO_CONFIG, org: 'imagine', practice, mail }, children: page })
+/** a page that keeps what is typed and pressed there from one drawing to the next */
+const held = (page: ReactElement, locale: Locale = 'en', config: PublicConfig = { ...NO_CONFIG, org: 'imagine' }) =>
+  hold(() => (page.type as (p: object) => ReactElement)(page.props), Held => draw(h(StoreConfig.Provider, { value: config, children: h(Held) }), locale))
+/** sends the form of such a page, and waits until everything that follows from it is over */
+const send = async (page: ReturnType<typeof held>) => {
+  page.parts().find(p => p.type === 'form')!.props.onSubmit({ preventDefault() {} })
+  for (let still = 0; still < 3; still = asking ? 0 : still + 1) await new Promise(r => setTimeout(r, 1))
+}
 
 const DAY = '2027-03-11'
 let w: World
 let run: RunDetail, card: RunCard, day: DayView
 let tab: Map<string, string>
 /** when set, the server answers every request with this refusal */
-let refusal: { status: number; code: string } | null = null
+let refusal: { status: number; code: string; fields?: Record<string, string> } | null = null
+/** requests that have no answer yet */
+let asking = 0
 beforeAll(async () => {
   Reflect.deleteProperty(globalThis, 'window')   // everything is loaded now, and with a window around, the database in memory would take this for a browser
   // drawing on a server cannot do what these effects are for, and says so each time
@@ -65,11 +94,14 @@ beforeAll(async () => {
   vi.stubGlobal('requestAnimationFrame', () => 0)
   vi.stubGlobal('location', { origin: 'http://test' })
   vi.stubGlobal('sessionStorage', { getItem: (k: string) => tab.get(k) ?? null, setItem: (k: string, v: string) => void tab.set(k, v), removeItem: (k: string) => void tab.delete(k) })
-  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => refusal
-    ? new Response(JSON.stringify({ error: { code: refusal.code, message: 'what the server wrote' } }), { status: refusal.status, headers: { 'content-type': 'application/json' } })
-    : w.app.fetch(new Request('http://test' + path, init), { ip: '10.0.0.1' }))
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (init?.body) given.sent.push(JSON.parse(String(init.body)))
+    if (refusal) return new Response(JSON.stringify({ error: { code: refusal.code, message: 'what the server wrote', fields: refusal.fields } }), { status: refusal.status, headers: { 'content-type': 'application/json' } })
+    asking++
+    try { return await w.app.fetch(new Request('http://test' + path, init), { ip: '10.0.0.1' }) } finally { asking-- }
+  })
 })
-beforeEach(() => { given.query = ''; given.data = undefined; given.refused = null; given.went = []; given.reloads = 0; refusal = null; tab = new Map() })
+beforeEach(() => { Object.assign(given, { query: '', data: undefined, failed: null, refused: null, went: [], reloads: 0, cleared: 0, visit: {}, sent: [], month: undefined, other: undefined }); refusal = null; tab = new Map() })
 
 describe('a refusal', () => {
   /** what the guest routes answer with, read from the routes themselves. today_only is said to a kiosk alone, which has its own words */
@@ -77,7 +109,7 @@ describe('a refusal', () => {
   /** … and what the order rules and the server itself answer */
   const met = ['invalid', 'bad_text', 'too_big', 'server', 'not_found', 'slow_down', 'held_limit', 'mail_limit', 'closed', 'past', 'sold_out', 'no_such_time', 'date_needed', 'time_needed', 'unknown_ticket', 'unknown_addon', 'mixed', 'too_many',
     'too_much', 'empty', 'no_vouchers', 'amount', 'voucher_unknown', 'voucher_expired', 'voucher_currency', 'voucher_empty', 'voucher_for_voucher', 'no_email', 'not_on_sale', 'no_payments', 'order_closed', 'hold_expired', 'too_old', 'promo_over',
-    'declined', 'payment_needed', 'price_changed', 'cannot_move', 'too_late', 'costs_more', 'not_paid']
+    'declined', 'payment_needed', 'price_changed', 'cannot_move', 'too_late', 'costs_more', 'not_paid', 'words_old', 'heard_closed']
   const codes = [...new Set([...written, ...met])]
   const Says = ({ code, otherwise }: { code: string; otherwise?: Key }) => h('p', null, useErrorText()(new ApiFailure(400, code, 'what the server wrote'), otherwise))
 
@@ -151,6 +183,20 @@ describe('booking', () => {
     }
   })
 
+  it('asks for another time after those places went only while there is one', async () => {
+    given.data = day
+    saveCart(w.slug, basket())
+    given.query = `date=${DAY}&time=10:00&step=you`; refusal = { status: 409, code: 'sold_out' }
+    const page = held(h(Flow, { run }), 'es')
+    await send(page)
+    given.query = `date=${DAY}`
+    expect(words(page.draw())).toContain(translate('es', 'err.sold_out'))
+    page.parts().find(p => p.type === MonthCalendar)!.props.onNone()
+    given.other = null
+    expect(words(page.draw())).toContain(translate('es', 'cal.none'))
+    expect(words(page.draw())).not.toContain(translate('es', 'err.sold_out'))
+  })
+
   it('stays with the form for a refusal another time would not cure', async () => {
     saveCart(w.slug, basket())
     given.query = `date=${DAY}&time=10:00&step=you`; given.data = day; refusal = { status: 501, code: 'no_payments' }
@@ -158,6 +204,18 @@ describe('booking', () => {
     await expect(given.actions[0]()).rejects.toMatchObject({ code: 'no_payments' })
     expect(given.went).toEqual([])
     expect(loadCart(w.slug)).toEqual(basket())
+  })
+
+  it('says with the order how this visit began', async () => {
+    given.visit = { straight: false, arrival: { query: 'utm_source=poster', site: null } }
+    saveCart(w.slug, basket())
+    given.query = `date=${DAY}&time=10:00&step=you`; given.data = day
+    draw(h(Flow, { run }))
+    await given.actions[0]()
+    expect(given.sent.at(-1)).toMatchObject({ run: w.slug, ...given.visit })
+    expect(given.went).toEqual([expect.stringMatching(/^\/o\//)])
+    // so do a gift order (below) and a group request, whose form nobody can fill in here
+    expect(readFileSync(new URL('../web/store/Groups.tsx', import.meta.url), 'utf8')).toMatch(/'\/api\/groups', \{[^}]*, \.\.\.visit\(\),/)
   })
 
   it('takes the second tap of a double tap for what it is', () => {
@@ -180,6 +238,93 @@ describe('booking', () => {
     expect(openTo('past')).toContain(translate('en', 'show.ended'))
     expect(openTo('past')).not.toContain(translate('en', 'book.openGone'))
     expect(openTo('sold_out')).toContain(translate('en', 'book.openGone'))
+  })
+
+  it('says in the place of the calendar that nothing is left, and names another kind of ticket only while that has a free day', () => {
+    for (const locale of ['en', 'es'] as const) {
+      const t = (key: Key, vars?: Record<string, string>) => translate(locale, key, vars)
+      /** the sentences on the page, and in the bar at its foot what there is to do */
+      const says = (html: string) => {
+        const [page, bar] = html.split('class="store-bar no-print"').map(words), among = (text: string, ...keys: Key[]) => keys.filter(key => text.includes(t(key)))
+        return [...among(page, 'cal.none', 'book.kindGone', 'book.openGone', 'book.tryDate'), ...among(bar, 'cal.soldOut', 'book.chooseDate')]
+      }
+      given.query = ''; given.data = undefined
+      const page = held(h(Flow, { run }), locale), calendar = () => page.parts().find(p => p.type === MonthCalendar)
+      expect(says(page.draw())).toEqual(['book.chooseDate'])
+      calendar()!.props.onNone()
+      expect(calendar()).toBeUndefined()
+      expect(says(page.draw())).toEqual(['book.kindGone', 'cal.soldOut'])   // it is not known yet whether another kind has a day
+      given.other = 'open'
+      expect(words(page.draw())).toContain(`${t('book.kindGone')} ${t('book.tryKind', { kind: t('way.open.title') })}`)
+      given.other = null
+      expect(says(page.draw())).toEqual(['cal.none', 'cal.soldOut'])
+      // chosen once more, it is looked for anew
+      page.parts().find(p => p.props.role === 'radio' && p.props['aria-checked'])!.props.onClick()
+      expect(calendar()).toBeDefined()
+      // any day, without a place left: "try choosing a date instead" only when there is one
+      given.query = 'access=open'; given.data = { ...day, date: run.today, open: { left: 0, capacity: 50, state: 'sold_out' } }
+      for (const [other, sentences] of [[undefined, ['book.openGone', 'cal.soldOut']], ['timed', ['book.openGone', 'book.tryDate', 'cal.soldOut']], [null, ['cal.none', 'cal.soldOut']]] as const) {
+        given.other = other
+        expect(says(draw(h(Flow, { run }), locale)), String(other)).toEqual(sentences)
+      }
+      // and where there is no other kind, it is all there is to say
+      given.other = undefined
+      expect(says(draw(h(Flow, { run: { ...run, access: ['open'] } }), locale))).toEqual(['cal.none', 'cal.soldOut'])
+    }
+  })
+
+  it('looks at every month once before it says that nothing is left, and stops at the first one with a free day', async () => {
+    const search = async (access: Access, value: string | null = null, moving = false) => {
+      const seen: string[] = []
+      let none = 0
+      const calendar = held(h(MonthCalendar, { slug: w.slug, access, country: 'US', from: run.today, until: run.ends_on, value, onPick() {}, ...(moving ? {} : { onNone: () => { none++ } }) }))
+      for (let same = false; !same && !none;) {
+        given.month = undefined
+        calendar.draw()
+        const month = given.month = await given.load!() as CalendarView
+        same = seen.includes(month.month)
+        if (!same) seen.push(month.month)
+        calendar.stands()
+      }
+      return [seen, none]
+    }
+    const free = (kinds: Access[]) => stillFree(w.slug, kinds, run.today, run.ends_on), all = ['2027-03', '2027-04', '2027-05', '2027-06']
+    expect([run.today, run.ends_on.slice(0, 7), await search('timed'), await free(['open', 'day'])]).toEqual(['2027-03-10', '2027-06', [['2027-03'], 0], 'open'])
+    // another seller has them all but the day tickets of the last month
+    await w.db.run(sql`update runs set kept_slot = slot_capacity, kept_open = open_capacity where id = ${w.runId}`)
+    await w.db.run(sql`insert into slots (id, run_id, kind, date, time, closed) select 'shut' || d, ${w.runId}, 'day', to_char(date '2027-03-01' + d, 'YYYY-MM-DD'), '', true from generate_series(0, 91) d`)
+    const found = [await search('timed'), await search('open'), await search('day'), await free(['timed', 'open']), await free(['open', 'day'])]
+    // so it looks for a guest who had chosen a day already, in a link or before somebody else took the places
+    const chosen = [await search('timed', '2027-04-20'), await search('day', DAY)]
+    // and never where a booked visit is moved: its day stays in view
+    const booked = await search('timed', '2027-04-20', true)
+    await w.db.run(sql`delete from slots where id like 'shut%'`)
+    await w.db.run(sql`update runs set kept_slot = 0, kept_open = 0 where id = ${w.runId}`)
+    expect([found, chosen, booked]).toEqual([[[all, 1], [all, 1], [all, 0], null, 'day'], [[['2027-04', '2027-03', '2027-05', '2027-06'], 1], [all, 0]], [['2027-04'], 0]])
+  })
+
+  it('takes the arrow keys to choose in a group where one is always chosen, and Tab stops there once', () => {
+    given.data = run
+    for (const page of [h(Flow, { run }), h(Groups, { slug: w.slug }), h(GiftBuy, { slug: w.slug })]) {
+      const screen = held(page)
+      screen.stands()
+      const group = screen.parts().find(p => p.props.role === 'radiogroup')!, radios = screen.parts(group).filter(p => p.props.role === 'radio')
+      expect(radios.map(r => [r.props['aria-checked'], r.props.tabIndex])).toEqual(radios.map(r => (r.props['aria-checked'] ? [true, 0] : [false, -1])))
+      expect([radios.filter(r => r.props['aria-checked']).length, group.props.onKeyDown]).toEqual([1, moveInGroup])
+    }
+    const page = { activeElement: null as unknown }, chosen: string[] = []
+    const group = ['date', 'day', 'any day'].map(name => { const button = { focus: () => { page.activeElement = button }, click: () => void chosen.push(name) }; return button })
+    vi.stubGlobal('document', page)
+    const press = (key: string, more = {}) => { let kept = true; moveInGroup({ key, currentTarget: { querySelectorAll: () => group }, preventDefault: () => { kept = false }, ...more } as never); return kept }
+    group[0].focus()
+    expect(['ArrowRight', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'ArrowUp'].map(key => press(key))).toEqual(Array(5).fill(false))   // the page does not scroll as well
+    expect([chosen, page.activeElement]).toEqual([['day', 'any day', 'date', 'any day', 'day'], group[1]])
+    expect([press('Tab'), press('a'), press('ArrowLeft', { altKey: true }), chosen.length]).toEqual([true, true, true, 5])   // alt and left is the way back in the browser
+  })
+
+  it('makes a new page of every step, so that its heading is read out and the keyboard goes on from there', () => {
+    const key = (query: string) => { given.query = query; given.data = day; saveCart(w.slug, basket()); return held(h(Flow, { run })).parts().find(p => ['section', 'form'].includes(p.type as string))!.key ?? 'form' }
+    expect(['', `date=${DAY}&time=10:00&step=who`, `date=${DAY}&time=10:00&step=you`].map(key)).toEqual(['when', 'who', 'form'])
   })
 })
 
@@ -223,8 +368,40 @@ describe('the pay page', () => {
     }
   })
 
+  it('puts the focus on the words that say why, when the places are gone and the pay button with them', () => {
+    const done: string[] = []
+    given.data = order
+    // (the page of an order draws this part of it while it waits to be paid for)
+    const pay = held(held(h(Order, { token: order.token })).parts()[0])
+    vi.useFakeTimers()   // the seconds that are left are not waited for
+    for (const [refused, focus] of [[null, 0], [new ApiFailure(402, 'declined', 'the card said no'), 0], [new ApiFailure(409, 'sold_out', 'those places are gone'), 1]] as const) {
+      given.refused = refused
+      for (const part of pay.parts()) if (part.ref) part.ref.current = { focus: () => void done.push(words(renderToStaticMarkup(part)).trim()) }
+      pay.stands()
+      expect(done.length, refused?.code).toBe(focus)
+    }
+    vi.clearAllTimers(); vi.useRealTimers()
+    expect(done).toEqual(['those places are gone'])
+  })
+
+  it('takes the focus on into the field for a voucher, which opens in place of the button that was pressed. So does the field for a promo code, but not when a guest comes back to it', () => {
+    given.data = order
+    const pay = held(held(h(Order, { token: order.token })).parts()[0]), into = (html: string) => /<input[^>]* autofocus=""[^>]* aria-label="([^"]*)"/i.exec(html)?.[1]
+    const press = (page: ReturnType<typeof held>, key: Key) => { page.parts().find(p => p.props.children === translate('en', key))!.props.onClick(); return into(page.draw()) }
+    expect([into(pay.draw()), press(pay, 'pay.voucherAsk')]).toEqual([undefined, translate('en', 'pay.voucherCode')])
+    given.data = day; given.query = `date=${DAY}&time=10:00&step=who`
+    const book = held(h(Flow, { run })), code = `aria-label="${translate('en', 'book.promo')}"`
+    expect(press(book, 'book.promoAsk')).toBe(translate('en', 'book.promo'))
+    book.stands()   // the next step, and back
+    expect([book.draw().includes(code), into(book.draw())]).toEqual([true, undefined])
+    saveCart(w.slug, { ...EMPTY, promo: 'SPRING' })
+    const again = held(h(Flow, { run })).draw()
+    expect([again.includes(code), into(again)]).toEqual([true, undefined])
+  })
+
   it('counts the time left by the server\'s clock, on a phone that is a quarter of an hour fast too', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(order.now) + 15 * 60_000)
+    onTestFinished(() => clock.mockRestore())   // also when it fails: the database in memory never comes back from a statement while the clock stands still
     const html = words(page())
     clock.mockRestore()
     expect(html).toContain(`${translate('en', 'pay.holding')} 10:00`)
@@ -295,6 +472,31 @@ describe('an order that is paid for', () => {
     }
   })
 
+  it('shows its tickets at once, and only where a sale is told to an ad\'s company waits until that is done', () => {
+    const code = paid.tickets[0].code
+    /** the page as it is drawn first. here: the store's settings have come */
+    const first = (privacy: object, here = true) => {
+      given.data = paid
+      return draw(h(ConfigState.Provider, { value: { here, reload() {} }, children: h(StoreConfig.Provider, { value: { ...NO_CONFIG, privacy: { ...NO_CONFIG.privacy, ...privacy } }, children: h(Order, { token: paid.token }) }) }))
+    }
+    expect(words(first({}))).toContain(code)
+    for (const waits of [first({ stats: true }), first({ ads: ['Meta'] }), first({}, false)]) {
+      expect(waits.includes(code)).toBe(false)
+      expect(waits).toContain(`aria-label="${translate('en', 'common.loading')}"`)
+    }
+  })
+
+  it('never takes them off the screen again: not while the settings are asked for once more, and not for a tracker these bring late', () => {
+    given.data = paid
+    let here = true, privacy = {}
+    const page = hold(() => Order({ token: paid.token }), Held => draw(h(ConfigState.Provider, { value: { here, reload() {} }, children: h(StoreConfig.Provider, { value: { ...NO_CONFIG, privacy: { ...NO_CONFIG.privacy, ...privacy } }, children: h(Held) }) })))
+    page.stands()
+    for (const [now, set] of [[true, {}], [false, {}], [true, { stats: true, ads: ['Meta'] }]] as const) {
+      here = now; privacy = set
+      expect(words(page.draw()), JSON.stringify([now, set])).toContain(paid.tickets[0].code)
+    }
+  })
+
   it('and given back, though nothing was ever paid, is called cancelled', () => {
     const over = words(page({ status: 'refunded', refunded: 0 }))
     expect(over).toContain(translate('en', 'closed.cancelledText'))
@@ -315,7 +517,9 @@ describe('a gift voucher that is being filled in', () => {
 
   it('is still there for a guest who comes back from the pay page', async () => {
     saveGift(w.slug, draft)
+    given.visit = { straight: false, arrival: { query: 'utm_source=poster', site: null } }
     const order = await press()
+    expect(given.sent.at(-1)).toMatchObject({ amount: 2500, ...given.visit })   // with how this visit began
     expect(order.pricing.total).toBe(2500)
     expect(loadGift(w.slug)).toEqual(draft)
     const html = draw(at(true, h(GiftBuy, { slug: w.slug })))
@@ -371,6 +575,98 @@ describe('a gift voucher that is being filled in', () => {
       expect(says(true, false)).toContain(translate(locale, 'gift.theirEmailKept'))
       tab.clear()
     }
+  })
+})
+
+describe('a mistake in a form', () => {
+  it('is not complained about any more once the guest types there again, and the other mistakes stay marked', async () => {
+    const { waiting } = (await w.api('GET', '/api/config')).data, clock = vi.spyOn(performance, 'now').mockReturnValue(60_000)   // (a form takes no press in its first moments)
+    onTestFinished(() => clock.mockRestore())
+    saveCart(w.slug, { ...EMPTY, qty: { [w.ids.adult]: 2 } })
+    for (const [name, page, wrong] of [['booking', h(Flow, { run }), 2], ['gift', h(GiftBuy, { slug: w.slug }), 4], ['groups', h(Groups, { slug: w.slug }), 4], ['find', h(Find), 1], ['coming soon', h(ComingSoon, { run }), 1]] as const) {
+      given.query = name === 'booking' ? `date=${DAY}&time=10:00&step=you` : ''; given.data = name === 'booking' ? day : run
+      const screen = held(page, 'en', { ...NO_CONFIG, org: 'imagine', waiting })
+      if (name === 'groups') screen.stands()   // (it chooses the first programme by itself)
+      await send(screen)
+      const marked = () => { const html = screen.draw(); return [screen.parts().filter(p => p.props.bad).length, count(html, 'aria-invalid="true"'), count(html, 'class="error"')] }
+      expect(marked(), name).toEqual([wrong, wrong, wrong])
+      for (let left = wrong - 1; left >= 0; left--) {
+        screen.parts().find(p => p.props.bad)!.props.onChange({ target: { value: 'a' } })
+        expect(marked(), `${name} ${left}`).toEqual([left, left, left])
+      }
+    }
+    expect(given.sent).toEqual([])
+  })
+
+  it('with a voucher\'s code goes too, where a voucher is looked up and where one pays with it', async () => {
+    const order = (await w.api('POST', '/api/orders', { run: w.slug, access: 'timed', date: DAY, time: '10:00', tickets: [{ id: w.ids.adult, qty: 1 }], buyer, locale: 'en' })).data
+    for (const [data, asks, page] of [[[card], null, () => held(h(Gift))], [order, 'pay.voucherAsk', () => held(held(h(Order, { token: order.token })).parts()[0])]] as const) {
+      Object.assign(given, { data, cleared: 0 })
+      const screen = page()
+      if (asks) screen.parts().find(p => p.props.children === translate('en', asks))!.props.onClick()
+      screen.parts().find(p => p.props.placeholder?.startsWith('GIFT-'))!.props.onChange({ target: { value: 'GIFT-1' } })
+      expect(given.cleared).toBe(1)
+    }
+  })
+
+  it('that only the server found goes with its sentence', async () => {
+    const { waiting } = (await w.api('GET', '/api/config')).data
+    saveCart(w.slug, { ...EMPTY, qty: { [w.ids.adult]: 2 } })
+    given.refused = new ApiFailure(400, 'invalid', 'what the server wrote', { email: 'x' })
+    for (const [name, page] of [['booking', h(Flow, { run })], ['gift', h(GiftBuy, { slug: w.slug })], ['groups', h(Groups, { slug: w.slug })], ['coming soon', h(ComingSoon, { run })]] as const) {
+      given.query = name === 'booking' ? `date=${DAY}&time=10:00&step=you` : ''; given.data = name === 'booking' ? day : run; given.cleared = 0
+      const screen = held(page, 'en', { ...NO_CONFIG, org: 'imagine', waiting })
+      expect(name === 'coming soon' ? screen.parts().some(p => p.props.bad) : words(screen.draw()).includes('what the server wrote'), name).toBe(true)   // (one field alone says it itself)
+      screen.parts().find(p => p.props.name === 'email')!.props.onChange({ target: { value: 'a' } })
+      expect(given.cleared, name).toBe(1)
+    }
+  })
+
+  it('that only the server found is marked at its field in a group\'s request, the date, the time and the phone number too', async () => {
+    const page = held(h(Groups, { slug: w.slug })), fields = ['preferred_date', 'preferred_time', 'contact_phone']
+    given.data = run
+    page.stands()
+    const inputs = page.parts().filter(p => p.props.onChange && 'value' in p.props)
+    for (const [i, value] of ['A Class', '12', '2027-03-20', '10:00', 'A Teacher', 'teacher@example.com', '1'].entries()) inputs[i].props.onChange({ target: { value } })
+    refusal = { status: 400, code: 'invalid', fields: Object.fromEntries(fields.map(f => [f, 'x'])) }
+    page.draw()
+    await expect(given.actions[0]()).rejects.toMatchObject({ code: 'invalid' })
+    expect(page.parts().filter(p => p.props.bad).map(p => p.props.type)).toEqual(['date', 'time', 'tel'])
+  })
+})
+
+describe('the front page', () => {
+  it('stands there at once as the guest left it when they step back to it, so that they find their place again', () => {
+    given.data = [card, { ...card, slug: 'abroad', venue: { ...card.venue, country: 'MX' } }, { ...card, slug: 'abroad-soon', coming: true, venue: { ...card.venue, country: 'MX' } }]
+    const before = held(h(Home)), choose = (country: string, show: string) => {
+      before.parts().find(p => p.type === Select)!.props.onChange({ target: { value: country } })
+      before.parts().find(p => p.type === Segmented)!.props.onChange(show)
+      before.stands()
+    }
+    choose('MX', 'soon')
+    given.data = undefined   // the list is asked for again, and has not come yet
+    const back = draw(h(Home)), tiles = back.slice(back.indexOf('store-grid'), back.indexOf('store-bands'))
+    expect([tiles.match(/href="[^"]*"/g), back.includes('<option value="MX" selected="">'), back.includes('spinner')]).toEqual([['href="/e/abroad-soon"'], true, false])
+    choose('', 'all')
+  })
+})
+
+describe('the styles of the store', () => {
+  const css = (name: string) => readFileSync(new URL(`../web/store/${name}.css`, import.meta.url), 'utf8')
+
+  it('scroll what the keyboard stands on out from under the header and the bar at the foot', () => {
+    expect(css('store')).toMatch(/html:has\(\.store-top\) \{ scroll-padding-top: 84px; \}\nhtml:has\(\.store-bar\) \{ scroll-padding-bottom: 104px; \}/)
+  })
+
+  it('let a long button take two lines on the narrowest screens, so that the page does not move sideways', () => {
+    expect(css('store')).toMatch(/\.store-block \.btn \{ max-width: 100%; white-space: normal;/)
+  })
+
+  it('leave 44 px to press on the name over a ticket and on the line of the news box', async () => {
+    given.data = { ticket: { code: 'IS-TEST', label: { en: 'Adult', es: 'Adulto' }, admits: 1, status: 'valid', used_at: null }, run, order_number: null, practice: true, practice_over: false }
+    expect(draw(h(Ticket, { code: 'IS-TEST' }))).toMatch(/<a [^>]*class="no-print store-brand"/)
+    expect(css('store')).toMatch(/\.store-brand \{[^}]*min-height: 44px;/)
+    expect(css('news')).toMatch(/\.store-news \{[^}]*gap: 12px;/)   // (the line reaches 12 px over its words on each side, where nothing stands closer)
   })
 })
 
@@ -433,11 +729,165 @@ describe('prices', () => {
   })
 })
 
+describe('an exhibition that is coming, before its tickets are on sale', () => {
+  let soon: RunDetail, tile: RunCard
+  beforeAll(async () => {
+    const set = (status: string, announced: boolean) => w.db.run(sql`update runs set status = ${status}, announced = ${announced} where id = ${w.runId}`)
+    await set('draft', true)
+    soon = (await w.api('GET', `/api/runs/${w.slug}`)).data
+    tile = (await w.api('GET', '/api/runs')).data[0]
+    await set('on_sale', false)
+  })
+
+  it('is shown as coming, with no price and nothing to buy', () => {
+    expect([soon.coming, tile.coming]).toEqual([true, true])
+    for (const locale of ['en', 'es'] as const) {
+      given.data = soon
+      const html = draw(h(Exhibition, { slug: w.slug }), locale)
+      expect(words(html)).toContain(translate(locale, 'soon.badge'))
+      expect(html).not.toMatch(/\$|\/book"|id="prices"/)
+      expect(words(html)).not.toContain(translate(locale, 'run.paused'))
+      expect(words(html)).not.toContain(translate(locale, 'show.paused'))
+      given.data = [card, { ...tile, slug: 'coming' }]
+      const home = draw(h(Home), locale)
+      expect(home.match(/<span class="store-tile-flag">.*?<\/span><\/span>/g)?.map(words)).toEqual([expect.stringContaining(translate(locale, 'soon.badge'))])
+      expect(count(home, 'class="btn primary big"')).toBe(1)
+    }
+  })
+
+  it('has the form for an address before everything else on its page, so that it is seen on a phone too. One on sale has its box after what there is to see', () => {
+    const parts = (data: RunDetail) => { given.data = data; return draw(h(Exhibition, { slug: w.slug })).match(/(?<=store-show-)(side|main)/g) }
+    expect([parts(soon), parts(run)]).toEqual([['side', 'main', 'main'], ['main', 'side', 'main']])
+  })
+
+  it('says that something went wrong, and offers another try, when the store\'s settings did not come. That is not a shop without a list', () => {
+    const says = (config: PublicConfig) => words(draw(h(StoreConfig.Provider, { value: config, children: h(ComingSoon, { run: soon }) })))
+    expect(says(NO_CONFIG)).toContain(`${translate('en', 'err.server')} ${translate('en', 'common.tryAgain')}`)
+    expect(says(NO_CONFIG)).not.toContain(translate('en', 'soon.later'))
+    expect(says({ ...NO_CONFIG, org: 'imagine' })).toContain(translate('en', 'soon.later'))
+  })
+
+  it('leads to its page and does not promise tickets, when nothing else is on', () => {
+    given.data = [tile]
+    const html = draw(h(Home))
+    expect(words(html)).toContain(translate('en', 'home.soonIn', { city: 'Testville' }))
+    expect(html).toMatch(new RegExp(`href="/e/${w.slug}" class="btn primary big">${translate('en', 'paid.about', { name: tile.short })}<`))
+    expect(words(html)).not.toContain(translate('en', 'home.getTickets'))
+  })
+})
+
+describe('before the store\'s settings have come', () => {
+  it('nothing is asked and nothing is offered, and nobody is told anything', () => {
+    expect(NO_CONFIG).toMatchObject({ news: null, waiting: null, mail: false, privacy: { ask: 'no', stats: false, ads: [], answer: null } })
+  })
+})
+
+describe('an email', () => {
+  /** every sentence of the store that says that one was sent or will come */
+  const PROMISES: Key[] = ['book.youTitle', 'book.emailHint', 'book.emailNote', 'find.again', 'find.sentTitle', 'find.sentText', 'find.sentHint', 'gift.theirEmailHint', 'gift.yourEmailHint', 'soon.done', 'soon.check', 'thanks.alone', 'order.missingText', 'ticket.missingText']
+  /** the end of a sentence, after what is filled in */
+  const end = (locale: Locale, key: Key) => translate(locale, key).split(/\{\w+\}/).at(-1)!.trim()
+  let guest = '', guests = 0
+  /** the pages that speak of emails, as they are in such a shop */
+  const pages = async (locale: Locale, over: Partial<PublicConfig>) => {
+    const config = { ...(await w.api('GET', '/api/config')).data as PublicConfig, ...over }, out: Record<string, string> = {}
+    const on = (page: ReactElement, data?: unknown, failed: unknown = null, query = '') => { Object.assign(given, { data, failed, query }); return held(page, locale, config) }
+    const type = (screen: ReturnType<typeof held>, name: string, value: string) => screen.parts().filter(p => p.props.onChange && (p.props.name === name || p.props.type === name))[0]?.props.onChange({ target: { value } })
+    guest = `guest${++guests}@example.com`   // to one address tickets are not sent again and again
+    saveCart(w.slug, { ...EMPTY, qty: { [w.ids.adult]: 2 } })
+    out.home = on(h(Home), [card]).draw()
+    out.booking = on(h(Flow, { run }), day, null, `date=${DAY}&time=10:00&step=you`).draw()
+    out.gifts = on(h(Gift), [card]).draw()
+    out.gift = on(h(GiftBuy, { slug: w.slug }), run).draw()
+    out.order = on(h(Order, { token: 'x' }), undefined, new ApiFailure(404, 'not_found', 'x')).draw()
+    out.ticket = on(h(Ticket, { code: 'x' }), undefined, new ApiFailure(404, 'not_found', 'x')).draw()
+    vi.stubGlobal('history', { state: null })
+    out.thanks = on(h(Thanks)).draw()
+    const find = on(h(Find))
+    out.find = find.draw()
+    if (out.find.includes('<form')) { type(find, 'email', guest); await send(find); out.found = find.draw() }
+    await set('draft', true)
+    const list = on(h(ComingSoon, { run: (await w.api('GET', `/api/runs/${w.slug}`)).data }))
+    type(list, 'email', guest)
+    list.parts().find(p => p.props.onTick)?.props.onTick(true)
+    await send(list)
+    out.listed = list.draw()
+    return Object.fromEntries(Object.entries(out).map(([name, html]) => [name, words(html)]))
+  }
+  const promised = (locale: Locale, text: string) => PROMISES.filter(key => text.includes(end(locale, key)))
+  const set = (status: string, announced: boolean) => w.db.run(sql`update runs set status = ${status}, announced = ${announced} where id = ${w.runId}`)
+  afterEach(() => set('on_sale', false))
+
+  it('is spoken of where emails go out, in practice mode too', async () => {
+    for (const locale of ['en', 'es'] as const) {
+      for (const practice of [true, false]) {
+        const all = await pages(locale, { mail: true, practice })
+        expect(PROMISES.filter(key => !Object.values(all).some(text => promised(locale, text).includes(key))), locale).toEqual(practice ? ['gift.theirEmailHint'] : [])   // (in practice mode only the buyer gets one)
+        for (const text of Object.values(all)) for (const key of ['mail.practice', 'mail.none', 'gift.theirEmailNone'] as const) expect(text).not.toContain(translate(locale, key))
+      }
+    }
+  })
+
+  it('is promised nowhere while nothing sends any. In practice mode the pages say where it can be read instead', async () => {
+    for (const locale of ['en', 'es'] as const) {
+      const all = await pages(locale, { mail: false, practice: true })
+      expect(Object.entries(all).map(([name, text]) => [name, promised(locale, text)])).toEqual(Object.keys(all).map(name => [name, []]))
+      expect(Object.keys(all).filter(name => all[name].includes(translate(locale, 'mail.practice')))).toEqual(['booking', 'gift', 'thanks', 'find', 'found', 'listed'])
+      expect(all.listed).toContain(translate(locale, 'soon.listed', { email: guest }))
+    }
+  })
+
+  it('is promised nowhere by a real shop that sends none: everything is on the page of the order', async () => {
+    for (const locale of ['en', 'es'] as const) {
+      const all = await pages(locale, { mail: false, practice: false })
+      expect(Object.entries(all).map(([name, text]) => [name, promised(locale, text)])).toEqual(Object.keys(all).map(name => [name, []]))
+      expect(Object.keys(all).filter(name => all[name].includes(translate(locale, 'mail.none')))).toEqual(['booking', 'gift', 'thanks', 'find'])
+      expect([all.gift.includes(translate(locale, 'gift.theirEmailNone')), 'found' in all]).toEqual([true, false])   // nor is there a form that would send tickets again
+      for (const text of Object.values(all)) expect(text).not.toContain(translate(locale, 'mail.practice'))
+    }
+  })
+
+  it('can be asked for once more on the page of an order wherever one goes out. In practice mode it is said where it is kept, and a shop that sends none does not offer it', async () => {
+    for (const locale of ['en', 'es'] as const) {
+      for (const [practice, mail, said] of [[true, false, 'mail.practice'], [true, true, 'paid.noMail'], [false, true, 'paid.noMail'], [false, false, null]] as const) {
+        const made = (await w.api('POST', '/api/orders', { run: w.slug, access: 'timed', date: DAY, time: '10:00', tickets: [{ id: w.ids.adult, qty: 1 }], buyer: { name: 'Ana Example', email: `again${++guests}@example.com` }, locale })).data
+        const paid = (await w.api('POST', `/api/orders/${made.token}/pay`, { outcome: 'approve' })).data as OrderView
+        given.data = { ...paid, practice }; given.said = []
+        const config = { ...NO_CONFIG, org: 'imagine', practice, mail }
+        const button = held(held(h(Order, { token: paid.token }), locale, config).parts()[0], locale, config).parts().find(p => p.props.children === translate(locale, 'paid.resend'))
+        await button?.props.onClick()
+        for (let still = 0; still < 3; still = asking ? 0 : still + 1) await new Promise(r => setTimeout(r, 1))
+        expect(given.said, `${locale} ${practice} ${mail}`).toEqual(said ? [translate(locale, said)] : [])   // (none can be sent from here)
+      }
+    }
+  })
+
+  it('is not denied before anybody knows: as long as the settings are not there, no page says that none are sent', () => {
+    for (const [page, data] of [[h(GiftBuy, { slug: w.slug }), run], [h(Find), undefined]] as const) {
+      given.data = data
+      for (const key of ['mail.practice', 'mail.none'] as const) expect(words(draw(page))).not.toContain(translate('en', key))
+    }
+  })
+
+  it('with an answer comes from the team itself, so a group is told to wait for one. Only practice mode says that none will come', async () => {
+    for (const [practice, mail, key] of [[true, true, 'groups.sentText'], [true, false, 'mail.practice'], [false, false, 'groups.sentText']] as const) {
+      given.data = run
+      const page = held(h(Groups, { slug: w.slug }), 'es', { ...NO_CONFIG, org: 'imagine', practice, mail })
+      page.stands()
+      const fields = page.parts().filter(p => p.props.onChange && 'value' in p.props)
+      for (const [i, value] of ['A Class', '12', '', '', 'A Teacher', 'teacher@example.com'].entries()) fields[i].props.onChange({ target: { value } })
+      await send(page)
+      const said = words(page.draw())
+      expect((['groups.sentText', 'mail.practice', 'mail.none'] as const).filter(k => said.includes(translate('es', k)))).toEqual([key])
+    }
+  })
+})
+
 describe('the strip over the store in practice mode', () => {
   it('says that no emails are sent while nothing can send them, whatever the pages under it say about email', () => {
     const strip = (locale: Locale, config: object) => {
       vi.stubGlobal('location', { origin: 'http://test', search: `?lang=${locale}` })   // the store itself picks its language
-      given.data = { org: 'imagine', hold_minutes: 10, ...config }
+      given.data = { ...NO_CONFIG, org: 'imagine', ...config }
       return /<div class="practice[^>]*>(.*?)<\/div>/.exec(draw(h(Store)))?.[1] ?? ''
     }
     for (const [locale, sent] of [['en', 'no emails are sent'], ['es', 'no se envían correos']] as const) {

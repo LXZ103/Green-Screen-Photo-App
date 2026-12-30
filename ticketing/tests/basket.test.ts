@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { OrderView } from '../shared/api'
 import { api, ApiFailure } from '../web/lib/api'
 import { askAgainIn, cartFrom, EMPTY, finish, loadCart, overForGood, rememberOrder, saveCart, shares, startAgain, waitingOrder, type Cart } from '../web/store/cart'
@@ -28,14 +28,14 @@ afterEach(() => { vi.unstubAllGlobals() })
 const DAY = '2027-03-11'
 const TIME = '10:00'
 /** what the guest had typed and chosen when they pressed "go to payment" */
-const chosen = (): Cart => ({ qty: { [w.ids.adult]: 2 }, addons: { [w.ids.photo]: 1 }, promo: 'TEST10', name: buyer.name, email: buyer.email, phone: '555 0100', marketing: true })
+const chosen = (): Cart => ({ qty: { [w.ids.adult]: 2 }, addons: { [w.ids.photo]: 1 }, promo: 'TEST10', name: buyer.name, email: buyer.email, phone: '555 0100', news: true })
 
 /** what the booking page does when "go to payment" is pressed */
 async function order(basket = chosen()): Promise<OrderView> {
   saveCart(w.slug, basket)
   const made = await api.post<OrderView>('/api/orders', {
     run: w.slug, access: 'timed', date: DAY, time: TIME, tickets: Object.entries(basket.qty).map(([id, qty]) => ({ id, qty })), addons: Object.entries(basket.addons).map(([id, qty]) => ({ id, qty })),
-    promo: basket.promo || undefined, buyer: { name: basket.name, email: basket.email, phone: basket.phone }, locale: 'en', marketing: basket.marketing,
+    promo: basket.promo || undefined, buyer: { name: basket.name, email: basket.email, phone: basket.phone }, locale: 'en',
   })
   rememberOrder(w.slug, made.token)
   return made
@@ -55,6 +55,7 @@ describe('a guest who comes back from the pay page', () => {
   it('finds it on a phone whose clock is a quarter of an hour fast, too', async () => {
     const made = await order()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-03-10T09:15:00Z'))
+    onTestFinished(() => clock.mockRestore())   // also when it fails: the database in memory never comes back from a clock that stands still
     const found = await waitingOrder(w.slug)
     clock.mockRestore()
     expect(found?.token).toBe(made.token)
@@ -96,6 +97,11 @@ describe('a guest who comes back from the pay page', () => {
     expect((await waitingOrder(w.slug))?.token).toBe(made.token)
   })
 
+  it('has not ticked the news box when the basket was kept by an older version of the store, whatever was ticked there', () => {
+    tab.set(`is_cart_${w.slug}`, JSON.stringify({ qty: { [w.ids.adult]: 2 }, addons: {}, promo: '', name: buyer.name, email: buyer.email, phone: '', marketing: true }))
+    expect(loadCart(w.slug)).toMatchObject({ qty: { [w.ids.adult]: 2 }, name: buyer.name, news: false })
+  })
+
   it('is not asked about an order the server does not know', async () => {
     saveCart(w.slug, chosen())
     rememberOrder(w.slug, 'abcdefabcdefabcdefabcdefabcdefab')
@@ -122,7 +128,7 @@ describe('choosing again', () => {
     const made = await order()
     tab.clear()
     await startAgain(made)
-    expect(loadCart(w.slug)).toEqual({ ...chosen(), phone: '', marketing: false })
+    expect(loadCart(w.slug)).toEqual({ ...chosen(), phone: '', news: false })
   })
 
   it('shows the tickets instead when the order was paid on another screen a moment ago', async () => {

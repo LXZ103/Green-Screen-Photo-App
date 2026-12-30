@@ -9,9 +9,10 @@ import { sql, type Db, type Sql } from '../db/index'
 import { bad, conflict, HttpError, notFound } from '../lib/http'
 import { newId } from '../lib/ids'
 import { addDays, daysBetween, minutesOf, todayIn, utcToZoned, zonedToUtc } from '../lib/tz'
-import { allRuns, hoursOn, releaseExpiredHolds, runById, runState, slotTimesOn, type RunRow } from './catalog'
+import { allRuns, capacityOf, dayTicketsUntil, hallOf, hoursOn, releaseExpiredHolds, runById, runState, slotTimesOn, type RunRow } from './catalog'
 import { REFUSED } from './emails'
 import { countedOrders, countedTickets, practiceOver, refundableOf, refundOnce, refundOrder, worthNothing, type Acting, type OrderRow } from './orders'
+import { feverSold, followHall, OWN_HALL, setPlaces } from './places'
 
 // The back office's own rules and longer questions. Everything here is asked for one company (orgId) and never reaches into another's rows.
 // Orders are only ever changed through the functions in orders.ts; this file reads them, and sets up what is sold.
@@ -68,26 +69,36 @@ export function changes(before: Record<string, unknown>, after: Record<string, u
 
 // ---- today ----
 
-interface SlotRow { run_id: string; kind: 'slot' | 'day' | 'open'; date: string; time: string; capacity_override: number | null; sold: number; held: number; closed: boolean }
+interface SlotRow { run_id: string; kind: 'slot' | 'day' | 'open'; date: string; time: string; capacity_override: number | null; hall: number | null; kept: number | null; sold: number; held: number; closed: boolean }
+const SLOT = sql`s.run_id, s.kind, s.date, s.time, s.capacity_override, ${OWN_HALL} as hall, s.kept, s.sold, s.held, s.closed`
 
-/** how full one date is: people booked against the places that date has. A closed time can take nobody new, so it counts as full at what it holds. */
+/** how full one date is: people booked with us against the places we sell on it, without the ones fever sells. A closed time can take nobody new, so it counts as full at what it holds. */
 function dayLoad(run: RunRow, date: string, rows: SlotRow[], sells: Set<Access>): TodayDay {
   const hours = hoursOn(run, date)
   const times = hours.length && sells.has('timed') ? slotTimesOn(run, date) : []
   let booked = 0, capacity = 0
   for (const time of times) {
     const row = rows.find(r => r.kind === 'slot' && r.time === time)
-    capacity += row?.closed ? row.sold : Math.max(row?.sold ?? 0, row?.capacity_override ?? run.slot_capacity)
+    capacity += row?.closed ? row.sold : Math.max(row?.sold ?? 0, row?.capacity_override ?? capacityOf(run, 'slot'))
   }
   for (const row of rows.filter(r => r.kind === 'slot')) {
     booked += row.sold
     if (!times.includes(row.time)) capacity += row.sold   // booked at a time the opening hours no longer have
   }
   const day = rows.find(r => r.kind === 'day')
-  if (hours.length && sells.has('day') && run.day_capacity) capacity += day?.closed ? day.sold : Math.max(day?.sold ?? 0, day?.capacity_override ?? run.day_capacity)
+  if (hours.length && sells.has('day') && run.day_capacity) capacity += day?.closed ? day.sold : Math.max(day?.sold ?? 0, day?.capacity_override ?? capacityOf(run, 'day'))
   else if (day) capacity += day.sold
   booked += day?.sold ?? 0
   return { date, open: hours.length > 0, booked, capacity }
+}
+
+/** how many places the box office can still sell for today, by the same clock as the box office: the entry time that is running counts, one that is over or closed does not */
+function leftToday(run: RunRow, rows: SlotRow[], sells: Set<Access>, now: Date): number {
+  const here = utcToZoned(now, run.timezone), until = dayTicketsUntil(run, here.date, true)
+  const left = (kind: 'slot' | 'day', row: SlotRow | undefined) => (row?.closed ? 0 : Math.max(0, (row?.capacity_override ?? capacityOf(run, kind)) - (row?.sold ?? 0)))
+  const times = sells.has('timed') ? slotTimesOn(run, here.date).filter(t => minutesOf(t) + run.slot_minutes > minutesOf(here.time)) : []
+  const day = sells.has('day') && until && here.time <= until ? left('day', rows.find(r => r.kind === 'day')) : 0
+  return times.reduce((n, time) => n + left('slot', rows.find(r => r.kind === 'slot' && r.time === time)), day)
 }
 
 export async function todayView(db: Db, orgId: string, now: Date, practice: boolean): Promise<TodayView> {
@@ -98,18 +109,18 @@ export async function todayView(db: Db, orgId: string, now: Date, practice: bool
     const ids = onSale.map(r => r.id)
     const today = new Map(onSale.map(r => [r.id, todayIn(r.timezone, now)]))
     const dates = [...today.values()].sort()
-    const slots = await db.query<SlotRow>(sql`select run_id, kind, date, time, capacity_override, sold, held, closed from slots
+    const slots = await db.query<SlotRow>(sql`select ${SLOT} from slots s
       where run_id in ${sql.in(ids)} and kind in ('slot', 'day') and date >= ${dates[0]} and date <= ${addDays(dates[dates.length - 1], 7)}`)
     const types = await db.query<{ run_id: string; access: Access }>(sql`select distinct run_id, access from ticket_types where org_id = ${orgId} and run_id in ${sql.in(ids)} and active`)
     // people let in and money taken are counted over each venue's own day, so venues are asked about one time zone at a time
-    const admitted = new Map<string, number>(), taken = new Map<string, number>()
+    const admitted = new Map<string, { n: number; open: number }>(), taken = new Map<string, number>()
     for (const tz of new Set(onSale.map(r => r.timezone))) {
       const zoneIds = onSale.filter(r => r.timezone === tz).map(r => r.id)
       const day = todayIn(tz, now)
       const from = zonedToUtc(day, '00:00', tz), to = zonedToUtc(addDays(day, 1), '00:00', tz)
-      const inside = await db.query<{ run_id: string; n: number }>(sql`select t.run_id, coalesce(sum(t.admits), 0)::int as n from tickets t
+      const inside = await db.query<{ run_id: string; n: number; open: number }>(sql`select t.run_id, coalesce(sum(t.admits), 0)::int as n, coalesce(sum(t.admits) filter (where t.visit_date is null), 0)::int as open from tickets t
         where t.org_id = ${orgId} and t.run_id in ${sql.in(zoneIds)} and t.status = 'used' and t.used_at >= ${from} and t.used_at < ${to} ${countedTickets(practice)} group by t.run_id`)
-      for (const row of inside) admitted.set(row.run_id, row.n)
+      for (const row of inside) admitted.set(row.run_id, row)
       const money = await db.query<{ run_id: string; n: number }>(sql`select o.run_id, coalesce(sum(case when p.kind = 'charge' then p.amount else -p.amount end), 0)::float8 as n
         from payments p join orders o on o.id = p.order_id
         where p.org_id = ${orgId} and o.run_id in ${sql.in(zoneIds)} and p.status = 'succeeded' and p.provider not in ('comp', 'voucher') and p.created_at >= ${from} and p.created_at < ${to} ${countedOrders(practice)}
@@ -121,11 +132,11 @@ export async function todayView(db: Db, orgId: string, now: Date, practice: bool
       const sells = new Set(types.filter(t => t.run_id === run.id).map(t => t.access))
       const mine = slots.filter(s => s.run_id === run.id)
       const load = (date: string) => dayLoad(run, date, mine.filter(s => s.date === date), sells)
-      const now0 = load(day)
+      const now0 = load(day), inside = admitted.get(run.id)
       runs.push({
         id: run.id, slug: run.slug, name: run.name, short: run.short, tint: run.tint, venue: run.venue_name, city: run.city, country: run.country, currency: run.currency, timezone: run.timezone,
         today: day, state: runState(run, now), starts_on: run.starts_on, ends_on: run.ends_on, is_example: run.is_example, hours: hoursOn(run, day),
-        booked: now0.booked, capacity: now0.capacity, admitted: admitted.get(run.id) ?? 0, taken: taken.get(run.id) ?? 0,
+        booked: now0.booked, capacity: now0.capacity, left: leftToday(run, mine.filter(s => s.date === day), sells, now), admitted: inside?.n ?? 0, admitted_open: inside?.open ?? 0, taken: taken.get(run.id) ?? 0,
         days: Array.from({ length: 7 }, (_x, i) => load(addDays(day, i + 1))),
       })
     }
@@ -373,8 +384,16 @@ export async function saveRun(db: Db, orgId: string, id: string | null, i: RunIn
     const before = id ? await tx.one<RunInput & { id: string }>(sql`
       select id, exhibition_id, venue_id, slug, status, starts_on, ends_on, weekly, closed_dates, peak_dates, slot_minutes, slot_capacity, last_entry_minutes, day_capacity, open_capacity,
              fee_per_ticket, fee_display, reschedule_cutoff_hours, early_minutes, late_minutes
-      from runs where org_id = ${orgId} and id = ${id} for update`) : null
+      from runs where org_id = ${orgId} and id = ${id} for no key update`) : null   // a sale that has its place already never waits for this, as in lockRun
     if (id && !before) throw notFound('that run does not exist')
+    // asked apart from what the run was before: the places fever sells are no part of this form, and must not look like something it changed
+    const fever = before ? (await tx.one<Pick<RunRow, 'kept_slot' | 'kept_day' | 'kept_open'>>(sql`select kept_slot, kept_day, kept_open from runs where id = ${before.id}`))! : null
+    if (fever) {
+      const no = (n: number, one: string, more: string) => `fever sells ${n} ${n === 1 ? one : more}. the hall cannot take fewer than that: lower the number at fever first, and then under "guests and fever"`
+      if (i.slot_capacity < fever.kept_slot) throw wrong({ slot_capacity: no(fever.kept_slot, 'place at each entry time', 'places at each entry time') })
+      if ((i.day_capacity ?? 0) < fever.kept_day) throw wrong({ day_capacity: no(fever.kept_day, 'day ticket for each day', 'day tickets for each day') })
+      if ((i.open_capacity ?? 0) < fever.kept_open) throw wrong({ open_capacity: no(fever.kept_open, 'open ticket', 'open tickets') })
+    }
     const [exhibition, venue, taken] = await Promise.all([
       tx.one<{ active: boolean }>(sql`select active from exhibitions where org_id = ${orgId} and id = ${i.exhibition_id}`),
       tx.one<{ id: string }>(sql`select id from venues where org_id = ${orgId} and id = ${i.venue_id}`),
@@ -398,6 +417,8 @@ export async function saveRun(db: Db, orgId: string, id: string | null, i: RunIn
           last_entry_minutes = ${i.last_entry_minutes}, day_capacity = ${i.day_capacity}, open_capacity = ${i.open_capacity}, fee_per_ticket = ${i.fee_per_ticket}, fee_display = ${i.fee_display},
           reschedule_cutoff_hours = ${i.reschedule_cutoff_hours}, early_minutes = ${i.early_minutes}, late_minutes = ${i.late_minutes}
         where org_id = ${orgId} and id = ${before.id}`)
+      await followHall(tx, before, 'slot', i.slot_capacity)
+      await followHall(tx, before, 'day', i.day_capacity ?? 0)
       return { id: before.id, before }
     }
     const fresh = newId('run')
@@ -410,42 +431,61 @@ export async function saveRun(db: Db, orgId: string, id: string | null, i: RunIn
 }
 
 // ---- capacity and closures ----
-// These are the only writes this file makes to the places table, and they only ever touch "closed" and "capacity_override".
+// The only write this file makes to the places table is "closed". How many people come in at a time, and how many of them fever sells, goes through places.ts.
 // How many places are sold or held is never written here: that belongs to takePlaces in orders.ts.
 
-const pool = (row: SlotRow | undefined, own: number): CapacityPool => ({ booked: row?.sold ?? 0, held: row?.held ?? 0, capacity: row?.capacity_override ?? own, override: row?.capacity_override ?? null, closed: !!row?.closed })
-
-export async function capacityDay(db: Db, run: RunRow, date: string, now: Date): Promise<CapacityDay> {
-  await releaseExpiredHolds(db, run.id, now)
-  const rows = await db.query<SlotRow>(sql`select run_id, kind, date, time, capacity_override, sold, held, closed from slots
-    where run_id = ${run.id} and ((kind in ('slot', 'day') and date = ${date}) or kind = 'open')`)
-  const here = utcToZoned(now, run.timezone)
-  const slotRows = rows.filter(r => r.kind === 'slot')
-  // entry times the opening hours give, plus any time that still holds bookings from before the hours changed
-  const times = [...new Set([...slotTimesOn(run, date), ...slotRows.filter(r => r.sold > 0 || r.held > 0).map(r => r.time)])].sort()
+/** fever: how many people it has sold tickets to for this time; undefined when it does not sell here at all */
+const pool = (run: RunRow, kind: SlotRow['kind'], row: SlotRow | undefined, fever: number | undefined): CapacityPool => {
+  const all = run[`kept_${kind}`], kept = row?.kept ?? all
   return {
-    date, today: here.date, starts_on: run.starts_on, ends_on: run.ends_on, hours: hoursOn(run, date), closed_date: run.closed_dates.includes(date), slot_capacity: run.slot_capacity,
-    slots: times.map(time => ({ time, ...pool(slotRows.find(r => r.time === time), run.slot_capacity), past: date < here.date || (date === here.date && minutesOf(time) + run.slot_minutes <= minutesOf(here.time)) })),
-    day: run.day_capacity != null ? pool(rows.find(r => r.kind === 'day'), run.day_capacity) : null,
-    open: run.open_capacity != null ? pool(rows.find(r => r.kind === 'open'), run.open_capacity) : null,
+    booked: row?.sold ?? 0, held: row?.held ?? 0, capacity: row?.capacity_override ?? capacityOf(run, kind), override: row?.capacity_override ?? null, closed: !!row?.closed,
+    hall: row?.hall ?? hallOf(run, kind),
+    fever: kept || all || fever !== undefined ? { kept, sold: fever ?? 0, own: row?.kept != null } : null,
   }
 }
 
-/** closes or reopens one entry time (or the day tickets of one date), or changes how many people it takes. Bookings are never touched. */
+/** one date with both sellers. practice: whether fever's invented sales count too, which they never do unless practice mode is on */
+export async function capacityDay(db: Db, run: RunRow, date: string, now: Date, practice = false): Promise<CapacityDay> {
+  await releaseExpiredHolds(db, run.id, now)
+  const [rows, sold, sells] = await Promise.all([
+    db.query<SlotRow>(sql`select ${SLOT} from slots s where run_id = ${run.id} and ((kind in ('slot', 'day') and date = ${date}) or kind = 'open')`),
+    feverSold(db, [run], { from: date, to: date }, practice),
+    db.one(sql`select 1 as yes from fever_shows where org_id = ${run.org_id} and run_id = ${run.id} and not ignored ${practice ? sql`` : sql`and not is_example`} limit 1`),
+  ])
+  const here = utcToZoned(now, run.timezone)
+  const slotRows = rows.filter(r => r.kind === 'slot')
+  // entry times the opening hours give, plus any time that still holds bookings from before the hours changed, ours or fever's
+  const times = [...new Set([...slotTimesOn(run, date), ...slotRows.filter(r => r.sold > 0 || r.held > 0).map(r => r.time), ...sold.filter(s => s.kind === 'slot').map(s => s.time)])].sort()
+  const people = (kind: SlotRow['kind'], time = '') => sold.find(s => s.kind === kind && s.time === time)?.people ?? (sells ? 0 : undefined)
+  // a run that sells no day tickets, or no open ones, still shows them when fever has sold some
+  const other = (kind: 'day' | 'open', own: number | null) => (own != null || people(kind) ? pool(run, kind, rows.find(r => r.kind === kind), people(kind)) : null)
+  return {
+    date, today: here.date, starts_on: run.starts_on, ends_on: run.ends_on, hours: hoursOn(run, date), closed_date: run.closed_dates.includes(date), slot_capacity: run.slot_capacity,
+    slots: times.map(time => ({ time, ...pool(run, 'slot', slotRows.find(r => r.time === time), people('slot', time)), past: date < here.date || (date === here.date && minutesOf(time) + run.slot_minutes <= minutesOf(here.time)) })),
+    day: other('day', run.day_capacity), open: other('open', run.open_capacity),
+  }
+}
+
+/** closes or reopens one entry time (or the day tickets of one date), or changes how many people come in. Bookings are never touched, nor how many places fever sells of them */
 export async function setCapacity(db: Db, run: RunRow, change: CapacityChange): Promise<{ booked: number }> {
   const { date, kind } = change
   const time = kind === 'slot' ? change.time ?? '' : ''
-  if (date < run.starts_on || date > run.ends_on) throw wrong({ date: 'that date is outside this run' })
-  const row = await db.one<{ sold: number }>(sql`select sold from slots where run_id = ${run.id} and kind = ${kind} and date = ${date} and time = ${time}`)
-  if (kind === 'slot' && !row && !slotTimesOn(run, date).includes(time)) throw wrong({ time: 'there is no entry at that time on that date' })
-  if (kind === 'day' && run.day_capacity == null) throw wrong({ kind: 'this run does not sell day tickets' })
-  const set: Sql[] = []
-  if (change.closed !== undefined) set.push(sql`closed = excluded.closed`)
-  if (change.capacity !== undefined) set.push(sql`capacity_override = excluded.capacity_override`)
-  if (!set.length) throw bad('nothing', 'say what to change')
-  await db.run(sql`insert into slots (id, run_id, kind, date, time, capacity_override, closed) values (${newId('slt')}, ${run.id}, ${kind}, ${date}, ${time}, ${change.capacity ?? null}, ${change.closed ?? false})
-    on conflict (run_id, kind, date, time) do update set ${sql.join(set)}`)
+  const row = await checkTime(db, run, { kind, date, time })
+  if (change.closed === undefined && change.capacity === undefined) throw bad('nothing', 'say what to change')
+  if (change.capacity !== undefined) await setPlaces(db, run, { kind, date, time }, change.capacity, row?.kept ?? null)
+  if (change.closed !== undefined) await db.run(sql`insert into slots (id, run_id, kind, date, time, closed) values (${newId('slt')}, ${run.id}, ${kind}, ${date}, ${time}, ${change.closed})
+    on conflict (run_id, kind, date, time) do update set closed = excluded.closed`)
   return { booked: row?.sold ?? 0 }
+}
+/** refuses a time that the run does not have; answers what is kept about it */
+export async function checkTime(db: Db, run: RunRow, at: { kind: SlotRow['kind']; date: string; time: string }): Promise<{ sold: number; hall: number | null; kept: number | null } | undefined> {
+  if (at.kind !== 'open' && (at.date < run.starts_on || at.date > run.ends_on)) throw wrong({ date: 'that date is outside this run' })
+  const row = await db.one<{ sold: number; hall: number | null; kept: number | null }>(sql`
+    select s.sold, ${OWN_HALL} as hall, s.kept from slots s where s.run_id = ${run.id} and s.kind = ${at.kind} and s.date = ${at.date} and s.time = ${at.time}`)
+  if (at.kind === 'slot' && !row && !slotTimesOn(run, at.date).includes(at.time)) throw wrong({ time: 'there is no entry at that time on that date' })
+  if (at.kind === 'day' && run.day_capacity == null) throw wrong({ kind: 'this run does not sell day tickets' })
+  if (at.kind === 'open' && run.open_capacity == null) throw wrong({ kind: 'this run does not sell open tickets' })
+  return row
 }
 
 /** closes or reopens every entry time of one date, and its day tickets. Answers how many people are booked that day. */

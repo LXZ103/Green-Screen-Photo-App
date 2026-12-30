@@ -185,7 +185,7 @@ export const staffRoutes: Route[] = [
     const to = input.email || undefined
     await c.db.tx(async tx => {
       await resendConfirmation(tx, order, acting(c), to)
-      await audit(tx, actorOf(c), 'order.resent', 'order', order.id, { number: order.number, to: to ?? order.buyer_email, corrected: !!to && to !== order.buyer_email })
+      await audit(tx, actorOf(c), 'order.resent', 'order', order.id, { number: order.number, address_corrected: !!to && to !== order.buyer_email })
     })
     await flushEmails(c.db, c.config)
     return show(c, await orderById(c.db, c.orgId, order.id))
@@ -195,8 +195,9 @@ export const staffRoutes: Route[] = [
     const input = await c.body(z.object({ text: z.string().trim().min(1, 'write the note first').max(1000) }))
     const order = await orderById(c.db, c.orgId, c.params.id)
     await c.db.tx(async tx => {
-      const line = await addNote(tx, order, input.text, staffOf(c).name, c.now)
-      await audit(tx, actorOf(c), 'order.note_added', 'order', order.id, { number: order.number, note: line })
+      await addNote(tx, order, input.text, staffOf(c).name, c.now)
+      // (what it says stands on the order. Often that is somebody's name or phone number, and those stay out of the activity list)
+      await audit(tx, actorOf(c), 'order.note_added', 'order', order.id, { number: order.number })
     })
     return show(c, await orderById(c.db, c.orgId, order.id))
   }),

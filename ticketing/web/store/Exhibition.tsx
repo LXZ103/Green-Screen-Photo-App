@@ -6,7 +6,10 @@ import { useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link } from '../lib/router'
 import { Badge, Failed, Icon } from '../ui/kit'
+import { showOpened } from './arrival'
+import { ComingSoon } from './ComingSoon'
 import { ACCESS_ICON, BackLink, ComesWith, Example, Fact, FromPrice, Loading, Message, Num, Picture, tint, Title, useErrorText, useTitle } from './parts'
+import { bookPressed, showSeen } from './trackers'
 
 const ORDER: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 const DAY_INDEX: Record<Weekday, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 }
@@ -36,6 +39,8 @@ export default function Exhibition({ slug }: { slug: string }) {
   const run = load.data
   useTitle(run?.name)
   useEffect(() => { if (run) suggest(run.locale) }, [run, suggest])
+  // the first time this exhibition is on the screen, not when the same one is loaded again
+  useEffect(() => { if (run) { showOpened(run.slug, run.venue.country); showSeen(run) } }, [run?.slug])   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (load.error && !run) {
     if (load.error.status === 404) return <Message icon="search" title={t('missing.exhibition')}><Link to="/" className="btn">{t('missing.home')}</Link></Message>
@@ -49,7 +54,51 @@ export default function Exhibition({ slug }: { slug: string }) {
   const todayKey = ORDER[(new Date(`${run.today}T00:00:00Z`).getUTCDay() + 6) % 7]
   const photo = run.addons.filter(a => a.kind === 'photo_package')
   const others = run.addons.filter(a => a.kind !== 'photo_package')
+  /** the trackers hear that somebody wants to book, before this page is left */
+  const pressed = () => bookPressed(run)
 
+  // beside the page, or on a narrow screen a part of it: after what there is to see, but first where all one can do is leave an address
+  const side = (
+    <aside className="store-show-side">
+      <div className="card pad stack" style={{ gap: 18 }}>
+        <div className="stack" style={{ gap: 4 }}>
+          <FromPrice run={run} className="store-side-price" />
+          <span className="muted small">{run.state === 'soon' ? t('run.opens', { date: date(run.starts_on, 'long') }) : t('run.until', { date: date(run.ends_on, 'long') })}</span>
+        </div>
+        {run.coming ? <ComingSoon run={run} /> : canBook ? (
+          <Link to={`/e/${run.slug}/book`} first={pressed} className="btn primary big block store-side-book">{t('show.book')}</Link>
+        ) : (
+          <p className="note">{run.state === 'ended' ? t('show.ended') : t('show.paused')}</p>
+        )}
+        <hr className="store-rule" />
+        <div className="stack" style={{ gap: 8 }}>
+          <span className="eyebrow">{t('show.hours')}</span>
+          <dl className="store-hours">
+            {hoursByDay(run.weekly).map(g => {
+              const isToday = ORDER.indexOf(todayKey) >= ORDER.indexOf(g.from) && ORDER.indexOf(todayKey) <= ORDER.indexOf(g.to)
+              return (
+                <div key={g.from} className={isToday ? 'today' : ''}>
+                  <dt>{weekdayLong(DAY_INDEX[g.from], locale)}{g.to !== g.from ? ` – ${weekdayLong(DAY_INDEX[g.to], locale)}` : ''}</dt>
+                  <dd className={g.hours.length ? 'num' : undefined}>{g.hours.length ? g.hours.map(([a, b]) => `${time(a)} – ${time(b)}`).join(', ') : t('show.closed')}</dd>
+                </div>
+              )
+            })}
+          </dl>
+        </div>
+        <div className="stack" style={{ gap: 8 }}>
+          <span className="eyebrow">{t('show.where')}</span>
+          <p>{run.venue.name}</p>
+          <p className="muted small">{run.venue.address}</p>
+        </div>
+        <div className="stack" style={{ gap: 8 }}>
+          <span className="eyebrow">{t('show.needToKnow')}</span>
+          <Fact icon="users">{tl(run.ages)}</Fact>
+          <Fact icon="clock">{t('show.duration', { minutes: run.duration_minutes })}</Fact>
+          <Fact icon="refresh">{run.reschedule_cutoff_hours == null ? t('show.moveStaff') : n('show.move', run.reschedule_cutoff_hours)}</Fact>
+        </div>
+      </div>
+    </aside>
+  )
   return (
     <article className="store-show" style={tint(run.tint)}>
       <section className="store-hero show">
@@ -59,7 +108,7 @@ export default function Exhibition({ slug }: { slug: string }) {
           <div className="row wrapping" style={{ gap: 8 }}>
             {run.state === 'soon' ? <Badge tone="warn">{t('run.opens', { date: date(run.starts_on, 'medium') })}</Badge> : null}
             {run.state === 'ended' ? <Badge tone="off">{t('run.ended')}</Badge> : null}
-            {!run.on_sale ? <Badge tone="off">{t('run.paused')}</Badge> : null}
+            {run.coming ? <Badge tone="warn">{t('soon.badge')}</Badge> : !run.on_sale ? <Badge tone="off">{t('run.paused')}</Badge> : null}
           </div>
           <Title>{run.name}</Title>
           <p className="store-hero-tag">{tl(run.tagline)}</p>
@@ -73,6 +122,7 @@ export default function Exhibition({ slug }: { slug: string }) {
       </section>
 
       <div className="wrap store-show-cols">
+        {run.coming ? side : null}
         <div className="store-show-main">
           <section className="store-block">
             <h2>{t('show.about')}</h2>
@@ -88,48 +138,10 @@ export default function Exhibition({ slug }: { slug: string }) {
 
         </div>
 
-        <aside className="store-show-side">
-          <div className="card pad stack" style={{ gap: 18 }}>
-            <div className="stack" style={{ gap: 4 }}>
-              <FromPrice run={run} className="store-side-price" />
-              <span className="muted small">{run.state === 'soon' ? t('run.opens', { date: date(run.starts_on, 'long') }) : t('run.until', { date: date(run.ends_on, 'long') })}</span>
-            </div>
-            {canBook ? (
-              <Link to={`/e/${run.slug}/book`} className="btn primary big block store-side-book">{t('show.book')}</Link>
-            ) : (
-              <p className="note">{run.state === 'ended' ? t('show.ended') : t('show.paused')}</p>
-            )}
-            <hr className="store-rule" />
-            <div className="stack" style={{ gap: 8 }}>
-              <span className="eyebrow">{t('show.hours')}</span>
-              <dl className="store-hours">
-                {hoursByDay(run.weekly).map(g => {
-                  const isToday = ORDER.indexOf(todayKey) >= ORDER.indexOf(g.from) && ORDER.indexOf(todayKey) <= ORDER.indexOf(g.to)
-                  return (
-                    <div key={g.from} className={isToday ? 'today' : ''}>
-                      <dt>{weekdayLong(DAY_INDEX[g.from], locale)}{g.to !== g.from ? ` – ${weekdayLong(DAY_INDEX[g.to], locale)}` : ''}</dt>
-                      <dd className={g.hours.length ? 'num' : undefined}>{g.hours.length ? g.hours.map(([a, b]) => `${time(a)} – ${time(b)}`).join(', ') : t('show.closed')}</dd>
-                    </div>
-                  )
-                })}
-              </dl>
-            </div>
-            <div className="stack" style={{ gap: 8 }}>
-              <span className="eyebrow">{t('show.where')}</span>
-              <p>{run.venue.name}</p>
-              <p className="muted small">{run.venue.address}</p>
-            </div>
-            <div className="stack" style={{ gap: 8 }}>
-              <span className="eyebrow">{t('show.needToKnow')}</span>
-              <Fact icon="users">{tl(run.ages)}</Fact>
-              <Fact icon="clock">{t('show.duration', { minutes: run.duration_minutes })}</Fact>
-              <Fact icon="refresh">{run.reschedule_cutoff_hours == null ? t('show.moveStaff') : n('show.move', run.reschedule_cutoff_hours)}</Fact>
-            </div>
-          </div>
-        </aside>
+        {run.coming ? null : side}
 
         <div className="store-show-main rest">
-          <section className="store-block" id="prices">
+          {run.coming ? null : <section className="store-block" id="prices">
             <h2>{t('show.tickets')}</h2>
             <div className="store-prices">
               {run.tickets.map(ty => {
@@ -154,7 +166,7 @@ export default function Exhibition({ slug }: { slug: string }) {
               {run.fee.per_ticket > 0 ? <>{run.fee.display === 'added' ? tx('show.feeAdded', { fee: <Num>{m(run.fee.per_ticket)}</Num> }) : t('show.feeIncluded')} </> : null}
               {run.tax.mode === 'added' ? t('show.taxAdded', { label: tl(run.tax.label), rate }) : run.tax.mode === 'included' ? t('show.taxIncluded', { label: tl(run.tax.label) }) : null}
             </p>
-          </section>
+          </section>}
 
           {run.addons.length ? (
             <section className="store-block">
@@ -239,7 +251,7 @@ export default function Exhibition({ slug }: { slug: string }) {
               <FromPrice run={run} className="strong" />
               <span className="faint tiny">{run.venue.city}</span>
             </div>
-            <Link to={`/e/${run.slug}/book`} className="btn primary">{t('show.book')}</Link>
+            <Link to={`/e/${run.slug}/book`} first={pressed} className="btn primary">{t('show.book')}</Link>
           </div>
         </div>
       ) : null}

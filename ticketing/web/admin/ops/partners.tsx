@@ -115,6 +115,7 @@ function PartnerFields({ partner }: { partner: OpsPartner | null }) {
             <span><span className="strong" style={{ color: '#fff' }}>on</span> · lists can be imported for this partner. switching it off stops new lists; tickets already imported keep working.</span>
           </label>
         </div>
+        {/fever/i.test(f.name) ? <Note tone="warn">fever's sales go in on the <Link className="link" to="/admin/fever">fever page</Link>. loaded here as well, they would take places twice.</Note> : null}
         {says ? <Note tone="bad">{says}</Note> : null}
         <div className="admin-ops-foot">
           <LinkButton to="/admin/partners" variant="ghost">cancel</LinkButton>
@@ -128,7 +129,9 @@ function PartnerFields({ partner }: { partner: OpsPartner | null }) {
 // ---- import a list: check first, then import ----
 
 const MOST_CHARS = 1_500_000
-const ACCESS_WORDS = { timed: 'timed entry', day: 'day tickets', open: 'open tickets' } as const
+/** "3 timed entry · 1 open ticket": the kinds of ticket that are in a list */
+export const kindsIn = ({ timed, day, open }: ImportOutcome['by_access']): string =>
+  [timed && `${count(timed)} timed entry`, day && plural(day, 'day ticket'), open && plural(open, 'open ticket')].filter(Boolean).join(' · ')
 
 function Problems({ problems, skipped }: { problems: ImportProblem[]; skipped: number }) {
   if (!problems.length) return null
@@ -149,7 +152,7 @@ function Problems({ problems, skipped }: { problems: ImportProblem[]; skipped: n
 }
 
 function Outcome({ outcome, done }: { outcome: ImportOutcome; done?: boolean }) {
-  const kinds = (Object.keys(ACCESS_WORDS) as (keyof typeof ACCESS_WORDS)[]).filter(k => outcome.by_access[k]).map(k => `${count(outcome.by_access[k])} ${ACCESS_WORDS[k]}`).join(' · ')
+  const kinds = kindsIn(outcome.by_access)
   return (
     <div className="stack" style={{ gap: 14 }}>
       <Kpis items={[

@@ -29,8 +29,19 @@ const NOT_FOR_READING: Record<string, string[]> = {
   'refund.made': ['order_id', 'asked', 'answer'], 'sale.made': ['order_id', 'change', 'asked'], 'voucher.issued': ['tx'], 'voucher.adjusted': ['tx'],
 }
 
+/** what marketing writes down. Its short names would say little: "news downloaded" does not tell who did what */
+const SENTENCES: Record<string, string> = {
+  'link.made': 'made a link', 'link.changed': 'changed a link', 'link.put_away': 'put a link away', 'link.brought_back': 'brought a link back',
+  'sources.downloaded': 'downloaded where sales came from',
+  'news.downloaded': 'downloaded the news list', 'news.stopped_downloaded': 'downloaded who has stopped', 'news.taken_off': 'took people off the news list',
+  'waiting.told': 'told a waiting list that tickets are on sale',
+  'fever_file.loaded': 'loaded a file from fever', 'fever_file.taken_back': 'took a file from fever back', 'fever_show.matched': 'said which exhibition a fever event is',
+  'fever_sales.asked_for': 'asked fever for its sales', 'fever_ticket.counted': 'said how many people a fever ticket lets in',
+  'fever_places.changed': 'changed the places fever sells', 'run.announced': 'changed whether an exhibition is shown as coming soon',
+  'trackers.changed': 'changed the ad trackers', 'company.changed': 'changed what guests see about the company',
+}
 /** "order.refunded" → "order refunded" */
-export const actionWords = (action: string): string => action.replace(/[._]/g, ' ')
+export const actionWords = (action: string): string => SENTENCES[action] ?? action.replace(/[._]/g, ' ')
 
 /**
  * The facts kept with an entry, in words: money as money (when the currency is known), dates and times as people say them, yes and no.
@@ -76,6 +87,10 @@ export function linkFor(row: Pick<ActivityRow, 'entity' | 'entity_id'>): string 
     case 'exhibition': return `/admin/exhibitions/${row.entity_id}`
     case 'venue': return `/admin/venues/${row.entity_id}`
     case 'email': return `/admin/emails/${row.entity_id}`
+    case 'link': return `/admin/links/${row.entity_id}`
+    case 'fever': return '/admin/fever'
+    case 'news': return '/admin/news'
+    case 'trackers': return '/admin/trackers'
     default: return null
   }
 }

@@ -23,6 +23,9 @@ export function clock(time: string, locale: Locale): string {
   return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'am' : 'pm'}`
 }
 
+/** the same for a screen: "10 am" is never torn apart at the end of a line. (Emails, files and what is looked for keep the plain space) */
+export const clockOnScreen = (time: string, locale: Locale): string => clock(time, locale).replace(' ', '\u00a0')
+
 /** an exact moment at a venue, for records and staff screens: "15 Jan 2027, 14:30" */
 export function moment(iso: string | Date, timezone: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, { timeZone: timezone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))

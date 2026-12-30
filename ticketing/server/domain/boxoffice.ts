@@ -217,11 +217,10 @@ export async function staffOrder(db: Db, order: OrderRow, o: { now: Date; practi
 }
 
 /** adds a line to an order's notes: when, who, what. Lines are only ever added, never changed. */
-export async function addNote(db: Db, order: OrderRow, text: string, by: string, now: Date): Promise<string> {
+export async function addNote(db: Db, order: OrderRow, text: string, by: string, now: Date): Promise<void> {
   const run = await runById(db, order.org_id, order.run_id)
   const line = `[${moment(now, run.timezone, 'en')} · ${by}] ${text.replace(/\s+/g, ' ').trim()}`
   await db.run(sql`update orders set notes = case when coalesce(notes, '') = '' then ${line}::text else notes || ${'\n' + line}::text end where org_id = ${order.org_id} and id = ${order.id}`)
-  return line
 }
 
 // ---- refunds ----

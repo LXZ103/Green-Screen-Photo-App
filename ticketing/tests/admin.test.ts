@@ -357,6 +357,22 @@ describe('setting up something to sell', () => {
     expect(day.slots[1].time).toBe('12:00')
   })
 
+  it('saves a run without touching the places fever sells, and lets the hall get no smaller than they are', async () => {
+    await w.db.run(sql`update runs set kept_slot = 2, kept_day = 3 where id = ${w.runId}`)
+    const run = await fixtureRun(w.api), save = (extra: Record<string, unknown>) => w.api('PUT', `/api/admin/runs/${w.runId}`, { ...run, ...extra }), kept = () => w.db.one(sql`select kept_slot, kept_day, kept_open from runs where id = ${w.runId}`)
+    expect((await save({ slot_capacity: 6 })).status).toBe(200)
+    expect(await kept()).toEqual({ kept_slot: 2, kept_day: 3, kept_open: 0 })
+    // the log says what somebody changed, and nothing of fever's places, which are no part of this form
+    expect((await w.db.one<{ detail: any }>(sql`select detail from audit_log where action = 'run.updated'`))!.detail).toEqual({ slug: w.slug, slot_capacity: { from: 5, to: 6 } })
+    expect((await save({ slot_capacity: 1 })).data.error.fields).toEqual({ slot_capacity: 'fever sells 2 places at each entry time. the hall cannot take fewer than that: lower the number at fever first, and then under "guests and fever"' })
+    expect(Object.keys((await save({ day_capacity: 2 })).data.error.fields)).toEqual(['day_capacity'])
+    expect(Object.keys((await save({ day_capacity: null })).data.error.fields)).toEqual(['day_capacity'])
+    expect(await fixtureRun(w.api)).toMatchObject({ slot_capacity: 6, day_capacity: 8 })
+    // exactly as many as fever sells is allowed: then we sell none
+    expect((await save({ slot_capacity: 2 })).status).toBe(200)
+    expect(await left(w)).toBe(0)
+  })
+
   it('keeps ticket types, add-ons and programmes of a run, in the order they are put in', async () => {
     const base = `/api/admin/runs/${w.runId}`
     const types = (await w.api('GET', `${base}/ticket-types`)).data
@@ -459,7 +475,7 @@ describe('capacity and closures', () => {
   it('takes a change to one entry time\'s capacity at once', async () => {
     const guest = visitor(w, '10.0.6.2')
     const smaller = await capacity({ date: '2027-03-11', kind: 'slot', time: '13:00', capacity: 2 })
-    expect(slot(smaller.data, '13:00')).toMatchObject({ capacity: 2, override: 2, booked: 0 })
+    expect(slot(smaller.data, '13:00')).toMatchObject({ capacity: 2, override: 2, booked: 0, hall: 2, fever: null })
     expect(await left(w, '2027-03-11', '13:00')).toBe(2)
     expect((await guest('POST', '/api/orders', timed(w, 3, { time: '13:00' }))).data.error.code).toBe('sold_out')
     expect((await guest('POST', '/api/orders', timed(w, 2, { time: '13:00' }))).status).toBe(200)
@@ -471,8 +487,27 @@ describe('capacity and closures', () => {
     expect((await guest('POST', '/api/orders', timed(w, 5, { time: '13:00' }))).status).toBe(200)
     // back to what the run says
     const back = await capacity({ date: '2027-03-11', kind: 'slot', time: '13:00', capacity: null })
-    expect(slot(back.data, '13:00')).toMatchObject({ capacity: 5, override: null, held: 7 })
+    expect(slot(back.data, '13:00')).toMatchObject({ capacity: 5, override: null, held: 7, hall: 5, fever: null })
     expect(await left(w, '2027-03-11', '13:00')).toBe(0)
+  })
+
+  it('says how many people come in and how many of them fever sells, and a change of the first leaves the second', async () => {
+    await w.db.run(sql`update runs set kept_slot = 2, kept_day = 3 where id = ${w.runId}`)
+    const guest = visitor(w, '10.0.6.4'), before = (await w.api('GET', `/api/admin/runs/${w.runId}/capacity?date=2027-03-11`)).data
+    expect(before).toMatchObject({ slot_capacity: 5, day: { hall: 8, capacity: 5, fever: { kept: 3, sold: 0, own: false } }, open: { hall: 50, capacity: 50, fever: null } })
+    expect(slot(before, '13:00')).toMatchObject({ hall: 5, capacity: 3, override: null, fever: { kept: 2, sold: 0, own: false } })
+    const bigger = await capacity({ date: '2027-03-11', kind: 'slot', time: '13:00', capacity: 6 })
+    expect(slot(bigger.data, '13:00')).toMatchObject({ hall: 6, capacity: 4, override: 4, fever: { kept: 2, own: false } })
+    expect((await guest('POST', '/api/orders', timed(w, 5, { time: '13:00' }))).data.error.code).toBe('sold_out')
+    expect((await guest('POST', '/api/orders', timed(w, 4, { time: '13:00' }))).status).toBe(200)
+    // closed and open again, both numbers are what they were; so is fever's for a whole day
+    await capacity({ date: '2027-03-11', kind: 'slot', time: '13:00', closed: true })
+    const open = await capacity({ date: '2027-03-11', kind: 'slot', time: '13:00', closed: false })
+    expect(slot(open.data, '13:00')).toMatchObject({ hall: 6, capacity: 4, closed: false, fever: { kept: 2, own: false } })
+    const day = await w.api('POST', `/api/admin/runs/${w.runId}/capacity/day`, { date: '2027-03-11', closed: true })
+    expect(day.data.slots.map((s: any) => s.fever.kept)).toEqual(Array(15).fill(2))
+    const back = await capacity({ date: '2027-03-11', kind: 'slot', time: '13:00', capacity: null })
+    expect(slot(back.data, '13:00')).toMatchObject({ hall: 5, capacity: 3, override: null })
   })
 
   it('closes and reopens a whole day, day tickets included', async () => {
@@ -637,6 +672,21 @@ describe('orders', () => {
     expect(await find('nobody-at-all')).toEqual([])
     expect(await find('%')).toEqual([])
     expect(await find('_')).toEqual([])
+  })
+  it('finds the same orders and emails when the word comes in the body, as the pages send it, so that no server’s log has the guest’s address', async () => {
+    const one = await buy(w, 1), two = await buy(w, 1, { time: '12:00', buyer: { name: 'Example Visitor', email: 'visitor@example.com' } })
+    const found = async (what: string, body: object) => { const r = await w.api('POST', `/api/admin/${what}/find`, body); expect(r.status, JSON.stringify(r.data)).toBe(200); return r.data }
+    expect((await found('orders', { q: 'visitor@example.com' })).rows.map((r: any) => r.number)).toEqual([two.number])
+    // the filters go along as they stand in the address of the page: as text
+    expect(await found('orders', { q: 'example', status: 'paid', page: '0' })).toMatchObject({ total: 2, page: 0, rows: [{ number: two.number }, { number: one.number }] })
+    expect((await found('orders', { q: 'example', status: 'refunded' })).rows).toEqual([])
+    expect((await found('emails', { to: 'VISITOR@' })).rows.map((r: any) => r.to_email)).toEqual(['visitor@example.com'])
+    expect((await found('emails', { to: '@example.com', kind: 'refund' })).total).toBe(0)
+    expect((await w.api('POST', '/api/admin/orders/find', { q: 'x', status: 'nonsense' })).data.error.fields).toHaveProperty('status')
+    // a page that was open during an update still asks the old way
+    expect((await w.api('GET', '/api/admin/emails?to=visitor%40example.com')).data.total).toBe(1)
+    const door = await person(w, 'door')
+    for (const what of ['orders', 'emails']) expect((await door.api('POST', `/api/admin/${what}/find`, {})).status, what).toBe(403)
   })
   it('filters by run, status, channel, the day of the visit and the day it was bought', async () => {
     const paid = await buy(w, 1)
@@ -855,7 +905,7 @@ describe('orders', () => {
     const two = await w.api('POST', `/api/admin/orders/${o.id}/notes`, { note: 'wheelchair space needed' })
     expect(two.data.notes.split('\n')).toHaveLength(2)
     expect(two.data.notes).toContain('rang to say they will be late')
-    expect(two.data.activity[0]).toMatchObject({ action: 'order.note_added', detail: { note: 'wheelchair space needed' } })
+    expect(two.data.activity[0]).toMatchObject({ action: 'order.note_added', actor: 'Owner' })
     expect((await w.api('POST', `/api/admin/orders/${o.id}/notes`, { note: '   ' })).data.error.fields).toHaveProperty('note')
   })
 })
@@ -994,6 +1044,19 @@ describe('the activity log', () => {
     expect(await actions(`?from=${realDay(2)}&tz=America/Chicago`)).toEqual([])
     expect((await w.api('GET', '/api/admin/activity?from=yesterday')).status).toBe(400)
   })
+  it('names no guest: not where tickets were sent again, not what a note says, not whom a gift voucher is for', async () => {
+    const o = await adminOrder(w.api, (await buy(w, 1)).number)
+    const done = async (path: string, body: object) => { const r = await w.api('POST', path, body); expect(r.status, `${path}: ${JSON.stringify(r.data)}`).toBe(200) }
+    for (const office of ['admin', 'staff']) await done(`/api/${office}/orders/${o.id}/resend`, { email: `rosa.${office}@example.com` })
+    await done(`/api/admin/orders/${o.id}/notes`, { note: 'ring Rosa Example, +1 555 0100' })
+    await done(`/api/staff/orders/${o.id}/notes`, { text: 'ring Rosa Example, +1 555 0100' })
+    await done('/api/admin/ops/vouchers', { amount: 2500, currency: 'USD', recipient_name: 'Rosa Example', recipient_email: 'rosa@example.com', reason: 'a prize', locale: 'en' })
+    const { rows } = (await w.api('GET', '/api/admin/activity')).data
+    expect(rows.map((r: any) => r.action).sort()).toEqual(['order.note_added', 'order.note_added', 'order.paid', 'order.resent', 'order.resent', 'voucher.issued'])
+    expect(JSON.stringify(rows)).not.toMatch(/@|rosa|555/i)
+    // the note stands where it is needed
+    expect((await adminOrder(w.api, o.number)).notes).toMatch(/ring Rosa Example, \+1 555 0100\n.*ring Rosa Example, \+1 555 0100$/)
+  })
 })
 
 describe('settings', () => {
@@ -1022,7 +1085,7 @@ describe('today', () => {
     const empty = (await w.api('GET', '/api/admin/today')).data
     expect(empty.runs).toHaveLength(1)
     // Wednesday: 15 entry times of 5, and 8 day tickets
-    expect(empty.runs[0]).toMatchObject({ id: w.runId, name: 'Test Show', is_example: true, today: '2027-03-10', currency: 'USD', booked: 0, capacity: 83, admitted: 0, taken: 0, hours: [['10:00', '18:00']] })
+    expect(empty.runs[0]).toMatchObject({ id: w.runId, name: 'Test Show', is_example: true, today: '2027-03-10', currency: 'USD', booked: 0, capacity: 83, left: 83, admitted: 0, admitted_open: 0, taken: 0, hours: [['10:00', '18:00']] })
     expect(empty.runs[0].days.map((d: any) => d.date)).toEqual(['2027-03-11', '2027-03-12', '2027-03-13', '2027-03-14', '2027-03-15', '2027-03-16', '2027-03-17'])
     expect(empty.runs[0].days[3]).toEqual({ date: '2027-03-14', open: false, booked: 0, capacity: 0 })   // Sunday
     expect(empty.attention).toEqual({ group_requests: 0, failed_emails: 0, ending: [] })
@@ -1038,8 +1101,29 @@ describe('today', () => {
     w.setNow('2027-03-10T10:02:00Z')
     for (const t of now.tickets.slice(0, 2)) expect((await door.api('POST', '/api/door/scan', { code: t.code, run_id: w.runId })).data.result).toBe('ok')
     const busy = (await w.api('GET', '/api/admin/today')).data.runs[0]
-    expect(busy).toMatchObject({ booked: 5, capacity: 83 - 5 + 3 - 5 + 9, admitted: 2 })
+    expect(busy).toMatchObject({ booked: 5, capacity: 83 - 5 + 3 - 5 + 9, left: 83 - 5 - 5 + 9 - 2, admitted: 2, admitted_open: 0 })
     expect(busy.days[1]).toEqual({ date: '2027-03-12', open: true, booked: 2, capacity: 83 })
+    // the places fever sells are not ours to fill: 15 times 3, and 5 day tickets
+    await w.db.run(sql`update runs set kept_slot = 2, kept_day = 3 where id = ${w.runId}`)
+    expect((await w.api('GET', '/api/admin/today')).data.runs[0].days[1]).toEqual({ date: '2027-03-12', open: true, booked: 2, capacity: 50 })
+  })
+  it('counts as left what the box office can still sell today, minute by minute, and says who came with an open ticket', async () => {
+    const at = async (time: string) => { w.setNow(`2027-03-10T${time}:00Z`); return (await w.api('GET', '/api/admin/today')).data.runs[0] }
+    /** the same day as the box office sees it */
+    const desk = async () => {
+      const day = (await w.api('GET', `/api/staff/runs/${w.runId}/day?date=2027-03-10`)).data.day, on = (s: any) => ['available', 'low'].includes(s?.state) ? s.left : 0
+      return day.slots.reduce((n: number, s: any) => n + on(s), on(day.day))
+    }
+    await buy(w, 3, { date: '2027-03-10', time: '15:00' })
+    const left: number[] = []
+    for (const time of ['09:00', '10:29', '10:30', '15:00', '17:00', '17:29', '17:30', '18:00', '18:01']) { left.push((await at(time)).left); expect(await desk(), time).toBe(left.at(-1)) }
+    expect(left).toEqual([80, 80, 75, 30, 13, 13, 8, 8, 0])
+    // somebody with an open ticket was booked for no day, and is let in today
+    w.setNow('2027-03-10T10:05:00Z')
+    const guest = visitor(w, '10.0.10.2'), open = await guest('POST', '/api/orders', { run: w.slug, access: 'open', tickets: [{ id: w.ids.flex, qty: 1 }], addons: [], buyer, locale: 'en' })
+    const paid = await guest('POST', `/api/orders/${open.data.token}/pay`, { outcome: 'approve' })
+    expect((await (await person(w, 'door')).api('POST', '/api/door/scan', { code: paid.data.tickets[0].code, run_id: w.runId })).data.result).toBe('ok')
+    expect(await at('10:06')).toMatchObject({ booked: 3, admitted: 1, admitted_open: 1 })
   })
   it('adds up the money taken today, less refunds, and leaves out a run that is not on sale', async () => {
     const a = await buy(w, 1)                 // 2420

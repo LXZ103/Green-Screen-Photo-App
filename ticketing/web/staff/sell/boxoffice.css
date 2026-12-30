@@ -4,6 +4,8 @@
 .staff-bo .btn.small { min-height: 44px; }
 .staff-bo .btn.icon.small { width: 44px; }
 .staff-bo .seg button { min-height: 44px; padding: 0 18px; font-size: 15px; }
+/* three choices are wider than a phone: the last one goes to a second line, instead of its words over those of the one before */
+.staff-bo .seg { flex-wrap: wrap; border-radius: 26px; }
 .staff-bo .stepper button { width: 48px; height: 48px; }
 .staff-bo .input.small { min-height: 44px; }
 .staff-bo-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

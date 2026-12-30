@@ -12,12 +12,10 @@
 .admin-ops-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 /* filters above a report or a list: fields with their names above them */
-.admin-ops-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px 14px; align-items: end; }
-.admin-ops-filters .wide { grid-column: span 2; }
-@media (max-width: 520px) { .admin-ops-filters .wide { grid-column: auto; } }
-.admin-ops-search { position: relative; }
-.admin-ops-search > svg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--im-t3); pointer-events: none; }
-.admin-ops-search > .input { padding-left: 46px; }
+.admin-ops-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px 14px; align-items: end; }
+.admin-ops-filters .wide, .admin-ops-filters > :only-child { grid-column: span 2; }
+/* a phone: the exhibition on a line of its own, the two days side by side below it */
+@media (max-width: 520px) { .admin-ops-filters .wide, .admin-ops-filters > :only-child { grid-column: 1 / -1; } }
 
 /* big numbers: the frame's cards, with room for long amounts */
 .admin-ops-kpis { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 12px; }

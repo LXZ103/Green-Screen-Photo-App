@@ -2,23 +2,30 @@ import type { Config } from './config'
 import type { Db } from './db/index'
 import { migrate } from './db/schema'
 import { seedExamples } from './db/seed/index'
+import { seedExampleMarketing } from './db/seed/marketing'
 import { seedExampleSales } from './db/seed/sales'
 import { bootstrap, deviceFromRequest, staffFromRequest } from './domain/auth'
 import { freePracticePlaces } from './domain/orders'
 import { checkLimit, forgetAddresses, oneVisitor } from './domain/ratelimit'
-import { bad, compileRoutes, decoded, errorResponse, forbidden, HttpError, json, notFound, readBody, ROLE_LEVEL, unauthorized, type Ctx, type Role, type Route } from './lib/http'
+import { bad, compileRoutes, decoded, errorResponse, forbidden, forLog, HttpError, json, notFound, readBody, ROLE_LEVEL, unauthorized, type Ctx, type Role, type Route } from './lib/http'
 import { adminRoutes } from './routes/admin'
+import { adminFeverRoutes } from './routes/admin-fever'
+import { adminLinkRoutes } from './routes/admin-links'
+import { adminNewsRoutes } from './routes/admin-news'
 import { adminOpsRoutes } from './routes/admin-ops'
+import { adminPlaceRoutes } from './routes/admin-places'
+import { adminTrackerRoutes } from './routes/admin-trackers'
 import { authRoutes } from './routes/auth'
 import { boothRoutes } from './routes/booth'
 import { doorRoutes } from './routes/door'
 import { kioskRoutes } from './routes/kiosk'
+import { marketingPublicRoutes } from './routes/marketing-public'
 import { publicRoutes } from './routes/public'
 import { staffRoutes } from './routes/staff'
 import { staffCoreRoutes } from './routes/staff-core'
 
 export interface App {
-  /** answers one request to /api/…. What is known about the sender comes from toRequest (lib/nodehttp.ts). */
+  /** answers one request to /api/… or /go/…. What is known about the sender comes from toRequest (lib/nodehttp.ts). */
   fetch(req: Request, info?: { ip?: string; local?: boolean }): Promise<Response>
   /** makes the tables, the company and the first owner, and loads the examples into an empty database */
   ready(): Promise<string>
@@ -27,7 +34,10 @@ export interface App {
 }
 
 /** every address the API answers, each with who may call it */
-export const ROUTES: Route[] = [...publicRoutes, ...authRoutes, ...staffCoreRoutes, ...staffRoutes, ...adminRoutes, ...adminOpsRoutes, ...doorRoutes, ...kioskRoutes, ...boothRoutes]
+export const ROUTES: Route[] = [
+  ...publicRoutes, ...marketingPublicRoutes, ...authRoutes, ...staffCoreRoutes, ...staffRoutes, ...adminRoutes, ...adminOpsRoutes,
+  ...adminLinkRoutes, ...adminFeverRoutes, ...adminPlaceRoutes, ...adminNewsRoutes, ...adminTrackerRoutes, ...doorRoutes, ...kioskRoutes, ...boothRoutes,
+]
 
 export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {}): App {
   const routes = compileRoutes(ROUTES)
@@ -38,6 +48,7 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
     const orgId = await bootstrap(db, config)
     if (config.seedExamples) await seedExamples(db, orgId, clock())
     if (config.seedExamples && config.seedSales) await seedExampleSales(db, orgId, clock())
+    if (config.practice && config.seedExamples && config.seedSales) await seedExampleMarketing(db, orgId, clock())
     if (!config.practice) await freePracticePlaces(db)
     await forgetAddresses(db, clock())
     return orgId
@@ -49,10 +60,16 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
   async function handle(req: Request, info: { ip?: string; local?: boolean } = {}): Promise<Response> {
     const url = new URL(req.url)
     const setHeaders = new Headers()
+    // Printed codes and links in emails lead to /go/…. Programs that check the links of a newsletter ask with HEAD: only here that is answered, like GET and without a body.
+    // A person must never end at a line of raw text there: a slash too many or capitals, as on a poster, do no harm, and whatever cannot be answered leads to the front page.
+    const link = /^\/go\//i.test(url.pathname) && ['GET', 'HEAD'].includes(req.method.toUpperCase())
+    const method = link ? 'GET' : req.method.toUpperCase()
+    const path = link ? url.pathname.replace(/\/+$/, '').replace(/^\/go(?=\/|$)/i, '/go').replace(/\/fever$/i, '/fever') : url.pathname
+    const found = routes.find(r => r.method === method && r.re.test(path))
+    // the log gets the route as it stands in the code (/api/orders/:token): whoever has the address itself has somebody's tickets
+    const broke = (e: unknown) => console.error('[api]', req.method, found?.path, forLog(e))
     try {
-      const method = req.method.toUpperCase()
-      const found = routes.find(r => r.method === method && r.re.test(url.pathname))
-      if (!found) throw new HttpError(routes.some(r => r.re.test(url.pathname)) ? 405 : 404, 'not_found', 'there is nothing at that address')
+      if (!found) throw new HttpError(routes.some(r => r.re.test(path)) ? 405 : 404, 'not_found', 'there is nothing at that address')
       // Anything that changes data must come from this site's own pages: from the address the request was sent to, or from the one the
       // site is known by, because a proxy in front may ask for the server by another name.
       const origin = req.headers.get('origin')
@@ -90,7 +107,7 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
       }
       if (found.limit) await checkLimit(db, found.limit, device ? `device:${device.id}` : staff ? `staff:${staff.id}` : ip)
 
-      const match = found.re.exec(url.pathname)!
+      const match = found.re.exec(path)!
       const params: Record<string, string> = {}
       for (const [i, k] of found.keys.entries()) {
         const part = decoded(match[i + 1])
@@ -106,17 +123,21 @@ export function createApp(db: Db, config: Config, opts: { now?: () => Date } = {
       const out = await found.handler(ctx)
       if (out instanceof Response) {
         setHeaders.forEach((v, k) => out.headers.append(k, v))
-        return out
+        return req.method.toUpperCase() === 'HEAD' ? new Response(null, { status: out.status, headers: out.headers }) : out
       }
       return json(out ?? { ok: true }, 200, setHeaders)
     } catch (e) {
+      if (link) {
+        if (!(e instanceof HttpError)) broke(e)
+        return new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } })
+      }
       if (e instanceof HttpError) return errorResponse(e, setHeaders)
       // the database refusing a duplicate (an email, a code) is the caller's mistake, not a crash; so is a character it cannot keep
       const code = (e as { code?: string })?.code
       if (code === '23505') return errorResponse(new HttpError(409, 'duplicate', 'that already exists'), setHeaders)
       if (code === '22021' || code === '22P05') return errorResponse(bad('bad_text', 'there is a character in that which cannot be used here'), setHeaders)
       if (code === '22003') return errorResponse(bad('too_much', 'that is a bigger number than can be kept here'), setHeaders)
-      console.error('[api]', req.method, url.pathname, e)
+      broke(e)
       return json({ error: { code: 'server', message: 'something went wrong on our side' } }, 500)
     }
   }

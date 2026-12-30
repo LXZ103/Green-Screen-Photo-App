@@ -4,6 +4,7 @@ import { api } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
 import { atLeast } from '../../lib/session'
 import { Field, Note, TextInput, useToast } from '../../ui/kit'
+import { CompanySection } from '../marketing/company'
 import { Page, SaveBar, Section, Switch, useForm, Waiting } from '../parts/parts'
 import type { AdminPageProps } from '../types'
 
@@ -12,7 +13,7 @@ export default function Settings({ me }: AdminPageProps) {
   const settings = useLoad(() => api.get<OrgSettings>('/api/admin/settings'), [])
   return (
     <Page title="settings" sub="the few things that hold for the whole company">
-      <Waiting of={settings}>{s => <Loaded settings={s} owner={atLeast(me, 'owner')} onSaved={settings.set} />}</Waiting>
+      <Waiting of={settings}>{s => <><Loaded settings={s} owner={atLeast(me, 'owner')} onSaved={settings.set} /><CompanySection practice={me.practice} supportEmail={s.support_email} /></>}</Waiting>
     </Page>
   )
 }
@@ -42,7 +43,7 @@ function Loaded({ settings, owner, onSaved }: { settings: OrgSettings; owner: bo
           <Field label="company name" error={form.say('name')} hint="the name of the company that runs these exhibitions">
             <TextInput value={name} bad={!!form.err('name')} disabled={!owner} onChange={e => setName(e.target.value)} />
           </Field>
-          <Field label={<>support email <span className="faint">(optional)</span></>} error={form.say('support_email')} hint="the address guests should write to for help. it is kept here; the store and the emails do not show it yet.">
+          <Field label="support email" error={form.say('support_email')} hint="guests see it under the news box and in those emails. for real guests, news, waiting lists and ad trackers stay off until it is there.">
             <TextInput type="email" value={email} bad={!!form.err('support_email')} disabled={!owner} placeholder="help@example.com" onChange={e => setEmail(e.target.value)} />
           </Field>
         </div>

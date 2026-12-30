@@ -1,6 +1,7 @@
 import type { SaleDone } from '../../../shared/api-staff'
 import { mailWords } from '../../lib/mail'
-import { Button, Icon, Note, Qr } from '../../ui/kit'
+import { Button, Icon, Note, Qr, Safely } from '../../ui/kit'
+import { Heard } from './Heard'
 import { en, OrderPrint, orderLink, ticketLink, wayWords, whenWords, type Money } from './parts'
 
 /** the sale went through: the tickets as QR codes, what to hand back, and one button for the next guest */
@@ -42,6 +43,8 @@ export function Done({ done, money, mail, today, onNext }: { done: SaleDone; mon
           </section>
         ) : null}
         {done.repeat ? <Note tone="warn">this sale had already gone through: it was not taken twice.</Note> : null}
+        {/* asked about a visit, so not of somebody who buys a gift. The desk goes on without it */}
+        {v.kind === 'voucher' ? null : <Safely instead={null}><Heard token={v.token} /></Safely>}
 
         {live.length ? (
           <section className="staff-sell-tickets" aria-label="tickets">

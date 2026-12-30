@@ -1,6 +1,7 @@
 // What a guest can do in the store beyond buying a ticket: gift vouchers, moving a booking, finding tickets again, asking about a group visit.
 import { beforeEach, describe, expect, it } from 'vitest'
 import { sql } from '../server/db/index'
+import { translate } from '../shared/i18n/index'
 import { buyer, makeWorld, type World } from './helpers'
 
 let w: World
@@ -130,10 +131,12 @@ describe('moving a booking', () => {
     expect((await w.api('GET', `/api/orders/${order.token}`)).data).toMatchObject({ visit_date: '2027-03-11', visit_time: '11:00' })
   })
 
-  it('lets a guest move to a cheaper day without giving money back', async () => {
+  it('lets a guest move to a cheaper day without giving money back, and says both before they choose', async () => {
     const order = await paidOrder(w, timed(w, 1, { date: '2027-03-13' }))        // Saturday, 2500
     const moved = await w.api('POST', `/api/orders/${order.token}/move`, { date: '2027-03-15', time: '11:00' })
     expect(moved.data).toMatchObject({ visit_date: '2027-03-15', paid: order.paid, refunded: 0 })
+    expect(translate('en', 'move.text')).toContain('at the same price or lower. We do not pay back the difference.')
+    expect(translate('es', 'move.text')).toContain('al mismo precio o más barato. No devolvemos la diferencia.')
   })
 
   it('stops a day before the visit', async () => {

@@ -3,9 +3,10 @@ import { createElement as h, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OrderView } from '../shared/api'
-import type { AdminEmailList, AdminOrder, AdminPromo, AdminRun, AdminRunRow, MoveOptions, TodayView } from '../shared/api-admin'
+import type { AdminEmailList, AdminOrder, AdminPromo, AdminRun, AdminRunRow, CapacityPool, MoveOptions, TodayView } from '../shared/api-admin'
 import type { DoorBoard } from '../shared/api-door'
-import type { OpsVoucher, VouchersReport } from '../shared/api-ops'
+import type { CompanyPage } from '../shared/api-marketing'
+import type { OpsPartner, OpsVoucher, OpsVoucherList, VouchersReport } from '../shared/api-ops'
 import type { BoxOfficeDay, Me, OrderSearchResult, SaleDone, StaffOrder, StaffRun } from '../shared/api-staff'
 import { sql } from '../server/db/index'
 import { runById, slotTimesOn } from '../server/domain/catalog'
@@ -15,12 +16,13 @@ import { buyer, makeWorld, type World } from './helpers'
 // and gets what the server answered to that same question a moment before ("answers"). What only a press can show is not here.
 
 const given = vi.hoisted(() => {
-  Object.assign(globalThis, { window: { addEventListener() {} } })   // the router starts to listen to the back button as soon as it is loaded
-  return { query: '', answers: new Map<string, unknown>(), me: null as unknown }
+  // as soon as they are loaded, the router starts to listen to the back button, and the store looks at the address and at how it was reached
+  Object.assign(globalThis, { window: { addEventListener() {} }, location: { pathname: '/', search: '', hash: '', host: 'test', origin: 'http://test' }, document: { referrer: '' } })
+  return { query: '', path: '/staff', answers: new Map<string, unknown>(), me: null as unknown }
 })
-vi.mock('../web/lib/router', async original => ({ ...(await original<object>()), useQuery: () => new URLSearchParams(given.query), usePath: () => '/staff' }))
+vi.mock('../web/lib/router', async original => ({ ...(await original<object>()), useQuery: () => new URLSearchParams(given.query), usePath: () => given.path }))
 vi.mock('../web/lib/session', async original => ({ ...(await original<object>()), StaffOnly: (p: { children: (me: unknown, signOut: () => void) => ReactNode }) => p.children(given.me, () => {}) }))
-vi.mock('../web/lib/api', async original => ({ ...(await original<object>()), api: { get: (path: string) => given.answers.get(path), post: () => undefined } }))
+vi.mock('../web/lib/api', async original => ({ ...(await original<object>()), api: { get: (path: string) => given.answers.get(path), post: (path: string) => given.answers.get(path) } }))
 vi.mock('../web/lib/hooks', async original => ({
   ...(await original<object>()),
   useLoad: (load: () => unknown) => {
@@ -30,21 +32,24 @@ vi.mock('../web/lib/hooks', async original => ({
 }))
 
 import { Broken } from '../web/App'
+import Admin from '../web/admin/index'
 import Groups from '../web/admin/ops/groups'
 import Reports from '../web/admin/ops/reports'
 import { mailed, moneyFrom as opsMoneyFrom } from '../web/admin/ops/ui'
-import Partners from '../web/admin/ops/partners'
+import Partners, { kindsIn } from '../web/admin/ops/partners'
 import Vouchers from '../web/admin/ops/vouchers'
 import { MoveDialog, RefundDialog, ResendDialog } from '../web/admin/orders/actions'
 import OrderDetail from '../web/admin/orders/detail'
 import Orders from '../web/admin/orders/index'
 import Today from '../web/admin/overview/today'
-import { Detail as LogDetail } from '../web/admin/parts/log'
-import { entryTimes, moneyFrom } from '../web/admin/parts/words'
+import { actionWords, Detail as LogDetail, linkFor } from '../web/admin/parts/log'
+import { emailKind, entryTimes, moneyFrom } from '../web/admin/parts/words'
 import Emails, { copyStays } from '../web/admin/people/emails'
+import RunCapacity from '../web/admin/setup/run-capacity'
 import RunPromos from '../web/admin/setup/run-promos'
 import Runs from '../web/admin/setup/runs'
-import { ApiFailure, qs } from '../web/lib/api'
+import Settings from '../web/admin/setup/settings'
+import { ApiFailure } from '../web/lib/api'
 import { elsewhere, placesOf } from '../web/lib/booking'
 import { mailState, mailWords } from '../web/lib/mail'
 import { sendOnce } from '../web/lib/once'
@@ -58,7 +63,7 @@ import { Hit } from '../web/staff/orders/Search'
 import { Detail as BoxOfficeOrder } from '../web/staff/orders/Detail'
 import { Done } from '../web/staff/sell/Done'
 import Sell from '../web/staff/sell/index'
-import { moneyFor } from '../web/staff/sell/parts'
+import { leftOut, moneyFor } from '../web/staff/sell/parts'
 import { Field, Note, ToastHost } from '../web/ui/kit'
 
 const draw = (page: ReactElement) => renderToStaticMarkup(h(ToastHost, null, page))
@@ -101,9 +106,9 @@ beforeAll(async () => {
   await w.db.run(sql`update runs set slot_capacity = 100 where id = ${w.runId}`)   // every test sells something, and none is about running out
   me = given.me = (await w.api('GET', '/api/auth/me')).data
   // what a panel and a link look at while they are drawn
-  Object.assign(globalThis, { document: { activeElement: null }, location: { origin: 'http://test', pathname: '/', search: '' } })
+  Object.assign(globalThis, { document: { activeElement: null }, location: { origin: 'http://test', pathname: '/', search: '' }, history: { state: null } })
 })
-beforeEach(() => { given.query = ''; given.answers.clear() })
+beforeEach(() => { given.query = ''; given.path = '/staff'; given.answers.clear() })
 
 describe('a sale or a refund that is sent twice', () => {
   /** sends one, and tells how it ended for the screen: the server does its part even when its answer is lost on the way */
@@ -236,6 +241,18 @@ describe('what became of an email', () => {
     expect(single).toContain('try it now')
   })
 
+  it('can be tried in practice mode: its buttons open a new tab. Those of a real one belong to the guest and do nothing here', async () => {
+    await sell()
+    const { rows } = await load<AdminEmailList>('/api/admin/emails')
+    await load(`/api/admin/emails/${rows[0].id}`)
+    const page = (practice: boolean) => draw(h(Emails, { me: at({ mail: true, practice }), rest: `/${rows[0].id}` }))
+    const frame = (html: string) => { const f = /<iframe[^>]*>/.exec(html)![0]; return [/sandbox="([^"]*)"/.exec(f)![1], /srcDoc="&lt;base target=&quot;_blank&quot;&gt;&lt;!doctype html&gt;/i.test(f)] }
+    expect(frame(page(true))).toEqual(['allow-popups allow-popups-to-escape-sandbox', true])
+    expect(page(true)).not.toContain('the buttons in here')
+    expect(frame(page(false))).toEqual(['', true])   // nothing opens, and the email stays where it is
+    expect(words(page(false))).toContain('the buttons in here do nothing: only the guest can press them.')
+  })
+
   it('is not promised of a copy that will only be kept', () => {
     const service = { mail: true, practice: true }
     expect(copyStays('voucher', at(service))).toContain('nobody receives it')
@@ -253,6 +270,18 @@ describe('what became of an email', () => {
     const office = (who: Me) => read(h(OrderDetail, { id: order.id, me: who }))
     for (const page of [counter(at({ mail: false, practice: false })), office(at({ mail: false, practice: false }))]) expect(page).toContain('kept, not sent')
     for (const page of [counter(me), office(me)]) expect(page).not.toMatch(/waiting to go/)
+  })
+
+  it('is in the history of the order at the box office: sent again, and whether to a corrected address, whoever corrected it and however long ago', async () => {
+    const run = (await w.api('GET', '/api/staff/runs')).data[0]
+    for (const from of ['staff', 'admin', 'before']) {
+      const { order } = await sell(), office = from === 'admin' ? 'admin' : 'staff'
+      await send(`/api/${office}/orders/${order.id}/resend`)
+      await send(`/api/${office}/orders/${order.id}/resend`, { email: 'right@example.com' })
+      if (from === 'before') await w.db.run(sql`update audit_log set detail = jsonb_build_object('number', detail->'number', 'corrected', detail->'address_corrected') where action = 'order.resent' and entity_id = ${order.id}`)
+      await load(`/api/staff/orders/${order.id}`)
+      expect(read(h(BoxOfficeOrder, { me, run, id: order.id, onBack: nothing })).match(/sent again( · address corrected)?/g)?.sort(), from).toEqual(['sent again', 'sent again · address corrected'])
+    }
   })
 
   it('is on the today page when it was refused, with the reason and the next try', async () => {
@@ -279,7 +308,7 @@ describe('moving a booking whose tickets are for different times', () => {
     order = split(sold)
     admin = split((await w.api('GET', `/api/admin/orders/${sold.id}`)).data)
   })
-  const button = (html: string, time: string) => html.match(new RegExp(`<button[^>]*>(?:(?!</button>).)*${time}(?:(?!</button>).)*</button>`))![0]
+  const button = (html: string, time: string) => html.replace(/\u00a0/g, ' ').match(new RegExp(`<button[^>]*>(?:(?!</button>).)*${time}(?:(?!</button>).)*</button>`))![0]
 
   it('counts only what moves', () => {
     expect(placesOf(elsewhere(order.tickets, DAY, '15:00'))).toBe(1)
@@ -335,6 +364,23 @@ describe('selling at the box office', () => {
     expect(await page('open', 'past')).toContain('this exhibition has ended.')
     for (const access of ['day', 'open'] as const) expect(await page(access, 'past')).not.toContain('3 left')
   })
+
+  it('names the tickets of every kind under the switch, so that nobody looks for one that another kind holds', async () => {
+    const run = (await w.api('GET', '/api/staff/runs')).data[0] as StaffRun
+    const day = await load<BoxOfficeDay>(`/api/staff/runs/${w.runId}/day`)
+    const page = () => read(h(Sell, { me, run, rest: '', onExit: nothing }))
+    expect(page()).toContain('timed entry: Adult, Child, Family · any time that day: Day ticket · any open day: Flex ticket')
+    given.answers.set(`/api/staff/runs/${w.runId}/day`, { ...day, tickets: day.tickets.filter(t => t.access === 'timed') })
+    expect(page()).not.toContain('timed entry: Adult')   // one kind alone has no switch, and needs no line
+  })
+
+  it('says what fell out of the sale when another kind of ticket is pressed', () => {
+    const says = (what: string) => `one sale holds one kind of ticket: ${what} not in it any more. take payment for one kind first, then start a second sale.`
+    expect(leftOut([{ qty: 1, name: 'Adult' }])).toBe(says('1 × Adult is'))
+    expect(leftOut([{ qty: 2, name: 'Adult' }])).toBe(says('2 × Adult are'))
+    expect(leftOut([{ qty: 1, name: 'Adult' }, { qty: 1, name: 'Child' }])).toBe(says('1 × Adult, 1 × Child are'))
+    expect(leftOut([])).toBeNull()
+  })
 })
 
 describe('the list of orders at the box office', () => {
@@ -344,6 +390,39 @@ describe('the list of orders at the box office', () => {
     expect(await row(waiting.number)).toContain('no tickets yet')
     await send(`/api/orders/${waiting.token}/pay`, { outcome: 'approve' })
     expect(await row(waiting.number)).toContain('2 tickets')
+  })
+})
+
+describe('an order at the box office', () => {
+  const run = async () => (await w.api('GET', '/api/staff/runs')).data[0] as StaffRun
+
+  it('writes the names of colleagues as they are written, where they sold it, took the money, added a note and did something to it', async () => {
+    const { order } = await sell()
+    await send(`/api/staff/orders/${order.id}/notes`, { text: 'Comes with a wheelchair' })
+    await load(`/api/staff/orders/${order.id}`)
+    const page = draw(h(BoxOfficeOrder, { me, run: await run(), id: order.id, onBack: nothing }))
+    expect(page).toMatch(/ · <span class="keep">Owner<\/span><\/dd>/)
+    expect(page).toMatch(/<div class="keep">Comes with a wheelchair<\/div><div class="small muted">10 Mar 2027, 09:00 · <span class="keep">Owner<\/span><\/div>/)
+    expect(page.match(/ · <span class="keep">Owner<\/span><\/div>/g)).toHaveLength(4)
+    expect(page.replace(/<span class="keep">Owner<\/span>/g, '')).not.toContain('Owner')
+    await load('/api/staff/runs')
+    expect(draw(h(Staff))).toMatch(/<span class="[^"]*\bkeep\b[^"]*">Owner<\/span>/)
+  })
+
+  it('says of a card that was refused that nothing was paid with it, and so does the back office', async () => {
+    const made = await send<OrderView>('/api/orders', { run: w.slug, access: 'timed', date: DAY, time: '12:00', tickets: [{ id: w.ids.child, qty: 1 }], buyer, locale: 'en' })
+    expect((await w.api('POST', `/api/orders/${made.token}/pay`, { outcome: 'decline' })).status).toBe(402)
+    await send(`/api/orders/${made.token}/pay`, { outcome: 'approve' })
+    const { id } = (await w.db.one<{ id: string }>(sql`select id from orders where number = ${made.number}`))!
+    await load(`/api/staff/orders/${id}`)
+    await load(`/api/admin/orders/${id}`)
+    const counter = read(h(BoxOfficeOrder, { me, run: await run(), id, onBack: nothing })), office = read(h(OrderDetail, { id, me }))
+    // one was tried right after the other: which of them is written first does not matter
+    const money = counter.slice(counter.indexOf(' money '), counter.indexOf(' emails '))
+    expect(money).toMatch(/ did not go through · practice card /)
+    expect(money.match(/ paid · practice card /g)).toHaveLength(1)
+    expect(office).toMatch(/not paid by practice card.*?: it did not go through .*? tried by the guest /)
+    expect(office.match(/ paid by the guest /g)).toHaveLength(1)
   })
 })
 
@@ -357,6 +436,22 @@ describe('the door', () => {
   it('keeps the capitals of an order number inside a sentence', () => {
     const shown: Shown = { id: 1, tone: 'no', reason: 'order_code', headline: HEADLINE.order_code, sentence: 'this is the code of order GG9Z-W4KX, not a ticket', details: [], note: null, source: 'camera', code: null, undo: null, confirm: null, retry: null }
     expect(draw(h(Answer, { shown, busy: false, onClose: nothing, onUndo: nothing }))).toContain('order <span class="keep">GG9Z-W4KX</span>, not a ticket')
+  })
+
+  it('writes a name as people write it: the guest\'s, the partner\'s who sold the ticket, and that of whoever let it in', async () => {
+    const shown: Shown = { id: 1, tone: 'no', reason: 'already_used', headline: HEADLINE.already_used, sentence: 'at 11:05 am · 35 min ago', by: 'Dana Example', details: [{ kind: 'when', text: 'today at 11 am' }, { kind: 'name', text: 'Tina Example' }], note: null, source: 'camera', code: null, undo: null, confirm: null, retry: null }
+    const answer = draw(h(Answer, { shown, busy: false, onClose: nothing, onUndo: nothing }))
+    expect(answer).toContain('35 min ago\u00a0· by <span class="keep">Dana Example</span></p>')
+    expect(answer).toContain('>today at 11 am</li>')
+    expect(answer).toContain('><span class="keep">Tina Example</span></li>')
+    expect(words(draw(h(Answer, { shown: { ...shown, by: null }, busy: false, onClose: nothing, onUndo: nothing })))).not.toMatch(/·\s*by/)
+
+    const { order } = await sell()
+    await send('/api/door/scan', { code: order.tickets[0].code, run_id: w.runId, confirm: true })
+    const board = await load<DoorBoard>(`/api/door/board?run_id=${w.runId}`)
+    const scans = (myName: string) => draw(h(DoorToday, { board, split: false, list: 'scans', onList: nothing, myName, manager: true, onUndo: nothing }))
+    expect(scans('Dana Example')).toContain('<span class="keep">Owner</span>')
+    expect(scans('Owner')).not.toContain('Owner')   // nobody needs to be told of themselves
   })
 
   it('draws a bar only where people are booked ahead, so it crosses no words', async () => {
@@ -425,6 +520,20 @@ describe('entry times in the back office', () => {
     }
     expect(entryTimes([['10:00', '18:00']], 30, 0).at(-1)).toBe('17:30')
   })
+
+  it('say on a narrow screen too that they are closed, full or fever\'s alone. that they are on sale goes without saying', async () => {
+    given.query = `date=${DAY}`
+    const run = (await w.api('GET', `/api/admin/runs/${w.runId}`)).data as AdminRun
+    const says = async (pool: Partial<CapacityPool>) => {
+      await load<any>(`/api/admin/marketing/runs/${w.runId}/places?date=${DAY}`, d => ({ ...d, day: null, slots: [{ ...d.slots[0], booked: 0, held: 0, ...pool }] }))
+      const [, quiet, state] = draw(h(RunCapacity, { run })).match(/<span class="state (quiet)?">(.*?)<\/span><span class="acts">/)!
+      return `${words(state).trim()}${quiet ? ', only where there is room' : ''}`
+    }
+    expect(await says({ closed: true })).toBe('closed')
+    expect(await says({ booked: 100 })).toBe('full')
+    expect(await says({ capacity: 0, fever: { kept: 100, sold: 0, own: false } })).toBe('only fever')
+    expect(await says({})).toBe('on sale, only where there is room')
+  })
 })
 
 describe('addresses in the back office', () => {
@@ -474,6 +583,28 @@ describe('gift vouchers in the back office', () => {
     }
   })
 
+  it('say which dollars they are in where several currencies stand together, and a new one starts in the one used most', async () => {
+    await send('/api/admin/ops/vouchers', { amount: 2500, currency: 'USD', recipient_name: 'Friend', recipient_email: 'friend@example.com', reason: 'a prize', locale: 'en' })
+    const { rows: [one] } = await load<OpsVoucherList>('/api/admin/ops/vouchers')
+    const amounts = (venues: string[], ...of: [currency: string, country: string][]) => {
+      given.answers.set('/api/admin/ops/currencies', venues.map(currency => ({ currency, country: currency.slice(0, 2) })))
+      given.answers.set('/api/admin/ops/vouchers', { rows: of.map(([currency, country], i) => ({ ...one, id: `vch_${i}`, currency, country })), total: of.length })
+      return [...draw(h(Vouchers, { me, rest: '' })).matchAll(/<small>of (.*?)<\/small>/g)].map(m => words(m[1]).trim())
+    }
+    const all = ['USD', 'CAD', 'COP']
+    expect(amounts(all, ['USD', 'US'], ['CAD', 'CA'], ['COP', 'CO'])).toEqual(['$25 · USD', '$25 · CAD', expect.stringMatching(/COP/)])
+    expect(amounts(all, ['USD', 'US'], ['COP', 'CO'])[1]).not.toMatch(/COP.*COP/)   // said once
+    expect(amounts(all, ['CAD', 'CA'])).toEqual(['$25 · CAD'])   // the only one that a search has found
+    expect(amounts(['CAD'], ['CAD', 'CA'], ['CAD', 'CA'])).toEqual(['$25', '$25'])
+    // its own page stands alone, so it always says so
+    const page = async (currency: string, country: string) => { await load<OpsVoucher>(`/api/admin/ops/vouchers/${one.id}`, v => ({ ...v, currency, country })); return read(h(Vouchers, { me, rest: `/${one.id}` })) }
+    expect(await page('CAD', 'CA')).toContain('gift voucher in CAD · given by staff')
+    expect(await page('AED', 'AE')).toContain('gift voucher · given by staff')
+
+    given.answers.set('/api/admin/ops/currencies', [{ currency: 'USD', country: 'US' }, { currency: 'AED', country: 'AE' }])
+    expect(/<option value="(\w+)" selected/.exec(draw(h(Vouchers, { me, rest: '/new' })))![1]).toBe('USD')
+  })
+
   it('tell what a refund took off them apart from changes by hand', async () => {
     const sold = await send<SaleDone>('/api/staff/voucher-sales', { run_id: w.runId, amount: 5000, tenders: cash(5000) })
     const code = sold.order.view.voucher!.code
@@ -486,6 +617,19 @@ describe('gift vouchers in the back office', () => {
     expect(text).toContain('$50 started with $0 spent on orders $40 given back to the buyer $10 taken off by hand')
     expect(text).toContain('changed by hand −$10')
     expect(text).toContain('given back to the buyer −$40')
+  })
+})
+
+describe('sending the email of an order again', () => {
+  it('speaks of tickets only where there are some, in both places', async () => {
+    const gift = await send<SaleDone>('/api/staff/voucher-sales', { run_id: w.runId, amount: 2500, buyer, tenders: cash(2500) })
+    for (const [{ order }, title, what] of [[await sell(), 'send the tickets again', ': every ticket, with its code.'], [gift, 'send the confirmation again', '.']] as const) {
+      const admin = (await w.api('GET', `/api/admin/orders/${order.id}`)).data as AdminOrder
+      expect(read(h(Resend, { order, mail: true, onDone: nothing, onClose: nothing }))).toContain(title)
+      const office = read(h(ResendDialog, { order: admin, mail: true, open: true, onDone: nothing, onClose: nothing }))
+      expect(office).toContain(title)
+      expect(office).toContain(`the same email as when they bought${what}`)
+    }
   })
 })
 
@@ -518,7 +662,8 @@ describe('groups in the back office', () => {
   it('and afterwards whether it went out, for a sending service can refuse it', async () => {
     const to = 'guest@example.com'
     const after = async (change: Partial<AdminEmailList['rows'][number]>) => {
-      await load<AdminEmailList>(`/api/admin/emails${qs({ to })}`, l => ({ ...l, rows: [{ ...l.rows[0], id: 'eml_other', to_email: `another.${to}`, status: 'sent' }, { ...l.rows[0], to_email: to, ...change }, ...l.rows] }))
+      const l = await send<AdminEmailList>('/api/admin/emails/find', { to })
+      given.answers.set('/api/admin/emails/find', { ...l, rows: [{ ...l.rows[0], id: 'eml_other', to_email: `another.${to}`, status: 'sent' }, { ...l.rows[0], to_email: to, ...change }, ...l.rows] })
       return mailed(to)
     }
     expect(await after({ status: 'sent' })).toBe('emailed to guest@example.com')
@@ -613,6 +758,14 @@ describe('the activity log', () => {
   })
 })
 
+describe('a list from a partner', () => {
+  it('is counted in words for one ticket and for many', () => {
+    expect(kindsIn({ timed: 0, day: 0, open: 1 })).toBe('1 open ticket')
+    expect(kindsIn({ timed: 1200, day: 1, open: 2 })).toBe('1,200 timed entry · 1 day ticket · 2 open tickets')
+    expect(kindsIn({ timed: 0, day: 0, open: 0 })).toBe('')
+  })
+})
+
 describe('refund sheets', () => {
   it('open on everything that is left, at the box office and in the back office', async () => {
     const { order } = await sell({ time: '16:00' })
@@ -630,5 +783,87 @@ describe('refund sheets', () => {
     const counter = read(h(Refund, { order: { ...order, refundable: 0 }, money: moneyFor('USD', 'US'), mail: true, once: sendOnce(), onDone: nothing, onClose: nothing }))
     expect(counter).toContain('chosen tickets the 2 tickets that have not been used are cancelled.')
     expect(counter).not.toMatch(/goes back, and|an amount/)
+  })
+})
+
+describe('marketing in the back office', () => {
+  it('has its own part of the menu, and every address there leads to its own page', () => {
+    const menu = (path: string) => { given.path = path; return draw(h(Admin)) }
+    const groups = [...menu('/admin').matchAll(/admin-group">([^<]*)</g)].map(m => m[1])
+    expect(groups).toEqual(['overview', 'sales', 'marketing', 'set up', 'people and devices'])
+    const PAGES = { 'reports/sources': 'where sales came from', links: 'links and qr codes', fever: 'fever', news: 'news and waiting lists', trackers: 'ad trackers' }
+    for (const [path, label] of Object.entries(PAGES)) {
+      for (const at of [`/admin/${path}`, `/admin/${path}/one`]) {
+        const html = menu(at)
+        expect(html.match(/<a[^>]*aria-current="page"[^>]*>.*?<\/a>/g)!.map(words).map(x => x.trim()), at).toEqual([label])
+        expect(html, at).not.toContain('there is no page at this address')
+      }
+    }
+    expect(menu('/admin/reports')).toMatch(/<a href="\/admin\/reports"[^>]*aria-current="page"/)   // the longer address of the other report does not take this one
+  })
+
+  it('says in the settings what guests see while something is missing, and lets only an owner change it', async () => {
+    await load('/api/admin/settings')
+    const page = async (change: Partial<CompanyPage>, practice = true) => {
+      await load<CompanyPage>('/api/admin/marketing/company', c => ({ ...c, ...change }))
+      return draw(h(Settings, { me: at({ practice }), rest: '' }))
+    }
+    const EXAMPLE = /practice mode: guests see an example ([^<]*)</
+    const empty = await page({})
+    expect(words(empty)).toMatch(/what guests see about the company .*postal address .*privacy page .*keep the link for guests who have not answered/)
+    expect(EXAMPLE.exec(empty)![1]).toBe('address until you fill this in.')
+    expect(EXAMPLE.exec(await page({ missing: ['support_email'] }))![1]).toBe('support email until you fill it in above.')   // the only one with its field in the form above
+    expect(await page({ missing: [] })).not.toMatch(EXAMPLE)
+    // for real nobody is shown an example, and what is off because of it is said here
+    const OFF = /news, waiting lists and ad trackers are off: ([^<]*)</
+    expect(await page({}, false)).not.toMatch(EXAMPLE)
+    expect(OFF.exec(await page({}, false))![1]).toBe('the postal address, a support email and the privacy page are missing.')
+    expect(OFF.exec(await page({ missing: ['support_email'] }, false))![1]).toBe('a support email is missing.')
+    expect(await page({ missing: [] }, false)).not.toMatch(OFF)
+    expect(empty).not.toMatch(OFF)
+    // (in practice mode the example stands in for it, and guests do see the news box)
+    expect(words(empty)).toMatch(/support email (?!.{0,12}optional).*for real guests, news, waiting lists and ad trackers stay off until it is there\..*privacy page .*for real guests, news, waiting lists and ad trackers stay off until it is there\./)
+    const buttons = (html: string) => html.match(/<button[^>]*>(?:(?!<\/button>).)*save<\/button>/g)!
+    expect(buttons(empty).map(b => /btn primary/.test(b))).toEqual([true, false])   // one red button on a page
+    const manager = await page({ can_change: false })
+    expect(buttons(manager)).toHaveLength(1)
+    expect(words(manager)).toContain('only an owner can change this.')
+    expect(manager.match(/<(?:textarea|input|button)[^>]*disabled[^>]*>/g)!.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('hangs a page into every run, says where fever\'s sales are, and warns before they are loaded in the wrong place', async () => {
+    await load(`/api/admin/runs/${w.runId}`)
+    const run = draw(h(Runs, { me, rest: `/${w.runId}/marketing` }))
+    expect(run).toContain(`<a href="/admin/runs/${w.runId}/marketing" aria-current="page">guests and fever</a>`)
+    expect(run).not.toContain('there is no page at this address')
+
+    given.query = 'from=2027-03-01&to=2027-03-31'
+    await load('/api/admin/ops/runs')
+    await sell()
+    await load('/api/admin/ops/reports/channels?from=2027-03-01&to=2027-03-31')
+    expect(draw(h(Reports, { me, rest: '/channels' }))).toMatch(/fever&#x27;s sales are not in here\. see <a[^>]*href="\/admin\/reports\/sources"[^>]*>where sales came from<\/a>\./)
+
+    const { id } = await send('/api/admin/ops/partners', { name: 'Other Pass', code: 'otherpass', commission_bps: 0, active: true })
+    const form = async (name: string) => { await load<OpsPartner>(`/api/admin/ops/partners/${id}`, p => ({ ...p, name })); return read(h(Partners, { me, rest: `/${id}` })) }
+    expect(await form('Fever Marketplace')).toContain('fever\'s sales go in on the fever page . loaded here as well, they would take places twice.')
+    expect(await form('Other Pass')).not.toContain('fever')
+  })
+
+  it('draws the part "needs someone" on today also when it is empty, for what arrives later', async () => {
+    const page = async (group_requests: number) => { await load<TodayView>('/api/admin/today', v => ({ ...v, attention: { group_requests, failed_emails: 0, ending: [] } })); return draw(h(Today, { me, rest: '' })) }
+    expect(await page(0)).toMatch(/<div class="bo-attention"><\/div>/)
+    expect(await page(2)).toMatch(/<div class="bo-attention"><a /)
+    // and what is empty is not seen
+    expect(readFileSync(new URL('../web/admin/marketing/marketing.css', import.meta.url), 'utf8')).toContain('.admin-section:has(> .bo-attention:empty) { display: none; }')
+    expect(await page(0)).toMatch(/<section class="admin-section"[^>]*>(?:(?!<\/section>).)*<div class="bo-attention">/)
+  })
+
+  it('writes down what was done in sentences, with a way to the thing itself', () => {
+    expect(['link.made', 'link.put_away', 'sources.downloaded', 'news.taken_off', 'waiting.told', 'fever_file.taken_back', 'fever_places.changed', 'run.announced', 'trackers.changed', 'company.changed'].map(actionWords))
+      .toEqual(['made a link', 'put a link away', 'downloaded where sales came from', 'took people off the news list', 'told a waiting list that tickets are on sale', 'took a file from fever back',
+        'changed the places fever sells', 'changed whether an exhibition is shown as coming soon', 'changed the ad trackers', 'changed what guests see about the company'])
+    expect(actionWords('order.refunded')).toBe('order refunded')
+    expect(['link', 'fever', 'news', 'trackers', 'org'].map(entity => linkFor({ entity, entity_id: 'x_1' }))).toEqual(['/admin/links/x_1', '/admin/fever', '/admin/news', '/admin/trackers', null])
+    expect(['news_confirm', 'on_sale'].map(emailKind)).toEqual(['news: please confirm', 'tickets are on sale'])
   })
 })

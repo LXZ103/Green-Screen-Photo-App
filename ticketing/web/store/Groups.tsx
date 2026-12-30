@@ -5,12 +5,14 @@ import { useAction, useLoad } from '../lib/hooks'
 import { useI18n } from '../lib/i18n'
 import { Link, useQuery } from '../lib/router'
 import { Button, Failed, Field, Icon, Note, TextArea, TextInput } from '../ui/kit'
-import { BackLink, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, Num, tint, Title, useErrorText, useProblem, useTitle } from './parts'
+import { visit } from './arrival'
+import { BackLink, Example, fieldProblem, focusFirstProblem, isEmail, Loading, Message, moveInGroup, Num, tint, Title, useConfig, useErrorText, useNoMail, useProblem, useTitle } from './parts'
 
 /** a school or a group asks about a visit: staff answer with a price and a time, nothing is charged here */
 export default function Groups({ slug }: { slug: string }) {
   const { t, tx, tl, money, locale, suggest } = useI18n()
   const errorText = useErrorText()
+  const { practice } = useConfig(), noMail = useNoMail()
   const query = useQuery()
   const load = useLoad(() => api.get<RunDetail>(`/api/runs/${encodeURIComponent(slug)}`), [slug])
   const run = load.data
@@ -39,7 +41,7 @@ export default function Groups({ slug }: { slug: string }) {
     if (Object.values(p).some(Boolean)) { focusFirstProblem(); return }
     try {
       const out = await api.post<{ ok: true; reference: string }>('/api/groups', {
-        run: run.slug, programme: chosen.id, group_name: f.group_name.trim(), contact_name: f.contact_name.trim(), contact_email: f.contact_email.trim(), locale, size,
+        run: run.slug, programme: chosen.id, group_name: f.group_name.trim(), contact_name: f.contact_name.trim(), contact_email: f.contact_email.trim(), locale, size, ...visit(),
         ...(f.contact_phone.trim() ? { contact_phone: f.contact_phone.trim() } : {}), ...(f.preferred_date ? { preferred_date: f.preferred_date } : {}),
         ...(f.preferred_time ? { preferred_time: f.preferred_time.slice(0, 5) } : {}), ...(f.notes.trim() ? { notes: f.notes.trim() } : {}),
       })
@@ -61,14 +63,14 @@ export default function Groups({ slug }: { slug: string }) {
   if (reference) {
     return (
       <Message icon="check" title={t('groups.sentTitle')}>
-        <p className="muted">{t('groups.sentText')} <span className="keep strong">{f.contact_email.trim()}</span></p>
+        <p className="muted">{practice && noMail ? noMail : <>{t('groups.sentText')} <span className="keep strong">{f.contact_email.trim()}</span></>}</p>
         <p>{t('groups.reference')} <span className="mono strong">{reference}</span></p>
         <Link to={`/e/${run.slug}`} className="btn">{t('book.backTo', { name: run.short })}</Link>
       </Message>
     )
   }
   const m = (a: number) => money(a, run.currency, run.venue.country)
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF(prev => ({ ...prev, [k]: e.target.value }))
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF(prev => ({ ...prev, [k]: e.target.value })); setProblems(p => (p[k] ? { ...p, [k]: undefined } : p)); if (send.error?.fields) send.clear() }
   const from = run.today > run.starts_on ? run.today : run.starts_on
 
   return (
@@ -80,9 +82,9 @@ export default function Groups({ slug }: { slug: string }) {
         <Example run={run} />
       </div>
       <form className="stack" style={{ gap: 18 }} noValidate onSubmit={e => { e.preventDefault(); void send.run() }}>
-        <div className="store-ways" role="radiogroup" aria-label={t('groups.programme')}>
+        <div className="store-ways" role="radiogroup" aria-label={t('groups.programme')} onKeyDown={moveInGroup}>
           {run.programmes.map(p => (
-            <button key={p.id} type="button" role="radio" aria-checked={p.id === programme} className="store-way" onClick={() => setProgramme(p.id)}>
+            <button key={p.id} type="button" role="radio" aria-checked={p.id === programme} tabIndex={p.id === programme ? 0 : -1} className="store-way" onClick={() => setProgramme(p.id)}>
               <Icon name={p.kind === 'school' ? 'building' : 'users'} size={24} />
               <span className="stack grow" style={{ gap: 2 }}>
                 <span className="strong">{tl(p.name)}</span>
@@ -95,13 +97,13 @@ export default function Groups({ slug }: { slug: string }) {
         <Field label={t('groups.groupName')} error={problems.group_name}><TextInput value={f.group_name} bad={!!problems.group_name} onChange={set('group_name')} maxLength={120} autoComplete="organization" /></Field>
         <div className="store-two">
           <Field label={t('groups.size')} hint={chosen ? t('groups.sizeHint', { min: chosen.min_size }) : undefined} error={problems.size}><TextInput type="number" inputMode="numeric" min={chosen?.min_size ?? 1} max={2000} value={f.size} bad={!!problems.size} onChange={set('size')} /></Field>
-          <Field label={t('groups.date')} error={problems.preferred_date}><TextInput type="date" min={from} max={run.ends_on} value={f.preferred_date} onChange={set('preferred_date')} /></Field>
+          <Field label={t('groups.date')} error={problems.preferred_date}><TextInput type="date" min={from} max={run.ends_on} value={f.preferred_date} bad={!!problems.preferred_date} onChange={set('preferred_date')} /></Field>
         </div>
-        <Field label={t('groups.time')} error={problems.preferred_time}><TextInput type="time" value={f.preferred_time} onChange={set('preferred_time')} /></Field>
+        <Field label={t('groups.time')} error={problems.preferred_time}><TextInput type="time" value={f.preferred_time} bad={!!problems.preferred_time} onChange={set('preferred_time')} /></Field>
         <Field label={t('groups.contactName')} error={problems.contact_name}><TextInput name="name" autoComplete="name" value={f.contact_name} bad={!!problems.contact_name} onChange={set('contact_name')} maxLength={120} /></Field>
         <div className="store-two">
           <Field label={t('form.email')} error={problems.contact_email}><TextInput type="email" name="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={f.contact_email} bad={!!problems.contact_email} onChange={set('contact_email')} maxLength={200} /></Field>
-          <Field label={t('form.phoneOptional')} error={problems.contact_phone}><TextInput type="tel" name="phone" autoComplete="tel" value={f.contact_phone} onChange={set('contact_phone')} maxLength={40} /></Field>
+          <Field label={t('form.phoneOptional')} error={problems.contact_phone}><TextInput type="tel" name="phone" autoComplete="tel" value={f.contact_phone} bad={!!problems.contact_phone} onChange={set('contact_phone')} maxLength={40} /></Field>
         </div>
         <Field label={t('groups.notes')} hint={t('groups.notesHint')}><TextArea value={f.notes} onChange={set('notes')} maxLength={2000} rows={4} /></Field>
         {send.error ? <Note tone="bad">{errorText(send.error)}</Note> : null}
