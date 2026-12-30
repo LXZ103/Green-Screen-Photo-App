@@ -384,15 +384,14 @@ it('any day and any hour will do: a closed day, the last evening of a month, the
   }
 })
 
-it('every example show opens and ends on a day it is open, on whatever day of the week they are made', async () => {
-  for (let i = 0; i < 7; i++) {
-    // eleven at night in greenwich: already tomorrow in singapore and sydney, afternoon in america
-    const now = new Date(Date.UTC(2027, 2, 8 + i, 23)), { db, org } = await fresh({}, now), runs = await allRuns(db, org)
-    expect(runs.length).toBe(28)
-    expect(runs.flatMap(r => [r.starts_on, r.ends_on].filter(day => !hoursOn(r, day).length).map(day => `${r.slug} ${day}, made on ${todayIn(r.timezone, now)}`))).toEqual([])
-    // and the invented sales fit them: ours and fever's
-    expect(await number(db, sql`select count(*)::int as n from orders o join runs r on r.id = o.run_id where o.visit_date not between r.starts_on and r.ends_on`)).toBe(0)
-    expect(await number(db, sql`select count(*)::int as n from fever_tickets t join fever_orders o on o.id = t.order_id join fever_shows w on w.id = o.show_id join runs r on r.id = w.run_id where t.visit_date not between r.starts_on and r.ends_on`)).toBe(0)
-    expect(await clashes(db, runs, now)).toEqual([])
-  }
+// one test for each weekday: every one of them makes a shop of its own, and all seven together take a slow machine more than half a minute
+it.each(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((day, i) => [day, i] as const))('every example show opens and ends on a day it is open when they are made on a %s', async (_day, i) => {
+  // eleven at night in greenwich: already tomorrow in singapore and sydney, afternoon in america
+  const now = new Date(Date.UTC(2027, 2, 8 + i, 23)), { db, org } = await fresh({}, now), runs = await allRuns(db, org)
+  expect(runs.length).toBe(28)
+  expect(runs.flatMap(r => [r.starts_on, r.ends_on].filter(day => !hoursOn(r, day).length).map(day => `${r.slug} ${day}, made on ${todayIn(r.timezone, now)}`))).toEqual([])
+  // and the invented sales fit them: ours and fever's
+  expect(await number(db, sql`select count(*)::int as n from orders o join runs r on r.id = o.run_id where o.visit_date not between r.starts_on and r.ends_on`)).toBe(0)
+  expect(await number(db, sql`select count(*)::int as n from fever_tickets t join fever_orders o on o.id = t.order_id join fever_shows w on w.id = o.show_id join runs r on r.id = w.run_id where t.visit_date not between r.starts_on and r.ends_on`)).toBe(0)
+  expect(await clashes(db, runs, now)).toEqual([])
 })
