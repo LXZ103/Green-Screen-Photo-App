@@ -27,6 +27,7 @@
 /* ─── top bar ─── */
 .st-bar { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px 0 18px; background: var(--im-sunk); border-bottom: 1px solid var(--im-line); }
 .st-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.st-brand > :not(.st-venue) { flex: none; } /* when it gets tight the venue's name gives way, not the home button or the logo */
 .st-venue { padding-left: 12px; border-left: 1px solid var(--im-line-2); color: var(--im-t2); font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22vw; }
 .st-lights { display: flex; align-items: center; gap: 2px; margin-right: auto; }
 .st-light { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--im-t2); font-size: 13px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; transition: background .12s, color .12s; }
@@ -223,7 +224,8 @@ button.st-li:hover { background: rgba(255, 255, 255, .035); }
 .st-cats button { flex: none; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 0; background: transparent; color: var(--im-t2); font-size: 13px; font-weight: 600; white-space: nowrap; transition: background .12s, color .12s; }
 .st-cats button:hover { color: #fff; }
 .st-cats button[aria-pressed="true"] { background: #fff; color: var(--im-ink); }
-.st-scene-row { display: flex; gap: 10px; overflow-x: auto; padding: 5px 5px 6px; margin: -5px -5px -6px; scroll-snap-type: x proximity; scrollbar-width: thin; }
+/* the 5px at the sides are for the white ring around the chosen scene, also when the row stops at it */
+.st-scene-row { display: flex; gap: 10px; overflow-x: auto; padding: 5px 5px 6px; margin: -5px -5px -6px; scroll-snap-type: x proximity; scroll-padding: 0 5px; scrollbar-width: thin; }
 .st-scene { position: relative; flex: none; width: 136px; aspect-ratio: 16 / 10; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--im-sunk); scroll-snap-align: start; box-shadow: 0 0 0 1px var(--im-line); transition: transform .12s, box-shadow .12s; }
 .st-scene img, .st-scene .st-ph { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .st-scene::after { content: ''; position: absolute; inset: 38% 0 0; background: linear-gradient(transparent, rgba(0, 0, 0, .85)); pointer-events: none; }
@@ -247,7 +249,8 @@ button.st-li:hover { background: rgba(255, 255, 255, .035); }
 .st-sheet-empty, .st-sheet-busy { display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; color: var(--im-t2); font-size: 15px; }
 .st-sheet-busy { position: absolute; inset: 0; background: rgba(16, 16, 16, .7); border-radius: 8px; color: #fff; font-weight: 600; }
 .st-detail-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-.st-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding-right: 4px; scrollbar-width: thin; }
+/* what scrolls is cut at its edge: 5px more on the left, so the rings around the first scene, picture and frame are whole */
+.st-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding: 0 5px; margin-left: -5px; scrollbar-width: thin; }
 .st-detail-foot { flex: none; padding-top: 12px; border-top: 1px solid var(--im-line); }
 .st-detail .st-scenes { background: transparent; border: 0; padding: 0; }
 .st-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
@@ -341,6 +344,50 @@ button.st-li:hover { background: rgba(255, 255, 255, .035); }
 .st-rank b { font-variant-numeric: tabular-nums; text-align: right; }
 .st-rank.plain li { grid-template-columns: 1fr auto 5.5em; }
 
+/* ─── imagination station: the way home, and the guest's ticket (TicketPanel.tsx) ─── */
+.st-home { margin-left: -8px; color: var(--im-t3); }
+.st-tk-find { display: flex; align-items: flex-end; gap: 10px; }
+.st-tk-find .st-field { flex: 1; min-width: 0; }
+.st-tk-find .st-btn { min-height: 50px; }
+.st-tk-msg { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: 12px; font-size: 14.5px; line-height: 1.45; }
+.st-tk-msg .im-icon { margin-top: 1px; }
+.st-tk-msg.bad { color: #ffc2cc; box-shadow: inset 0 0 0 1px rgba(255, 84, 112, .45); }
+.st-tk-msg.ok { color: #b6efd0; box-shadow: inset 0 0 0 1px rgba(52, 199, 123, .4); }
+.st-tk-order { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: 16px; background: var(--im-s2); box-shadow: inset 0 0 0 1px var(--im-line); }
+.st-tk-order header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.st-tk-order h3 { min-width: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; text-transform: none; overflow-wrap: anywhere; }
+/* a status colour is only ever a small dot and a thin border */
+.st-tk-status { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--im-t2); box-shadow: inset 0 0 0 1px var(--im-line-2); }
+.st-tk-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--im-ok); }
+.st-tk-status.refunded, .st-tk-status.cancelled { box-shadow: inset 0 0 0 1px rgba(255, 84, 112, .5); }
+.st-tk-status.refunded::before, .st-tk-status.cancelled::before { background: var(--im-bad); }
+.st-tk-order dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 15px; }
+.st-tk-order dl > div { display: contents; }
+.st-tk-order dt { color: var(--im-t3); }
+.st-tk-order dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* what a guest gave or holds is shown the way it is written: a name, an email, an order number */
+.st-tk-num, .st-tk-plain { text-transform: none; }
+.st-tk-num { font-variant-numeric: tabular-nums; letter-spacing: .02em; font-weight: 600; }
+.st-tk-packs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.st-tk-packs li { display: flex; align-items: center; gap: 14px; min-height: 62px; padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--im-s2); box-shadow: inset 0 0 0 1px var(--im-line); }
+.st-tk-packs li.none .st-tk-pack, .st-tk-packs li.none .st-tk-left { opacity: .55; }
+.st-tk-pack { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.st-tk-pack b { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-tk-pack small { font-size: 13px; color: var(--im-t3); }
+.st-tk-left { flex: none; font-size: 14px; font-weight: 600; color: var(--im-t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-tk-why { flex: none; max-width: 13em; padding-right: 8px; font-size: 13px; line-height: 1.3; color: var(--im-t3); text-align: right; }
+.st-tk-has { min-height: 48px; }
+/* just used: this line is the "it worked" */
+.st-tk-has.fresh { box-shadow: inset 0 0 0 1px rgba(52, 199, 123, .45); }
+.st-tk-has.fresh > .im-icon { color: var(--im-ok); }
+/* a photo's number is written in capitals wherever it shows */
+.st-tk-up { text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.st-prepaid { min-height: 48px; padding-right: 14px; }
+.st-prepaid small { display: block; font-size: 12.5px; color: var(--im-t3); text-transform: none; }
+/* the ticket panel's own bottom line: smaller words, and the esc hint stays in one piece */
+.st-tk-foot { font-size: 14px; }
+.st-tk-esc { flex: none; white-space: nowrap; }
+
 /* ─── demo mode chooser + switcher (App.tsx) ─── */
 .mode-pick { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 24px; background: radial-gradient(ellipse at 50% -10%, #3a0510 0%, var(--im-ink) 58%); font-family: var(--im-font); color: #fff; overflow: auto; }
 .mode-pick h1 { margin: 0; font-size: clamp(26px, 4vw, 42px); font-weight: 700; letter-spacing: -.02em; text-align: center; }
@@ -387,14 +434,25 @@ html.demo-foot .kiosk { bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
 @keyframes st-up { from { opacity: 0; transform: translate(-50%, 4vmin); } to { opacity: 1; transform: translate(-50%, 0); } }
 .gd-flash { position: absolute; inset: 0; background: #fff; animation: st-flash .5s ease-out both; pointer-events: none; }
 
-/* ─── smaller laptops / tablets ─── */
-@media (max-width: 1180px) {
-  .st-app { font-size: 14px; }
+/* ─── the top bar with everything in it (home, ticket, the paper counter) fits at every width down to 900, the smallest window:
+   the lights give up their pictures first, then the venue its name, and last the lights show their pictures instead of their words ─── */
+@media (max-width: 1340px) {
+  .st-light .im-icon { display: none; }
+}
+@media (max-width: 1250px) {
   .st-venue { display: none; }
   .st-bar { padding-left: 14px; gap: 8px; }
   .st-light { padding: 0 8px; }
-  .st-light .im-icon { display: none; }
   .st-bar-btn { padding: 0 10px; font-size: 13.5px; }
+}
+@media (max-width: 1140px) {
+  .st-light .im-icon { display: block; }
+  .st-light span:not(.num) { display: none; }
+}
+
+/* ─── smaller laptops / tablets ─── */
+@media (max-width: 1180px) {
+  .st-app { font-size: 14px; }
   .st-cks { grid-template-columns: 1fr; }
   .st-side { width: 280px; padding: 12px; gap: 12px; }
   .st-li-text small { display: none; }

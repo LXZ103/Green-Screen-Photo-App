@@ -132,3 +132,20 @@ export function printProgress(stage: PrintStage, copies: number): { step: 1 | 2;
     default: return { step: 2, title: `printing ${what}`, text: 'hang tight, it will be in the tray in a moment' }
   }
 }
+
+/**
+ * What a guest is told about the photo before the first one is taken: only what is true with the settings of this booth. `retentionDays`: how long the
+ * booth keeps its pictures (0 = until staff delete them). The camera maker's software (folder, digicam) has a folder of its own that the booth never
+ * empties, so no end is promised there. `online`: photos go to the photo server, which deletes them after `share.retentionDays`.
+ */
+export function photoPromise(s: { retentionDays?: number; cameraId?: string; share?: { retentionDays?: number } }, online: boolean): string {
+  const days = (n: number) => (n === 1 ? '1 day' : `${n} days`)
+  const kept = s.retentionDays ?? 30, ends = kept > 0 && !/^(folder|digicam):/.test(s.cameraId ?? '')
+  const use = online
+    ? `your photo goes to a private link, so you can open it on your phone. it stays online for ${days(s.share?.retentionDays ?? 30)}, and you can delete it there any time.`
+    : 'your photo is only used to make your print. it does not go online.'
+  return `${use} ${ends ? `our team can see it on this computer for ${days(kept)}, then it is deleted.` : 'our team keeps a copy on this computer.'}`
+}
+/** after a guest asked for the link by email: it goes out in the background, and the address is only kept when they also asked for news */
+export const emailNote = (news: boolean): string =>
+  `your link is on its way. ${news ? 'we keep your address only for the news you asked for.' : 'we forget your address as soon as it is sent.'}`

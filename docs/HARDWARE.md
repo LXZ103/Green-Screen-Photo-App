@@ -65,10 +65,19 @@ Dye-sub printers install as normal OS printers; the app prints silently through 
 - The app images are always composed at the paper's aspect; the driver must not scale again. Do a test print and measure borders.
 - Max prints per session is enforced in the main process; failed jobs retry 3 times, then a `failed` status event is sent to the UI.
 
+## Ticket scanner (optional)
+For using tickets at the booth, and at the door on a computer or tablet. Any handheld 2D scanner (it has to read QR codes, not only
+barcodes) that works as a **keyboard** will do, by cable or Bluetooth; there is no driver to install in the app.
+- Set it to **send Enter after each code** (the usual factory setting). Without it nothing happens after a scan.
+- It has to type **faster than 0.12 seconds per character**, which every scanner does unless a delay was set. In the photo booth's
+  staff screen that is how a scan is told from a person pressing single letters.
+- Set its **keyboard layout** to the computer's own. If codes arrive with wrong characters, that setting is the reason.
+- Not tried with a real scanner yet: check it in the test plan before the first day.
+
 ## Where data lives
 `<userData>` (Windows `%APPDATA%\imagine booth`, macOS `~/Library/Application Support/imagine booth`, Linux `~/.config/imagine booth`): `settings.json`, `library.json`, `backgrounds/`, `frames/`, `exhibits/` (exhibit folders you add), `sessions/<id>/{raw,keyed,composite}`, `prints/`, `logs/`, `models/`.
 The photo backdrops that come with the app are inside the app itself (`resources/exhibits`), not in this folder; see `EXHIBITS.md`.
-`settings.json` also accepts `retentionDays` (default 30, `0` = keep forever): a daily job deletes session image files older than that (session metadata/stats are kept).
+`settings.json` also accepts `retentionDays` (default 30, `0` = keep forever): a daily job deletes session image files and the pdf printer's files in `prints/` older than that (session metadata/stats are kept).
 
 ## AI cutout model
 Runs on `onnxruntime-node` with a permissive model, lazy-loaded on first use. A bundled **u2netp.onnx** is in `resources/models/`. To use a better model, drop one of these into `<userData>/models/` (or set `BOOTH_CUTOUT_MODEL=<path>`):

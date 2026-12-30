@@ -1,0 +1,4 @@
+/* a link as a chat shows it: the picture has the shape scripts/art.mjs makes it in */
+.bo-shared { margin: 0; width: 100%; max-width: 420px; background: var(--im-s2); border: 1px solid var(--im-line); border-radius: var(--im-r3); overflow: hidden; }
+.bo-shared img { display: block; width: 100%; aspect-ratio: 1200 / 630; object-fit: cover; background: var(--im-sunk); }
+.bo-shared figcaption { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px 16px; font-size: 14px; overflow-wrap: anywhere; }

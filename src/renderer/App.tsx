@@ -5,17 +5,22 @@ import Wordmark from './kiosk/Wordmark'
 import StaffApp from './staff/StaffApp'
 import DisplayView from './staff/DisplayView'
 import DemoGallery, { galleryIdFromHash } from './DemoGallery'
+import Home, { type AdminStart } from './home/Home'
+import { startsOnHome, SUITE_AT } from './home/homeLogic'
 import './staff/staff.css'
 
 type Screen = 'main' | 'pin' | 'admin'
 type Which = 'staff' | 'kiosk'
+/** imagination station: the home screen with its two tiles, or the photo booth itself. null until the settings say which */
+type Where = 'home' | 'booth'
+interface AdminProps { onExit(): void; onHome?(): void; start?: AdminStart }
 
 const AdminApp = lazy(async () => {
   try {
     // the admin module is written separately; a missing/broken module must never take the kiosk down
-    return await import('./admin/AdminApp') as { default: (p: { onExit(): void }) => ReactNode } as never
+    return await import('./admin/AdminApp') as { default: (p: AdminProps) => ReactNode } as never
   } catch {
-    return { default: ({ onExit }: { onExit(): void }) => (
+    return { default: ({ onExit }: AdminProps) => (
       <div className="err-card"><h2>admin isn't available</h2><p>the admin screen could not be loaded.</p>
         <button className="im-btn" onClick={onExit}>back</button></div>
     ) } as never
@@ -44,6 +49,11 @@ function urlMode(): Which | null {
 }
 const rememberMode = (w: Which) => {
   try { const u = new URL(location.href); u.searchParams.set('mode', w); history.replaceState(null, '', u.toString()) } catch { /* ignore */ }
+}
+/** the booth was chosen in this window: a reload comes back to it. forgotten when the app is closed, and when staff go back to the home screen */
+const boothChosen = {
+  get() { try { return sessionStorage.getItem(SUITE_AT) === 'booth' } catch { return false } },
+  set(v: boolean) { try { if (v) sessionStorage.setItem(SUITE_AT, 'booth'); else sessionStorage.removeItem(SUITE_AT) } catch { /* ignore */ } }
 }
 
 function ModeChooser({ onPick }: { onPick(w: Which): void }) {
@@ -88,6 +98,9 @@ export default function App({ demo = false }: { demo?: boolean }) {
   const forced = useRef(urlMode())
   const [which, setWhich] = useState<Which | null>(forced.current)
   const [screen, setScreen] = useState<Screen>('main')
+  // the web demo and an address that forces a mode never see the home screen: they start on the booth, as they always have
+  const [where, setWhere] = useState<Where | null>(demo || forced.current ? 'booth' : null)
+  const [adminStart, setAdminStart] = useState<AdminStart>()
   const [display, setDisplay] = useState(isDisplayHash)
   const taps = useRef<number[]>([])
   const [galleryId, setGalleryId] = useState<string | null>(() => (demo ? galleryIdFromHash(location.hash) : null))
@@ -97,8 +110,15 @@ export default function App({ demo = false }: { demo?: boolean }) {
     return () => window.removeEventListener('hashchange', on)
   }, [demo])
 
-  // Electron: settings.mode picks the console ('staff' by default); a ?mode= override wins
-  const readMode = () => window.booth.settings.get().then(s => setWhich(s.mode === 'kiosk' ? 'kiosk' : 'staff')).catch(() => setWhich('staff'))
+  // Electron: settings.mode picks the console ('staff' by default); a ?mode= override wins.
+  // The same read says where to start: on imagination station's home screen, or straight on the booth. If the settings
+  // cannot be read the booth opens, as it always has.
+  const readMode = () => window.booth.settings.get()
+    .then(s => {
+      setWhich(s.mode === 'kiosk' ? 'kiosk' : 'staff')
+      setWhere(w => w ?? (startsOnHome({ demo, forced: !!forced.current, display, selfServe: s.mode === 'kiosk', startOn: s.suite?.startOn, resumed: boothChosen.get() }) ? 'home' : 'booth'))
+    })
+    .catch(() => { setWhich('staff'); setWhere(w => w ?? 'booth') })
   useEffect(() => { if (!demo && !display && which === null) void readMode() }, [demo, display, which])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // hidden entry for the self-serve kiosk: 5 taps in the top-left corner within 3 seconds
@@ -110,10 +130,20 @@ export default function App({ demo = false }: { demo?: boolean }) {
   useEffect(() => { if (screen === 'main') taps.current = [] }, [screen])
 
   const pick = (w: Which) => { setWhich(w); setScreen('main'); if (demo) rememberMode(w) }
+  // the home screen exists only in the desktop app, and only when the address does not force a mode
+  const suite = !demo && !forced.current
+  const toBooth = () => { if (suite) boothChosen.set(true); setWhere('booth') }
+  const openAdmin = (start?: AdminStart) => { setAdminStart(start); setScreen('admin') }
+  /** "back to the booth": always the booth, also when admin was opened from the home screen */
   const exitAdmin = () => {
-    setScreen('main')
+    setScreen('main'); toBooth()
     // settings may have changed the operating mode (not in demo, where the corner switcher decides, nor with a ?mode= override)
-    if (!demo && !forced.current) void readMode()
+    if (suite) void readMode()
+  }
+  /** imagination station's home screen, from admin or from the staff console's header */
+  const goHome = () => {
+    boothChosen.set(false); setScreen('main'); setWhere('home')
+    void readMode() // the tile says which way the booth runs, and admin may just have changed that
   }
 
   if (display) return <DisplayView />
@@ -122,23 +152,24 @@ export default function App({ demo = false }: { demo?: boolean }) {
     return (
       <Boundary onExit={exitAdmin}>
         <Suspense fallback={<div className="err-card"><p>loading admin...</p></div>}>
-          <AdminApp onExit={exitAdmin} />
+          <AdminApp onExit={exitAdmin} onHome={suite ? goHome : undefined} start={adminStart} />
         </Suspense>
       </Boundary>
     )
   }
-  if (which === null) return demo ? <ModeChooser onPick={pick} /> : <div style={{ position: 'fixed', inset: 0, background: '#181818' }} />
+  if (which === null || where === null) return demo ? <ModeChooser onPick={pick} /> : <div style={{ position: 'fixed', inset: 0, background: '#181818' }} />
+  if (where === 'home') return <Home onBooth={toBooth} onAdmin={openAdmin} />
 
   if (which === 'staff') {
     return (
-      <StaffApp onAdmin={() => setScreen('admin')} onSwitchToKiosk={() => pick('kiosk')} demoSwitch={demo ? <DemoSwitch which="staff" onPick={pick} /> : undefined} />
+      <StaffApp onAdmin={() => openAdmin()} onHome={suite ? goHome : undefined} onSwitchToKiosk={() => pick('kiosk')} demoSwitch={demo ? <DemoSwitch which="staff" onPick={pick} /> : undefined} />
     )
   }
   return (
     <>
       <KioskApp />
       <button className="hot-corner" aria-label="" tabIndex={-1} onPointerDown={tap} />
-      {screen === 'pin' && <PinPad onCancel={() => setScreen('main')} onOk={() => setScreen('admin')} />}
+      {screen === 'pin' && <PinPad onCancel={() => setScreen('main')} onOk={() => openAdmin()} />}
       {demo && <DemoSwitch which="kiosk" onPick={pick} />}
     </>
   )

@@ -1,12 +1,109 @@
 # imagine booth — project state & handoff
 
-_Last updated 2026-12-22. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`._
+_Last updated 2026-12-29. Read this first when resuming. Companion docs: `ROADMAP.md` (features vs pro tools, what to build next), `PLAN.md`, `HARDWARE.md`, `TEST-PLAN.md`, `STAFF-GUIDE.md`, `WEB-DEMO.md`, `PRIVACY.md`, `cloud/README.md`, and for the tickets app `ticketing/README.md` and `TICKETS-DECISIONS.md` (what was chosen without asking)._
 
 ## What this is
 Green-screen photo software for museums, exhibits and events, themed for **Imagine** (theimagineteam.com: red `#B80021`,
 near-black `#181818`, white, all-lowercase copy, very rounded corners, geometric font — Poppins fallback; Axiforma is paid, not bundled).
 **Primary use = staff-operated:** an attendant lines a party up in front of a green screen and captures them; the app keys,
 composites onto a scene, prints (dye-sub 4x6 etc.) and optionally gives a QR/gallery/email. **Self-serve kiosk** is the optional second mode.
+
+## Imagination Station: two apps (since 2026-12-28)
+The product is now called **Imagination Station** and holds two apps for exhibitions:
+1. **The photo booth** (everything described in this document; the desktop app at the top of the repository).
+2. **Tickets** (`ticketing/`, its own package with its own `README.md`): an online store, a box office, a door scanner, a
+   self-serve kiosk and a back office, built in one night on 2026-12-27/28. Read `ticketing/README.md` for how it works.
+
+The desktop app opens on a **home screen** with two tiles, photo booth and tickets. "Tickets" opens the venue's tickets site in
+its own window (admin → settings: the site's address, the booth's key, and "start on: home screen / photo booth"). In the photo
+booth, **K** opens the ticket panel: scan or type a ticket, see the order and the photo packages paid for with it, use one for
+the photo on screen (and undo it). A self-serve booth never opens on the home screen.
+
+**What the owner decided for tickets** (answers given on 2026-12-27; treat as requirements):
+- Built and styled for Imagine first; every table carries the company's id so other operators can be added later.
+- Sold in four places: online store, box office (iPad or tablet in a browser), self-serve kiosk, partner sellers (their ticket
+  lists are imported so the tickets scan at the door). Door scanning included.
+- Timed entry, day tickets and open tickets: each run picks its own and can mix them.
+- **Payment company not chosen yet: everything runs in practice mode** (pretend payments). The payment part must stay swappable.
+  Emails are a separate switch: they are kept in the back office until a sending service is set up (`EMAIL_PROVIDER`).
+- No offline mode. Walk-up tickets are emailed to the guest's phone.
+- Booth link: prepaid photo packages, photos sent to the order's email, photo packages sold at the box office.
+- Promo codes, add-ons, group and school bookings, gift vouchers, all themed per exhibition.
+- Guests move their own booking until a cut-off; refunds go through staff.
+- Any country: each venue has its own currency, tax and language. English and Spanish for guests so far (Spanish is a
+  machine translation, not checked by a native speaker). Staff screens are English.
+- If time is short, the guest's path on a phone from exhibition page to paid ticket comes first.
+- All 24 exhibitions have a themed page with **invented** venues, dates and prices, marked as examples. A show has one page and the
+  guest chooses the city on it: Titanic has three example cities, Banksy and Mars two each.
+
+**Where it runs:** a practice copy is online on Vercel (project `imagination-station-tickets`, team Goodsuits) with a Neon
+Postgres database (project of the same name, organisation "Luke", free tier). **Its address is unlisted and is deliberately not
+written anywhere in this public repository**; the owner has it, and so does the local memory of the Claude sessions that built
+it. The project's own guessable address answers "nothing here". The owner password for that copy lives only in the git-ignored
+`ticketing/.env.production.local` on the owner's Mac and in the Vercel project's settings. Redeploying is described in
+`ticketing/README.md` ("On Vercel with a Postgres database"); always use the `vercel` command line with `--scope goodsuits-team`,
+and run the database set-up first when `server/db/schema.ts` changed.
+
+**Verified for tickets (2026-12-28 and 29, on a Mac, in headless Chrome and the real desktop app):** its tests and the type check;
+the production build; a whole purchase on a phone-sized screen in English and Spanish (timed, day and open tickets, promo
+code, gift voucher bought and spent, group request, finding and moving an order); the box office on a tablet-sized screen (cash
+sale with change, voucher sale, lookup, move, part and full refund, day totals); the door with a pretend camera, a handheld
+scanner and typed codes, every answer it can give; a kiosk sale in both languages and a kiosk switched off mid-sale; every back
+office page at two sizes with nothing pressable under 44 px; the real desktop app against the real server (home screen →
+tickets window → ticket lookup → package used → undone); a database from the version before opens in this one with every order in it.
+**NOT verified for tickets:** real card payments (none exist), real email sending, a real iPad, phone, kiosk screen, camera or
+handheld scanner, printing tickets on paper, Windows, many people buying at once on a hosted database, the once-a-day request on
+Vercel, a native speaker's read of the Spanish, legal and tax wording.
+
+**A review of the whole tickets app on 2026-12-29** (money, places, sign-in and devices, emails, going live, the pages guests and
+staff see, and these documents) led to well over a hundred repairs. The rules that came with it are marked *(review)* in `TICKETS-DECISIONS.md`.
+Database version 4: run the set-up before sending this version to a hosted copy. Two things now stop that build or start on purpose:
+no `PUBLIC_URL`, and an owner password under ten characters.
+
+**Marketing, next to Fever (since 2026-12-29).** The owner wants to see which marketing sold which ticket, while Fever goes on selling
+too. This part has named links with QR codes for our own pages and for pages at Fever, one report over both sellers, the question
+whether a visitor's link may be remembered, "how did you hear about us", a news list, waiting lists for shows that are only coming,
+Fever's sales (from a file, or directly once Fever gives access), places that two sellers share, and ad trackers for Google, Meta and
+TikTok. `ticketing/README.md` ("Marketing") says how it works, `TICKETS-DECISIONS.md` what was chosen for it. Database version 5: run
+the set-up before sending this version to a hosted copy.
+**Not switched on yet:** ad trackers (`AD_TRACKERS` is empty, so no page lets a script from outside in, and nobody has typed in an id);
+Fever's direct figures (no name and password from Fever yet); and, outside practice mode, news and waiting lists too, until an owner has filled in the
+postal address, a support email and the address of a privacy page. Nothing has been sent to or asked from Fever, Google, Meta or TikTok:
+everything was built and tried with invented answers.
+**Only the company can do this:** fill in those three facts; get one real list of orders out of Fever (without names and emails), because its
+columns are not public; ask Fever for its sales figures and whether another desk may sell part of the places; try one link and one real
+purchase on a Fever page before anything is printed; have a lawyer read the texts guests say yes to; decide on a paid host before real
+guests come (Vercel's free plan is for non-commercial use).
+
+**Verified for the marketing part (2026-12-29, on a Mac, in headless Chrome):** all 1,426 tests of the tickets app and the type check; `scripts/check-trackers.mjs`,
+58 of 58 (nothing is kept and no outside script loads before a yes); the same money in four reports over about 2,400 random orders in five
+time zones; about 25,500 random steps on places that two sellers share, none sold twice; the same Fever list loaded twice counts once;
+19,000 rows load; the update from version 2 and from 4 keeps every old row, also when it is stopped halfway and when three servers start at
+once, and it was tried on the hosted Postgres in a transaction that was undone. What five checkers found (71 points) is repaired, apart from
+a few small ones, and three reviewers then tried to break the repairs.
+**NOT verified for the marketing part:** a real list or an answer from Fever (all rules about lists were tried with invented ones; a list
+without ticket codes that is cut by visit day can still replace part of an order), the ad companies' own scripts, a real email service,
+Firefox, Safari and real phones, a screen reader, the Spanish by a native speaker, and
+the privacy wording by a lawyer.
+
+**One page per show, links that look like the show, all shows (since 2026-12-30).** A show can be in several cities. It has one page
+(`/e/<show>`) where the guest chooses the city; only a city that is on sale can be bought, a coming one shows its day and a waiting list. A
+link to a show that is sent in a chat brings its picture, name and dates (`server/domain/preview.ts`). `/admin/shows` puts all shows next to
+each other. Four example cities are invented to show it: Titanic in Seattle and Boston, Banksy in Paris, Destination Mars in Denver. The
+database version stays 5.
+**Verified (2026-12-30):** 1,622 tests of the tickets app and 574 of the booth on a Mac; two checkers followed the owner's list of pages
+(1 to 52, without the booth) in the running app, a third tried the places where the pieces meet, and what they found is repaired apart from
+a few small things; on the hosted Postgres 27 buyers at the same moment wanted two places each where 30 were free, with and without places
+that Fever sells: 30 were given out, none twice; link cards were asked for under the names WhatsApp and Messages use.
+**NOT verified:** link cards in the real chat apps.
+**For the owner to decide:** a named link leads to one city or to the front page, not to a whole show; when our own places are gone, the
+page does not send guests on to Fever.
+
+Everything that was chosen without asking the owner is listed in `TICKETS-DECISIONS.md`, for the owner to confirm or change.
+
+**Next for tickets, in order:** choose a payment company and write its adapter; real email; replace the examples with real
+venues, dates and prices; legal check of terms, refunds, privacy and tax; a native Spanish check; a trial at one venue on real
+devices. "Imagination Station" is a name others use: check trade marks before it goes on anything public.
 
 ## Hard requirements from the owner
 - **Free or as cheap as possible without hurting quality.** Every dependency permissive (MIT/Apache/BSD/LGPL-as-subprocess). No paid APIs, no per-use fees.
@@ -55,8 +152,11 @@ the screen colour (green ↔ blue) for that exhibit.
 
 ## Live deployments / accounts
 - **Repo:** https://github.com/LXZ103/Green-Screen-Photo-App (public). Default branch `main`. Branches `staff-mode`, `ai-cutout-stage` are already merged (safe to delete).
-  Draft PR 1 (`redesign-and-pro-key`: keyer rebuild + redesign) is still open. Branch `staff-booth-build-out` continues from it
-  (staff build-out, built-in exhibits, sharing take-down, kiosk and web-demo updates).
+  PR 1 (keyer rebuild and redesign) and PR 2 (staff build-out, exhibit backdrops) are merged. PR 3 (`update-dependencies`:
+  Electron 45, vite 7, vitest 5, sharp 0.35) is open. Branch `imagination-station` sits on top of it: the home screen, the
+  booth's ticket link and all of `ticketing/`. Nothing after PR 2 is merged; the owner reviews and merges.
+- **Checks:** `.github/workflows/checks.yml` runs the type check and tests of both apps (and the tickets build) on every pull
+  request and on pushes to `main`.
 - **Sent to Imagine:** on 2026-12-10 the Windows installer built from `redesign-and-pro-key` and a field-test setup guide went to
   Imagine's operations lead. Their plan: test with the artists' five backdrops, then go to site with camera and printers.
 - **Web demo:** https://imagine-booth-demo.vercel.app — Vercel project `imagine-booth-demo`, team **Goodsuits** (`goodsuits-team`). The team also owns unrelated projects (`goodsuits`, `goodsuits-dashboard`) — **never touch them.**

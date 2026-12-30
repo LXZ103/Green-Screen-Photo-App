@@ -1,0 +1,46 @@
+name: checks
+
+# Runs on every pull request and on every push to main. Two jobs, one per app:
+#   - booth:   the photo booth (the desktop app at the top of the repository)
+#   - tickets: the ticketing app in ticketing/
+# Nothing here needs a secret: both test suites run against their own in-memory data.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  booth:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  tickets:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ticketing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ticketing/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # makes the store's pictures from the booth's backdrops, builds the web app and bundles the server
+      - run: npm run build

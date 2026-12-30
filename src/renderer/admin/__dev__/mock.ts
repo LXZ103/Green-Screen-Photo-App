@@ -108,7 +108,7 @@ export function installMock() {
     },
     settings: { get: async () => structuredClone(settings), set: async p => { settings = { ...settings, ...p }; return structuredClone(settings) } },
     stats: {
-      summary: async () => ({ sessions: sum(byDay), prints: Math.round(sum(byDay) * 1.4), byScene, byDay }),
+      summary: async () => ({ sessions: sum(byDay), prints: Math.round(sum(byDay) * 1.4), pdfs: 0, byScene, byDay }),
       day: async d => dayReport(d ?? dayKey(now), sessions, scenes),
       saveDay: async d => `/Users/booth/Downloads/imagine-booth-${d ?? dayKey(now)}.csv`
     },
@@ -122,6 +122,13 @@ export function installMock() {
     system: {
       info: async () => ({ version: '1.0.0', platform: 'win32', screens: 2, displayOpen: true, freeGb: 212.4, dataDir: 'C:\\Users\\booth\\AppData\\Roaming\\imagine-booth', hotFolder: 'C:\\Users\\booth\\Pictures\\incoming' }),
       openFolder: async () => {}, pickFolder: async () => 'D:\\photos', savePicture: async n => `/Users/booth/Downloads/${n}.png`, autoStart: async on => on ?? false
+    },
+    tickets: {
+      open: async () => {},
+      ping: async () => { await wait(400); return { ok: true, org: 'imagine exhibitions', device: { id: 'dev-1', name: 'booth 1' }, time: new Date(now).toISOString() } },
+      lookup: async () => { throw new Error('no ticket, order or photo pass with that code. check the code and try again.') },
+      redeem: async () => { throw new Error('that package has none left. every photo in it has been used already.') },
+      unredeem: async () => { throw new Error('tickets can’t find that to take back. look the ticket up again to see what is left.') }
     }
   }
   ;(window as any).booth = api

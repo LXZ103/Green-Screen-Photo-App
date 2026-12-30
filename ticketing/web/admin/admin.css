@@ -1,0 +1,49 @@
+/* the back office's frame, and the pieces every back-office page is built from so they all look alike */
+.admin { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100dvh; }
+.admin-side { background: var(--im-sunk); border-right: 1px solid var(--im-line); padding: 18px 12px 0; display: flex; flex-direction: column; gap: 18px; position: sticky; top: 0; height: 100dvh; }
+.admin-brand { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+.admin-brand > a { min-height: 44px; }
+.admin-menu { display: none; }
+/* taller than the window it moves by itself, and fades at an edge where it goes on */
+.admin-nav { --above: 0px; --below: 0px; --fade: linear-gradient(transparent, #000 var(--above), #000 calc(100% - var(--below)), transparent); display: flex; flex-direction: column; gap: 18px; flex: 1; min-height: 0; margin: 0 -12px; padding: 0 12px 18px; overflow-y: auto; scroll-padding: 56px 0; -webkit-mask-image: var(--fade); mask-image: var(--fade); }
+.admin-nav[data-above] { --above: 56px; }
+.admin-nav[data-below] { --below: 56px; }
+.admin-group { padding: 0 10px 4px; }
+.admin-link { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 10px; border-radius: var(--im-r1); text-decoration: none; color: var(--im-t2); font-size: 15px; font-weight: 500; background: none; border: 0; text-align: left; cursor: pointer; width: 100%; }
+@media (hover: hover) { .admin-link:hover { background: var(--im-s1); color: #fff; } }
+.admin-link[aria-current='page'] { background: #fff; color: #000; }
+.admin-main { min-width: 0; }
+@media (max-width: 900px) {
+  /* the top bar keeps its own height and the page takes the rest: without row sizes a short page shares the spare height with the bar */
+  .admin { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .admin-side { position: sticky; height: auto; z-index: 20; padding: 12px; border-right: 0; border-bottom: 1px solid var(--im-line); }
+  .admin-menu { display: inline-flex; }
+  .admin-nav { display: none; }
+  .admin-side.open .admin-nav { display: flex; max-height: 70dvh; margin-bottom: -12px; }
+}
+
+/* a page: a heading with its buttons, then sections */
+.admin-page { padding: 28px clamp(16px, 3vw, 36px) 64px; display: flex; flex-direction: column; gap: 24px; max-width: 1280px; }
+.admin-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.admin-head h1 { font-size: clamp(26px, 3vw, 34px); }
+.admin-head .sub { color: var(--im-t2); margin-top: 4px; }
+.admin-crumb { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--im-t3); font-size: 14px; text-decoration: none; margin: -8px 0 -6px; }
+.admin-crumb:hover { color: #fff; }
+.admin-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.admin-toolbar .input { width: auto; min-width: 160px; }
+.admin-section { display: flex; flex-direction: column; gap: 14px; }
+.admin-section > h2 { font-size: 19px; }
+/* a form laid out in two columns on wide screens; .full spans both */
+.admin-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.admin-form .full { grid-column: 1 / -1; }
+@media (max-width: 700px) { .admin-form { grid-template-columns: minmax(0, 1fr); } }
+.admin-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+/* big numbers at the top of a page */
+.admin-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.admin-kpi { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+.admin-kpi .value { font-size: 28px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.admin-kpi .label { color: var(--im-t3); font-size: 13px; }
+/* a plain bar for "how full": set --part to a number from 0 to 1 */
+.admin-bar { height: 8px; border-radius: 99px; background: var(--im-s2); overflow: hidden; }
+.admin-bar > i { display: block; height: 100%; width: calc(var(--part, 0) * 100%); background: #fff; border-radius: 99px; }
+.admin-empty { padding: 40px 20px; text-align: center; color: var(--im-t3); border: 1px dashed var(--im-line-2); border-radius: var(--im-r3); }

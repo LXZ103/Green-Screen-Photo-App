@@ -1,0 +1,335 @@
+/* The self-serve kiosk: a touch screen in the foyer. Built for a tall screen (1080 x 1920), and it also works on a wide one and on a tablet.
+   Sizes are in em from one root size, so the whole thing grows with the screen. Everything to press is at least 64 px tall.
+   One red button on a screen: the thing to press next. What is selected is white. */
+
+/* while a screen is a kiosk the page itself never moves: no pinch-zoom, no pulling down to reload, no selecting text */
+html.kiosk-locked, html.kiosk-locked body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.kiosk-locked { touch-action: pan-x pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+html.kiosk-locked img, html.kiosk-locked svg { -webkit-user-drag: none; user-drag: none; }
+html.kiosk-locked input { -webkit-user-select: text; user-select: text; }
+
+.kiosk { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--im-ink); font-size: clamp(17px, 2.2vmin, 26px); line-height: 1.35; overflow: hidden; }
+.kiosk-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.kiosk-practice { flex: none; font-size: max(13px, .62em); padding: .5em 1em; position: relative; z-index: 2; }
+
+/* the hidden way in for staff: press and hold the top-left corner */
+.kiosk-corner { position: fixed; top: 0; left: 0; width: max(96px, 5.5em); height: max(96px, 5.5em); z-index: 30; touch-action: none; }
+
+/* ---- the frame around every step ---- */
+.kiosk-top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 1.1em 1.7em .5em; }
+.kiosk-brand { display: flex; align-items: center; gap: .7em; min-width: 0; }
+.kiosk-brand .wordmark { font-size: 1.05em; }
+.kiosk-brand-name { color: var(--im-t2); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kiosk-steps { display: flex; align-items: center; gap: .8em; color: var(--im-t2); font-size: .82em; font-weight: 500; white-space: nowrap; }
+.kiosk-dots { display: inline-flex; gap: .4em; }
+.kiosk-dots i { width: .62em; height: .62em; border-radius: 50%; background: var(--im-s3); }
+.kiosk-dots i.was { background: var(--im-t3); }
+.kiosk-dots i.on { background: #fff; }
+
+.kiosk-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; padding: .8em 1.7em; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
+.kiosk-body::-webkit-scrollbar { display: none; }
+/* centred when there is room, from the top when there is not, so nothing is ever cut off above */
+.kiosk-col { width: 100%; max-width: 42em; margin: auto; display: flex; flex-direction: column; gap: 1.15em; }
+.kiosk-col-wide { max-width: 76em; }
+.kiosk-head { display: flex; flex-direction: column; gap: .35em; }
+.kiosk-h1 { font-size: 2.15em; font-weight: 700; letter-spacing: -.025em; line-height: 1.06; }
+.kiosk-sub { color: var(--im-t2); }
+.kiosk-label { font-size: .82em; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--im-t3); }
+
+.kiosk-bottom { flex: none; display: flex; flex-flow: row-reverse wrap; align-items: center; }
+.kiosk-foot { flex: 1 1 100%; display: flex; align-items: center; justify-content: flex-end; gap: 1.4em; padding: .7em 1.7em .9em; }
+.kiosk-foot .kiosk-foot-note { margin-right: auto; color: var(--im-t2); font-size: .9em; max-width: 26em; }
+.kiosk-total { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+.kiosk-total-label { color: var(--im-t2); font-size: .82em; text-align: right; }
+.kiosk-total b { font-size: 1.9em; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; transition: opacity .15s; }
+.kiosk-total b.kiosk-wait { opacity: .45; }
+
+.kiosk-util { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: .8em 1.7em calc(1em + env(safe-area-inset-bottom)); border-top: 1px solid var(--im-line); }
+.kiosk-util-right { display: flex; gap: .7em; }
+
+/* ---- things to press ---- */
+.btn.kiosk-btn { min-height: max(64px, 3.1em); padding: 0 1.5em; font-size: 1em; gap: .6em; }
+.btn.kiosk-btn.kiosk-big { min-height: max(84px, 4.3em); padding: 0 2.2em; font-size: 1.28em; }
+.btn.kiosk-btn.kiosk-wide { width: 100%; }
+.btn.kiosk-btn.kiosk-small { font-size: .88em; padding: 0 1.3em; }
+/* the little drawings in buttons grow with the words beside them */
+.btn.kiosk-btn svg { width: 1.2em; height: 1.2em; }
+
+.kiosk-lang { display: inline-flex; gap: .25em; padding: .25em; border-radius: 999px; background: var(--im-sunk); }
+.kiosk-lang button { min-height: max(64px, 3.1em); padding: 0 1.4em; border: 0; border-radius: 999px; background: none; color: var(--im-t2); font-weight: 600; cursor: pointer; }
+.kiosk-lang button[aria-pressed='true'] { background: #fff; color: #000; }
+.kiosk-lang-big { background: rgb(0 0 0 / .45); }
+.kiosk-lang-big button { min-height: max(72px, 3.5em); padding: 0 1.9em; font-size: 1.1em; }
+
+.kiosk-count { display: inline-flex; align-items: center; gap: .2em; flex: none; }
+.kiosk-count button { width: max(64px, 2.9em); height: max(64px, 2.9em); border-radius: 50%; border: 0; background: var(--im-s3); cursor: pointer; display: grid; place-items: center; transition: transform .12s, opacity .12s; }
+.kiosk-count button:active { transform: scale(.94); }
+.kiosk-count button:disabled { opacity: .28; cursor: not-allowed; transform: none; }
+.kiosk-count output { min-width: 2.1em; text-align: center; font-size: 1.6em; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.kiosk-notice { border-radius: 1em; padding: .9em 1.2em; background: var(--im-s1); border: 1.5px solid var(--im-line-2); font-size: .95em; }
+.kiosk-notice.warn { border-color: var(--im-warn); }
+.kiosk-notice.bad { border-color: var(--im-bad); }
+
+/* a list that is paged instead of scrolled */
+.kiosk-paged { display: flex; flex-direction: column; gap: .9em; }
+.kiosk-grid { display: grid; gap: .7em; grid-auto-rows: 1fr; justify-content: center; }
+.kiosk-cell { display: flex; min-width: 0; }
+.kiosk-cell > * { flex: 1; min-width: 0; }
+.kiosk-pager { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
+.kiosk-pager-at { color: var(--im-t2); font-size: .9em; font-variant-numeric: tabular-nums; }
+
+/* ---- welcome ---- */
+.kiosk-welcome { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; cursor: pointer; overflow: hidden; isolation: isolate;
+  background: radial-gradient(95% 60% at 62% 16%, rgb(var(--kiosk-glow)) 0%, rgb(var(--kiosk-tint)) 58%, #0c0c0c 130%); }
+.kiosk-art { position: absolute; inset: 0; z-index: -2; background-image: var(--kiosk-art-tall); background-size: cover; background-position: center; }
+/* dark at the foot for the words, and a little at the very top so the name of the house reads over any picture */
+.kiosk-shade { position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(to bottom, rgb(0 0 0 / .62) 0%, rgb(0 0 0 / 0) 13%),
+    linear-gradient(to top, rgb(var(--kiosk-tint)) 0%, rgb(var(--kiosk-tint) / .97) 30%, rgb(var(--kiosk-tint) / .72) 50%, rgb(var(--kiosk-tint) / .18) 76%, rgb(0 0 0 / .12) 100%); }
+.kiosk-welcome-top { padding: 1.5em 1.9em 0; }
+.kiosk-welcome-top .wordmark { font-size: 1.5em; }
+.kiosk-welcome-words { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 1.05em; padding: 2em 1.9em calc(2em + env(safe-area-inset-bottom)); }
+/* the words sit over a picture that can be bright anywhere: a soft shadow keeps them readable */
+.kiosk-welcome-words > p, .kiosk-welcome-words > h1 { text-shadow: 0 1px 14px rgb(0 0 0 / .55); }
+.kiosk-eyebrow { font-size: .86em; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: rgb(255 255 255 / .86); }
+.kiosk-welcome h1 { font-size: clamp(2.6em, 10vmin, 4.5em); line-height: .98; letter-spacing: -.035em; font-weight: 800; text-wrap: balance; }
+.kiosk-tagline { font-size: 1.4em; line-height: 1.25; color: var(--im-t2); max-width: 24em; text-wrap: balance; }
+.kiosk-from { font-size: 1.15em; font-weight: 600; }
+.btn.kiosk-btn.kiosk-begin { width: 100%; min-height: max(110px, 5.6em); font-size: 1.7em; margin-top: .3em; justify-content: space-between; padding: 0 1.5em; }
+.kiosk-welcome-nothing { width: 100%; }
+
+/* wide screens: the picture on the right, the words down the left */
+@media (orientation: landscape) {
+  .kiosk-art { background-image: var(--kiosk-art-hero); }
+  .kiosk-shade { background:
+    linear-gradient(to right, rgb(var(--kiosk-tint)) 0%, rgb(var(--kiosk-tint) / .95) 34%, rgb(var(--kiosk-tint) / .55) 56%, rgb(var(--kiosk-tint) / 0) 82%),
+    linear-gradient(to top, rgb(var(--kiosk-tint) / .85) 0%, rgb(var(--kiosk-tint) / 0) 42%); }
+  .kiosk-welcome-words { max-width: min(46em, 58%); padding-bottom: calc(2.4em + env(safe-area-inset-bottom)); }
+  .kiosk-welcome h1 { font-size: clamp(2.6em, 9vmin, 4.2em); }
+}
+
+/* nothing to buy today: said plainly, no button */
+.kiosk-nothing { display: flex; flex-direction: column; gap: .6em; padding: 1.5em 1.6em; border-radius: 1.5em; background: rgb(0 0 0 / .42); border: 1.5px solid var(--im-line-2); }
+.kiosk-nothing h2 { font-size: 1.9em; letter-spacing: -.02em; line-height: 1.08; }
+.kiosk-nothing-next { font-size: 1.2em; font-weight: 600; }
+.kiosk-nothing-ask { color: var(--im-t2); }
+
+/* ---- when ---- */
+.kiosk-next { display: flex; align-items: center; justify-content: space-between; gap: 1em; width: 100%; min-height: max(120px, 6em); padding: 1.1em 1.6em; border: 0; border-radius: 1.6em; background: var(--im-red); color: #fff; text-align: left; cursor: pointer; box-shadow: 0 1.2em 2.6em -1.3em rgba(224, 21, 59, .8); transition: transform .12s, background .12s; }
+.kiosk-next:active { transform: scale(.985); background: var(--im-red-deep); }
+.kiosk-next-words { display: flex; flex-direction: column; gap: .2em; min-width: 0; }
+.kiosk-next-big { font-size: 2.2em; font-weight: 800; letter-spacing: -.03em; line-height: 1.02; }
+.kiosk-next-sub { font-size: 1.02em; font-weight: 500; opacity: .92; }
+.kiosk-next svg { flex: none; }
+
+.kiosk-time { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25em; min-height: max(84px, 4.5em); padding: .5em .4em; border: 0; border-radius: 1.15em; background: var(--im-s2); color: #fff; cursor: pointer; transition: transform .12s, background .12s; }
+.kiosk-time:active { transform: scale(.97); }
+.kiosk-time b { font-size: 1.45em; font-weight: 700; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.kiosk-time span { font-size: .86em; color: var(--im-t2); font-weight: 500; line-height: 1.1; }
+.kiosk-time[aria-pressed='true'] { background: #fff; color: #000; }
+.kiosk-time[aria-pressed='true'] span { color: rgb(0 0 0 / .62); }
+.kiosk-time:disabled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--im-line); color: var(--im-t3); cursor: not-allowed; transform: none; }
+.kiosk-time:disabled b { text-decoration: line-through; text-decoration-thickness: .06em; font-weight: 600; }
+.kiosk-time:disabled span { color: var(--im-t3); }
+
+/* the other ways of visiting: clearly not an entry time */
+.kiosk-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22em), 1fr)); gap: .7em; }
+.kiosk-way { display: flex; align-items: center; gap: 1em; min-height: max(96px, 5em); padding: .9em 1.3em; border: 0; border-radius: 1.3em; background: transparent; box-shadow: inset 0 0 0 1.5px var(--im-line-2); color: #fff; text-align: left; cursor: pointer; transition: transform .12s, background .12s; }
+.kiosk-way:active { transform: scale(.985); background: rgb(255 255 255 / .06); }
+.kiosk-way[aria-pressed='true'] { background: #fff; color: #000; box-shadow: none; }
+.kiosk-way[aria-pressed='true'] .kiosk-way-sub { color: rgb(0 0 0 / .62); }
+.kiosk-way.kiosk-way-first { background: var(--im-red); box-shadow: 0 1.2em 2.6em -1.3em rgba(224, 21, 59, .8); }
+.kiosk-way.kiosk-way-first .kiosk-way-sub { color: rgb(255 255 255 / .9); }
+.kiosk-way-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15em; }
+.kiosk-way-title { font-size: 1.25em; font-weight: 700; letter-spacing: -.02em; }
+.kiosk-way-sub { font-size: .86em; color: var(--im-t2); line-height: 1.25; }
+.kiosk-way-price { flex: none; font-weight: 600; white-space: nowrap; }
+.kiosk-way:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+
+/* ---- who, extras: one row each with a large − and + ---- */
+.kiosk-row { display: flex; align-items: center; gap: 1em; padding: .95em 1em .95em 1.3em; border-radius: 1.3em; background: var(--im-s1); box-shadow: inset 0 0 0 1.5px var(--im-line); }
+.kiosk-row.has { box-shadow: inset 0 0 0 2px #fff; }
+.kiosk-row-icon { flex: none; width: 2.6em; height: 2.6em; border-radius: 50%; background: var(--im-s3); display: grid; place-items: center; }
+.kiosk-row-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .12em; }
+.kiosk-row-name { font-size: 1.25em; font-weight: 700; letter-spacing: -.02em; line-height: 1.12; }
+/* the longest description the exhibitions have today needs eight lines in the narrowest row; past that it is cut with an ellipsis, so one long text cannot push the buttons off the screen */
+.kiosk-row-about { font-size: .84em; color: var(--im-t2); line-height: 1.28; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; line-clamp: 8; overflow: hidden; }
+.kiosk-row-price { flex: none; font-size: 1.2em; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kiosk-row-with { display: flex; align-items: center; gap: .45em; margin-top: .2em; font-size: .84em; line-height: 1.28; }
+.kiosk-row-with .icon { flex: none; }
+.kiosk-chip { align-self: flex-start; display: inline-flex; align-items: center; gap: .4em; margin-top: .25em; padding: .15em .7em; border-radius: 999px; box-shadow: inset 0 0 0 1.5px var(--im-line-2); font-size: .78em; font-weight: 600; }
+.kiosk-visit { display: inline-flex; align-items: center; gap: .5em; font-weight: 600; color: var(--im-t1); }
+
+/* ---- your tickets: the email step ---- */
+.kiosk-field { display: flex; flex-direction: column; gap: .5em; }
+.kiosk-field > span { font-weight: 600; }
+.kiosk-input { width: 100%; min-height: max(76px, 3.6em); padding: 0 1em; border-radius: 1em; border: 2px solid var(--im-line-2); background: var(--im-sunk); color: #fff; font: inherit; font-size: 1.3em; text-transform: none; }
+.kiosk-input::placeholder { color: var(--im-t3); }
+.kiosk-input:focus { outline: none; border-color: #fff; }
+.kiosk-input[aria-invalid='true'] { border-color: var(--im-bad); }
+.kiosk-hint { color: var(--im-t2); font-size: .86em; }
+.kiosk-hint.bad { color: #fff; font-weight: 600; display: flex; align-items: center; gap: .5em; }
+.kiosk-hint.bad::before { content: ''; flex: none; width: .6em; height: .6em; border-radius: 50%; background: var(--im-bad); }
+.kiosk-or { display: flex; align-items: center; gap: 1em; color: var(--im-t3); font-size: .86em; text-transform: uppercase; letter-spacing: .14em; font-weight: 600; }
+.kiosk-or::before, .kiosk-or::after { content: ''; flex: 1; height: 1px; background: var(--im-line-2); }
+.kiosk-skip { display: flex; flex-direction: column; gap: .5em; }
+.kiosk-choices { display: flex; flex-direction: column; gap: 1.15em; }
+.kiosk-stack { display: flex; flex-direction: column; gap: .9em; min-width: 0; }
+
+/* ---- pay ---- */
+.kiosk-pay { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.15em; }
+.kiosk-sum { display: flex; flex-direction: column; gap: .5em; padding: 1.2em 1.4em; border-radius: 1.4em; background: var(--im-s1); box-shadow: inset 0 0 0 1.5px var(--im-line); }
+.kiosk-line { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; }
+.kiosk-line span:last-child { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kiosk-line.minor { color: var(--im-t2); font-size: .92em; }
+.kiosk-line.sum { margin-top: .35em; padding-top: .7em; border-top: 1px solid var(--im-line-2); font-size: 1.75em; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+.kiosk-sum-note { color: var(--im-t2); font-size: .84em; text-align: right; }
+.kiosk-hold { display: flex; align-items: center; gap: .6em; font-weight: 600; }
+.kiosk-hold b { font-variant-numeric: tabular-nums; }
+/* the last minute: the same words, now in the colour that means "look at this" */
+.kiosk-hold.soon { color: var(--im-warn); }
+.kiosk-card-step { display: flex; flex-direction: column; align-items: center; gap: 1em; padding: 1.4em; border-radius: 1.4em; box-shadow: inset 0 0 0 1.5px var(--im-line-2); text-align: center; }
+.kiosk-card-say { font-size: 1.45em; font-weight: 700; letter-spacing: -.02em; line-height: 1.12; text-wrap: balance; }
+.kiosk-practice-box { display: flex; flex-direction: column; align-items: stretch; gap: .7em; width: 100%; }
+.kiosk-practice-box p { color: var(--im-t2); font-size: .84em; }
+.kiosk-practice-box .kiosk-small { align-self: center; }
+
+/* the card and the reader: a card comes down to the reader, the reader answers, again and again */
+.kiosk-reader { position: relative; width: 11em; height: 7.4em; flex: none; }
+.kiosk-reader-box { position: absolute; left: 50%; bottom: 0; width: 6.4em; height: 3.9em; margin-left: -3.2em; border-radius: .7em; background: var(--im-s3); box-shadow: inset 0 0 0 2px var(--im-line-2); }
+.kiosk-reader-box::before { content: ''; position: absolute; left: 50%; top: .7em; width: 3.4em; height: 1.3em; margin-left: -1.7em; border-radius: .25em; background: var(--im-sunk); }
+.kiosk-reader-box::after { content: ''; position: absolute; left: 50%; bottom: .6em; width: .55em; height: .55em; margin-left: -.275em; border-radius: 50%; background: var(--im-t3); animation: kiosk-ready 2.6s ease-in-out infinite; }
+.kiosk-reader-card { position: absolute; left: 50%; top: 0; width: 4.6em; height: 2.9em; margin-left: -2.3em; border-radius: .4em; background: #fff; animation: kiosk-tap 2.6s cubic-bezier(.4, 0, .2, 1) infinite; }
+.kiosk-reader-card::before { content: ''; position: absolute; left: .5em; top: .9em; width: .9em; height: .7em; border-radius: .15em; background: #c9c9c9; }
+.kiosk-reader-waves { position: absolute; left: 50%; top: 2.2em; width: 2.4em; height: 2.4em; margin-left: -1.2em; border-radius: 50%; border: 2px solid #fff; opacity: 0; animation: kiosk-wave 2.6s ease-out infinite; }
+@keyframes kiosk-tap { 0%, 12% { transform: translateY(-.2em) rotate(-8deg); opacity: .0; } 22% { opacity: 1; } 48%, 70% { transform: translateY(1.7em) rotate(0); opacity: 1; } 92%, 100% { transform: translateY(-.2em) rotate(-8deg); opacity: 0; } }
+@keyframes kiosk-wave { 0%, 46% { transform: scale(.4); opacity: 0; } 52% { opacity: .8; } 78%, 100% { transform: scale(2.3); opacity: 0; } }
+@keyframes kiosk-ready { 0%, 48% { background: var(--im-t3); } 56%, 76% { background: #fff; } 90%, 100% { background: var(--im-t3); } }
+
+/* ---- done: the codes, large ---- */
+.kiosk-qr { display: flex; flex-direction: column; align-items: center; gap: .55em; padding: .8em .8em .9em; border-radius: 1.3em; background: var(--im-s1); box-shadow: inset 0 0 0 1.5px var(--im-line); text-align: center; }
+.kiosk-qr .qr { width: 100% !important; max-width: 100%; border-radius: .9em; padding: .6em; }
+.kiosk-qr-name { font-size: 1.12em; font-weight: 700; letter-spacing: -.02em; line-height: 1.12; }
+.kiosk-qr-about { font-size: .8em; color: var(--im-t2); line-height: 1.2; }
+.kiosk-qr-code { font-size: .72em; color: var(--im-t3); overflow-wrap: anywhere; }
+.kiosk-done-top { display: flex; flex-direction: column; gap: 1.15em; }
+.kiosk-tell { display: flex; align-items: center; gap: .8em; padding: .9em 1.2em; border-radius: 1.2em; background: var(--im-s1); box-shadow: inset 0 0 0 1.5px var(--im-line-2); }
+.kiosk-tell.loud { box-shadow: inset 0 0 0 2px #fff; }
+.kiosk-tell svg { flex: none; }
+.kiosk-tell-words { display: flex; flex-direction: column; gap: .1em; min-width: 0; }
+.kiosk-tell-words b { font-size: 1.2em; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; overflow-wrap: anywhere; }
+.kiosk-tell-words span { color: var(--im-t2); font-size: .86em; }
+.kiosk-keep { text-transform: none; }
+/* money keeps its capitals: "AED 65", not "aed 65". The words around it are written small already. */
+.kiosk-from, .kiosk-way-price, .kiosk-row-price, .kiosk-total b, .kiosk-line span:last-child, .kiosk-sum-note { text-transform: none; }
+
+/* ---- a question over everything ---- */
+.kiosk-over { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 1.5em; background: rgb(0 0 0 / .82); animation: fade .15s; }
+.kiosk-over-card { width: min(30em, 100%); display: flex; flex-direction: column; align-items: center; gap: 1.1em; padding: 2em 1.8em; border-radius: 1.8em; background: var(--im-s1); border: 1.5px solid var(--im-line-2); text-align: center; box-shadow: var(--im-shadow); }
+.kiosk-over-card h2 { font-size: 2em; letter-spacing: -.025em; }
+.kiosk-over-count { font-size: 4.4em; font-weight: 800; line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.kiosk-over-buttons { display: flex; flex-direction: column; gap: .7em; width: 100%; }
+
+/* ---- closed, not working, starting ---- */
+.kiosk-shut { flex: 1; display: grid; place-items: center; padding: 2em; text-align: center; }
+/* the only thing on the screen, and best read before walking up to it: larger than the steps' own words */
+.kiosk-shut-in { display: flex; flex-direction: column; align-items: center; gap: 2.2em; max-width: 34em; font-size: 1.2em; }
+.kiosk-shut .wordmark { font-size: 1.6em; }
+.kiosk-shut-say { display: flex; flex-direction: column; gap: .4em; }
+.kiosk-shut-say h1 { font-size: 2.3em; letter-spacing: -.03em; line-height: 1.06; text-wrap: balance; }
+.kiosk-shut-say p { font-size: 1.25em; color: var(--im-t2); }
+.kiosk-shut-rule { width: 3em; height: 1.5px; background: var(--im-line-2); }
+
+/* ---- staff: set-up, and the panel behind the corner. Staff screens keep the kit's own sizes. ---- */
+.kiosk-staff { position: fixed; inset: 0; z-index: 35; overflow-y: auto; background: var(--im-ink); display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 24px; font-size: 16px; -webkit-user-select: text; user-select: text; }
+/* in the middle when there is room, from the top when there is not, so the top of a tall panel can always be reached */
+.kiosk-staff > :first-child { margin-top: auto; }
+.kiosk-staff > :last-child { margin-bottom: auto; }
+.kiosk-staff > :has(+ .sheet-back) { margin-bottom: auto; }   /* the page behind the sign-in form stays where it was */
+.kiosk-staff .center { min-height: 0 !important; padding: 0; width: 100%; }
+.kiosk-staff-card { width: min(560px, 100%); display: flex; flex-direction: column; gap: 18px; padding: 28px; text-align: left; }
+.kiosk-staff-card h1 { font-size: 26px; }
+.kiosk-staff-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 15px; }
+.kiosk-staff-facts dt { color: var(--im-t3); }
+.kiosk-staff-facts dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.kiosk-setup { width: 100%; display: grid; place-items: center; }
+/* staff stand at the same large touch screen: their panels are drawn larger there, so their buttons are easy to press too */
+@media (min-width: 700px) and (min-height: 860px) { .kiosk-staff { zoom: 1.3; } }
+@media (min-width: 1000px) and (min-height: 1040px) { .kiosk-staff { zoom: 1.55; } }
+
+/* ---- a wide screen, like a desk monitor on its side: two columns where it helps, less height to spend ---- */
+@media (orientation: landscape) {
+  .kiosk-top { padding-top: .8em; }
+  /* one bar along the bottom where there is the width for it: languages and start again on the left, the total and the red button on the right */
+  .kiosk-bottom { gap: .6em 1.4em; padding: .7em 1.7em calc(.8em + env(safe-area-inset-bottom)); border-top: 1px solid var(--im-line); }
+  .kiosk-foot { flex: 0 1 auto; padding: 0; }
+  .kiosk-foot:has(.kiosk-total) { flex-basis: 100%; }   /* where there is not, two, also when the words on the red button are short */
+  .kiosk-util { flex: 0 1 auto; padding: 0; border-top: 0; margin-right: auto; gap: .7em; }
+  .kiosk-bottom .btn.kiosk-btn.kiosk-big { min-height: max(72px, 3.3em); }
+  /* it is as high before the first press on + as after it, or all above it would move under the finger: the words over the total have their place from the start, in two lines, and long ones on a button take two as well */
+  .kiosk-total { flex: none; width: 12.5em; }
+  .kiosk-total-label { text-wrap: balance; }
+  .kiosk-total b { white-space: nowrap; }
+  .kiosk-bottom .btn.kiosk-btn { white-space: normal; text-wrap: balance; }
+  .kiosk-col { max-width: 76em; }
+  .kiosk-col-narrow { max-width: 46em; }
+  .kiosk-next { min-height: max(104px, 5em); }
+  .kiosk-pay { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .kiosk-pay .kiosk-head { grid-column: 1 / -1; }
+  /* the last screen: the heading and what to do with the codes side by side, so the codes get the height */
+  .kiosk-done-top { flex-direction: row; align-items: center; gap: 2.4em; }
+  .kiosk-done-top .kiosk-head { flex: none; }
+  .kiosk-done-top .kiosk-tell { flex: 1; min-width: 0; }
+  .kiosk-choices { flex-direction: row; align-items: flex-start; }
+  .kiosk-choices > * { flex: 1; min-width: 0; }
+  .kiosk-or { flex: none !important; flex-direction: column; align-self: stretch; }
+  .kiosk-or::before, .kiosk-or::after { width: 1px; height: auto; flex: 1; }
+}
+/* a short screen (a tablet, a wide monitor): the email step starts at the top, clear of the on-screen keyboard */
+@media (max-height: 1300px) {
+  .kiosk-col-top { margin-top: 0; }
+  /* and the card step is drawn a little smaller, so paying never needs the screen to move */
+  .kiosk-card-step { gap: .75em; padding: 1.1em 1.2em; }
+  .kiosk-reader { font-size: .86em; }
+  .kiosk-card-step .btn.kiosk-btn.kiosk-big { min-height: max(80px, 3.5em); }
+  .kiosk-sum { padding: 1em 1.3em; }
+}
+/* a wide screen that is low, like the window of a laptop: every part gives a little, so that the question on the last screen has its room under the codes */
+@media (orientation: landscape) and (max-height: 760px) {
+  .kiosk-top { padding-top: .5em; padding-bottom: .3em; }
+  .kiosk-body { padding-top: .3em; padding-bottom: .3em; }
+  .kiosk-col { gap: .8em; }
+  .kiosk-bottom { padding-top: .5em; padding-bottom: calc(.5em + env(safe-area-inset-bottom)); }
+  .kiosk-done-top .kiosk-tell { padding-top: .5em; padding-bottom: .5em; }
+}
+/* and from the shape of a tablet on it is one row, always. The red button gives way first: with the total it needs 29.2em, its longest words in two lines */
+@media (orientation: landscape) and (min-width: 1000px) and (min-aspect-ratio: 4/3) {
+  .kiosk-bottom { flex-wrap: nowrap; }
+  .kiosk-bottom .kiosk-foot { flex-basis: auto; }
+  .kiosk-foot + .kiosk-util { flex-shrink: 0; max-width: calc(100% - 29.2em); }
+}
+@media (orientation: landscape) and (max-width: 1300px), (orientation: landscape) and (max-aspect-ratio: 5/3) {
+  .kiosk-bottom { column-gap: 1em; }
+  .kiosk-util .btn.kiosk-btn, .kiosk-util .kiosk-lang button { padding: 0 .8em; }
+  .kiosk-foot { gap: 1em; }
+  .kiosk-foot .btn.kiosk-btn.kiosk-big { padding: 0 1.2em; }
+}
+/* a narrow screen: a tablet held upright, or smaller */
+@media (max-width: 900px) {
+  .kiosk-top, .kiosk-body, .kiosk-foot, .kiosk-util { padding-left: 1.2em; padding-right: 1.2em; }
+  .kiosk-welcome-top, .kiosk-welcome-words { padding-left: 1.4em; padding-right: 1.4em; }
+  .kiosk-util .btn.kiosk-btn { padding: 0 1.1em; }
+  .kiosk-lang button { padding: 0 1.1em; }
+}
+/* a tablet on its side, or a screen hardly wider than it is high: the longer words would push the bar onto two lines, and the codes above it lose that height */
+@media (orientation: landscape) and (max-width: 1100px), (orientation: landscape) and (max-aspect-ratio: 7/5) { .kiosk-foot .kiosk-foot-note { max-width: 12em; text-wrap: balance; } }
+@media (orientation: landscape) and (max-width: 900px) {
+  .kiosk-bottom { padding-left: 1.2em; padding-right: 1.2em; }
+  .kiosk-foot, .kiosk-util { padding-left: 0; padding-right: 0; }
+}
+@media (max-width: 560px) {
+  .kiosk-steps > span:first-child { display: none; }
+  .kiosk-row { flex-wrap: wrap; }
+  .kiosk-util { flex-wrap: wrap; justify-content: center; }
+}

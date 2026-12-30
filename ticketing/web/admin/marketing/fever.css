@@ -1,0 +1,47 @@
+/* the fever page and the page that loads its files. Everything here starts with "mk-fever-" */
+
+/* how new the figures are, and the one button that makes them newer */
+.mk-fever-stand { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; }
+.mk-fever-stand h2 { font-size: 22px; line-height: 1.25; }
+.mk-fever-stand .muted { font-size: 15px; overflow-wrap: anywhere; }
+.mk-fever-ask { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.mk-fever-ask > .field { flex: 0 1 340px; }
+.mk-fever-ask > .note, .mk-fever-ask > p { flex: 1 1 100%; }
+/* the button stays beside the field when something stands below it */
+@media (min-width: 560px) { .mk-fever-ask > .field:has(> .error) + .btn { margin-bottom: 26px; } }
+.mk-fever-line { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+
+/* a list of things with something to press beside each. On a phone the buttons go below the words */
+.mk-fever-list { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 0 20px; min-width: 0; }
+.mk-fever-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; flex-wrap: wrap; padding: 14px 0; }
+.mk-fever-list > :not(:first-child) { border-top: 1px solid var(--im-line); }
+.mk-fever-event > .mk-fever-row + .mk-fever-row { padding: 0 0 12px 18px; }
+.mk-fever-what { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.mk-fever-what small { color: var(--im-t3); font-size: 13px; }
+.mk-fever-what small.mk-fever-wrong, .mk-fever-wrong { color: var(--im-bad); font-size: 13px; }
+.mk-fever-ways { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.mk-fever-ways > .mk-fever-wrong { flex-basis: 100%; }
+.mk-fever-ways .admin-ops-chip { min-width: 44px; justify-content: center; }
+.mk-fever-row > .input, .mk-fever-ways > .input { flex: 0 1 300px; width: 300px; min-width: 0; }
+.mk-fever-ways > .mk-fever-number { width: 76px; flex: none; }
+@media (max-width: 700px) {
+  .mk-fever-list { padding: 0 14px; }
+  .mk-fever-row > .input, .mk-fever-ways:has(> select.input), .mk-fever-ways > select.input { flex: 1 1 100%; width: 100%; }
+}
+/* a long name in the title of a dialog wraps, and leaves the button beside it its size */
+.mk-fever-title { overflow-wrap: anywhere; }
+.sheet > header:has(.mk-fever-title) > .btn { flex: none; }
+
+/* which column holds what */
+.mk-fever-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; align-items: start; }
+.mk-fever-fields .hint { overflow-wrap: anywhere; }
+.mk-fever-card > h3 { font-size: 16px; }
+.mk-fever-more > summary { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; font-weight: 600; font-size: 14px; color: var(--im-t2); }
+.mk-fever-more > summary::-webkit-details-marker { display: none; }
+.mk-fever-more > summary > svg { flex: none; color: var(--im-t3); transition: transform .15s; }
+.mk-fever-more[open] > summary > svg { transform: rotate(180deg); }
+.mk-fever-more[open] > .mk-fever-fields { padding-top: 10px; }
+
+.mk-fever-reasons { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: var(--im-t2); overflow-wrap: anywhere; }
+.mk-fever-pick:focus-within { outline: 2px solid #fff; outline-offset: 2px; }
+.mk-fever-pick[aria-busy] { opacity: .7; pointer-events: none; }

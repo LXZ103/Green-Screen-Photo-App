@@ -3,7 +3,7 @@
 // The UI subscribes with useSyncExternalStore and only ever sees small thumbnails.
 import { planSheet, qrMatrix } from '@core/index'
 import type {
-  BackgroundScene, BoothAPI, Exhibit, FrameOverlay, PhotoPackage, PrintErrorCode, PrintJobEvent, PrintLayout, Sale, Session, SessionPatch, StaffSettings, VenueSettings
+  BackgroundScene, BoothAPI, Exhibit, FrameOverlay, PhotoPackage, PrintErrorCode, PrintJobEvent, PrintLayout, Sale, Session, SessionPatch, StaffSettings, TicketLink, VenueSettings
 } from '../../shared/types'
 import { cleanError } from '../../shared/friendly'
 import { getEngine, type Engine } from './engineClient'
@@ -53,6 +53,8 @@ export interface Item {
   guestUrl?: string
   emailed?: boolean
   sale?: Sale
+  /** imagination station: the prepaid package from a ticket order that this photo used */
+  prepaid?: TicketLink
   practice?: boolean
   /** staff pressed print while it was still being made */
   printNext?: boolean
@@ -190,7 +192,7 @@ export class Pipeline {
       copies: m?.copies ?? cfg.staff.copies, printed: s.printed, pdfs: s.pdfs ?? 0, busy: null,
       // the booth was closed (or lost power) before this one was finished; the original is there, so it can still be made
       failed: s.composite ? null : { stage: 'process', msg: 'the booth closed before this picture was finished. the original is safe.' },
-      compositePath: s.composite, photoPath: s.photo, sale: s.sale, shareId: s.shareId, guestUrl: s.guestUrl, emailed: !!s.emailed
+      compositePath: s.composite, photoPath: s.photo, sale: s.sale, prepaid: s.prepaid, shareId: s.shareId, guestUrl: s.guestUrl, emailed: !!s.emailed
     }
   }
   private asked = new Set<string>()
@@ -240,7 +242,7 @@ export class Pipeline {
     const item: Item = {
       key, src: key, createdAt: Date.now(), label: again?.label ?? '', shots: frames.map(() => ({})), best: 0,
       ...(opts.practice ? { practice: true } : { ticket: again?.ticket ?? this.takeTicket(), variant: again?.variant, variantOf: again?.variantOf }),
-      sceneId, frameId, copies: again?.copies ?? cfg.staff.copies, sale: again?.sale, printed: 0, pdfs: 0, busy: 'processing', failed: null
+      sceneId, frameId, copies: again?.copies ?? cfg.staff.copies, sale: again?.sale, prepaid: again?.prepaid, printed: 0, pdfs: 0, busy: 'processing', failed: null
     }
     if (again) this.redo = null
     this.live.set(key, frames)
@@ -272,7 +274,7 @@ export class Pipeline {
           void booth().session.update(sid, { removed: true, ticket: this.redo.ticket }).catch(() => undefined)
         }
         const it = this.get(key)
-        this.sync(key, { ...(it?.practice ? { test: true } : {}), ...(it?.sale ? { sale: it.sale } : {}) })
+        this.sync(key, { ...(it?.practice ? { test: true } : {}), ...(it?.sale ? { sale: it.sale } : {}), ...(it?.prepaid ? { prepaid: it.prepaid } : {}) })
       }
       await Promise.all(ing)   // keyed (and ai-cut if needed) before the sheet is built
       this.patch(key, { status: undefined })
@@ -465,7 +467,7 @@ export class Pipeline {
     const root = it.variantOf ?? it.sessionId, k2 = `t${Date.now().toString(36)}${(++this.seq).toString(36)}`
     const item: Item = {
       ...it, key: k2, sessionId: undefined, variantOf: root, variant: it.practice ? undefined : nextVariant(this.items, root), createdAt: Date.now(), sceneId, copies: this.cfg!.staff.copies, printed: 0, pdfs: 0,
-      busy: 'processing', status: undefined, print: undefined, failed: null, thumb: undefined, compositePath: undefined, photoPath: undefined, sale: undefined, shareId: undefined, guestUrl: undefined, emailed: false, readyMs: undefined
+      busy: 'processing', status: undefined, print: undefined, failed: null, thumb: undefined, compositePath: undefined, photoPath: undefined, sale: undefined, prepaid: undefined, shareId: undefined, guestUrl: undefined, emailed: false, readyMs: undefined
     }
     this.setItems([item, ...this.items])
     void this.makeAnother(it, item)
@@ -493,6 +495,16 @@ export class Pipeline {
     this.patch(key, { sale, ...(p && p.prints > 0 ? { copies: Math.min(10, p.prints) } : {}) })
     this.sync(key, { sale: sale ?? null })
     this.onAnnounce(p ? `${this.label(it)}: ${p.name}` : `${this.label(it)}: sale removed`)
+  }
+  /**
+   * imagination station: a prepaid package from a ticket order was used for this photo (null: it was taken back). Call it only
+   * after tickets has said yes: this is what makes the photo count as prepaid. Like a sale, it sets the copies to what is in the package.
+   */
+  prepay(key: string, link: TicketLink | null) {
+    const it = this.get(key); if (!it) return
+    this.patch(key, { prepaid: link ?? undefined, ...(link && link.prints > 0 ? { copies: Math.min(10, link.prints) } : {}) })
+    this.sync(key, { prepaid: link })
+    this.onAnnounce(link ? `${this.label(it)} is prepaid: ${link.label}` : `${this.label(it)}: the prepaid package was given back`)
   }
 
   // ─── printing: the queue in the main process reports every step ───

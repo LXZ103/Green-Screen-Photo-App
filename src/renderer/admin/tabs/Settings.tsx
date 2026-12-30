@@ -1,11 +1,13 @@
-// Settings: how the booth runs, what it is called, what the counter sells, how long photos stay, the admin pin, and copying a
-// setup to another booth. The page keeps only the person's own changes and sends just those, on top of whatever the booth has by then.
+// Settings: how the booth runs, what it is called, imagination station (the home screen and tickets), what the counter sells, how long
+// photos stay, the admin pin, and copying a setup to another booth. The page keeps only the person's own changes and sends just those,
+// on top of whatever the booth has by then.
 import React, { useEffect, useState } from 'react'
 import { Confirm, Field, Group, NumBox, SaveBar, sayError, Seg, Toggle, useSettings, useToast, useUnsaved } from '../ui'
 import {
   applyEdits, applyImport, captureKeyLabel, checkDraft, count, CURRENCIES, deletesSooner, draftOk, draftView, editDraft, EXPORT_LEFT_OUT, exportSettingsJson, MAX_PACKAGES, normalizeTicketPrefix,
-  pinProblem, settingName, validateSettingsImport, type AdminSettings, type ImportResult, type PackageDraft, type SettingsEdits
+  pinProblem, savedKeyLine, settingName, ticketsTest, validateSettingsImport, type AdminSettings, type ImportResult, type PackageDraft, type SettingsEdits
 } from '../helpers'
+import { pingSentence } from '../../../shared/tickets'
 import { download } from '../imgutil'
 import { money } from '../../staff/staffLogic'
 import { cleanError } from '../../../shared/friendly'
@@ -24,6 +26,8 @@ export default function Settings() {
   const [pinMsg, setPinMsg] = useState<{ ok: boolean; t: string }>()
   const [imp, setImp] = useState<{ name: string; result: ImportResult } | null>(null)
   const [ask, setAsk] = useState<{ title: string; body: React.ReactNode; yes: string; run(): void } | null>(null)
+  /** "test the connection": what tickets answered */
+  const [conn, setConn] = useState<{ ok: boolean; t: string } | 'asking'>()
   const dirty = Object.keys(edits).length > 0
   useUnsaved(dirty)
 
@@ -43,11 +47,23 @@ export default function Settings() {
   if (!saved) return <div className="ad-page"><p className="ad-muted" role="status">{st.error ?? 'reading the settings…'}</p></div>
   const d = draftView(saved, edits), errors = checkDraft(d, edits), ok = draftOk(errors)
   const up = (change: SettingsEdits) => setEdits(cur => editDraft(saved, cur, change))
+  /** a change to the address or the key: what the last test said is no longer about what is on the page */
+  const upTickets = (change: SettingsEdits) => { setConn(undefined); up(change) }
+  const hasKey = !!saved.tickets?.deviceToken?.trim()
+  const testTickets = async () => {
+    const t = ticketsTest(saved, d)
+    if (t.problem) { setConn({ ok: false, t: t.problem }); return }
+    setConn('asking')
+    try {
+      const said = await window.booth.tickets.ping(t.draft)
+      setConn({ ok: true, t: pingSentence(said) + ('ticketsUrl' in edits || 'ticketsKey' in edits ? ' press “save changes” to keep it.' : '') })
+    } catch (e) { setConn({ ok: false, t: cleanError(e) }) }
+  }
   const err = (k: keyof typeof errors) => (tried || k === 'captureKey' ? (errors[k] as string | undefined) : undefined)
 
   const doSave = async () => {
     setSaving(true)
-    try { await st.save(fresh => applyEdits(fresh, edits)); setEdits({}); setTried(false); toast('saved') }
+    try { await st.save(fresh => applyEdits(fresh, edits)); setEdits({}); setTried(false); setConn(undefined); toast('saved') }
     catch (e) { toast(`not saved. ${cleanError(e)}`, true) } finally { setSaving(false) }
   }
   const save = () => {
@@ -78,7 +94,7 @@ export default function Settings() {
       const [exhibits, scenes, layouts] = await Promise.all([window.booth.library.exhibits(), window.booth.library.scenes(), window.booth.library.layouts()])
       const logo = typeof raw?.brand?.logoFile === 'string' ? raw.brand.logoFile : ''
       const hasLogo = logo ? await window.booth.library.imageUrl(logo).then(u => !!u, () => false) : false
-      setImp({ name: f.name, result: validateSettingsImport(raw, { exhibits: exhibits.map(e => e.id), scenes: scenes.map(s => s.id), layouts: layouts.map(l => l.id), files: hasLogo ? [logo] : [], share: saved.share ?? null }) })
+      setImp({ name: f.name, result: validateSettingsImport(raw, { exhibits: exhibits.map(e => e.id), scenes: scenes.map(s => s.id), layouts: layouts.map(l => l.id), files: hasLogo ? [logo] : [], share: saved.share ?? null, tickets: saved.tickets ?? null }) })
     } catch { setImp({ name: f.name, result: { ok: false, errors: ['this file could not be read as booth settings. choose a file that was saved with “save a copy of the settings”.'], skipped: [] } }) }
   }
   const useImport = async () => {
@@ -116,6 +132,30 @@ export default function Settings() {
           <Seg label="how the booth runs" value={d.mode} options={['staff', 'kiosk'] as const} names={{ staff: 'with staff', kiosk: 'self-serve' }} onChange={mode => up({ mode })} />
           <p className="ad-note">{d.mode === 'staff' ? 'an attendant takes the photo of each group, picks the scene and prints.' : 'guests walk up and do it themselves on a touch screen.'}</p>
           <Toggle checked={d.autoSize} onChange={v => up({ autoSize: v })} label="keep guests a similar size on every photo" hint="wherever a group stood, they fill the scene the way it was set up. switch off to print people exactly as the camera saw them." />
+        </section>
+
+        <section className="ad-card" id="ad-suite" aria-label="imagination station">
+          <header><h3>imagination station</h3><p>the photo booth and tickets on one computer. if this booth has nothing to do with tickets, leave the two tickets boxes empty and start on the photo booth: it then works as it always has.</p></header>
+          <Group label="start on">
+            <Seg label="start on" value={d.startOn} options={['home', 'booth'] as const} names={{ home: 'home screen', booth: 'photo booth' }} onChange={startOn => up({ startOn })} />
+          </Group>
+          <p className="ad-note">
+            {d.startOn === 'home' ? 'the app opens on a home screen with two choices: photo booth and tickets.' : 'the app opens straight on the photo booth, as it always has. the tickets window cannot be opened on this computer then.'}
+            {d.startOn === 'home' && d.mode === 'kiosk' ? ' this booth is self-serve, so it still opens straight on the photo booth: guests never see the home screen. staff reach it from admin.' : ''}
+          </p>
+          <Field label="tickets address" hint="the web address of your tickets site, for example https://tickets.example.com." error={err('ticketsUrl')}>
+            <input type="text" inputMode="url" autoComplete="off" autoCapitalize="off" spellCheck={false} value={d.ticketsUrl} maxLength={300} placeholder="https://" aria-invalid={!!err('ticketsUrl')} onChange={e => upTickets({ ticketsUrl: e.target.value })} />
+          </Field>
+          <Field label="this booth’s key" hint={savedKeyLine(saved, d.ticketsKeyOff, d.ticketsUrl)} error={err('ticketsKey')}>
+            <input type="password" autoComplete="off" spellCheck={false} value={d.ticketsKey} maxLength={400} placeholder={hasKey ? 'type a new key to replace the saved one' : 'paste the key here'} aria-invalid={!!err('ticketsKey')}
+              onChange={e => upTickets({ ticketsKey: e.target.value, ...(e.target.value ? { ticketsKeyOff: false } : {}) })} />
+          </Field>
+          <div className="ad-row">
+            <button type="button" className="ad-btn ghost" disabled={conn === 'asking'} onClick={() => void testTickets()}>{conn === 'asking' ? 'asking tickets…' : 'test the connection'}</button>
+            {hasKey && !d.ticketsKey && <button type="button" className="ad-link" onClick={() => upTickets({ ticketsKeyOff: !d.ticketsKeyOff })}>{d.ticketsKeyOff ? 'keep the saved key' : 'remove the saved key'}</button>}
+          </div>
+          {conn && conn !== 'asking' && <p className={conn.ok ? 'ad-ok' : 'ad-bad'} role="status">{conn.t}</p>}
+          <p className="ad-note">with an address and a key saved, the staff screen gets a “ticket” button: look an order up, use a prepaid photo package, and send the photo to the email on the order.</p>
         </section>
 
         <section className="ad-card" aria-label="with staff">
@@ -202,7 +242,7 @@ export default function Settings() {
         </section>
       </div>
 
-      <SaveBar show={dirty} saving={saving} onSave={save} onUndo={() => { setEdits({}); setTried(false); setPicking(false) }} problem={tried && !ok ? 'fix what is marked, then save' : undefined} />
+      <SaveBar show={dirty} saving={saving} onSave={save} onUndo={() => { setEdits({}); setTried(false); setPicking(false); setConn(undefined) }} problem={tried && !ok ? 'fix what is marked, then save' : undefined} />
       {ask && <Confirm title={ask.title} body={ask.body} yes={ask.yes} onNo={() => setAsk(null)} onYes={() => { const run = ask.run; setAsk(null); run() }} />}
       {toastNode}
     </div>

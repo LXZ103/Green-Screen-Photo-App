@@ -1,0 +1,63 @@
+/* selling at the box office. Landscape: what is being sold on the left, the sale and the one red button on the right.
+   Portrait: one column, with the total and the red button held at the bottom of the screen. */
+.staff-sell-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
+.staff-sell-main { gap: 16px; min-width: 0; }
+.staff-sell-side { position: sticky; top: 93px; display: flex; flex-direction: column; gap: 12px; max-height: calc(100dvh - 109px); }
+.staff-sell-summary { min-height: 0; overflow-y: auto; }
+.staff-sell-paybar { display: flex; flex-direction: column; gap: 10px; padding: 16px 20px 20px; border-radius: var(--im-r3); background: var(--im-s1); border: 1px solid var(--im-line); }
+/* in landscape the whole list of sums is in sight beside the tickets, so the one-line copy of it is only for portrait */
+.staff-sell-paysums { display: none; }
+.staff-sell-payrow { display: contents; }
+.staff-sell-paytotal { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.staff-sell-paytotal strong { font-size: 34px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; transition: opacity .12s; }
+.staff-sell-blocker { text-align: center; margin-top: 8px; }
+.staff-sell-rows { display: flex; flex-direction: column; }
+.staff-sell-row { display: flex; align-items: center; gap: 16px; min-height: 72px; padding: 8px 0; border-top: 1px solid var(--im-line); }
+.staff-sell-row:first-child { border-top: 0; }
+.staff-sell-price { font-size: 17px; white-space: nowrap; }
+.staff-sell-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+
+@media (max-width: 980px) {
+  .staff-sell-grid { grid-template-columns: minmax(0, 1fr); }
+  .staff-sell-side { display: contents; }
+  .staff-sell-summary { overflow: visible; }
+  .staff-sell-paybar { position: sticky; bottom: 0; z-index: 5; gap: 8px; margin: 0 -16px -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--im-line-2); border-radius: 0; background: var(--im-ink); }
+  .staff-sell-paysums { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+  .staff-sell-payrow { display: flex; align-items: center; gap: 20px; }
+  .staff-sell-paytotal { flex-direction: column; align-items: flex-start; gap: 0; }
+  .staff-sell-paybtn { flex: 1; min-width: 0; }
+}
+@media (max-width: 620px) { .staff-sell-two { grid-template-columns: 1fr; } }
+
+/* taking the money */
+.staff-sell-pay { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; }
+@media (max-width: 980px) { .staff-sell-pay { grid-template-columns: minmax(0, 1fr); } }
+.staff-sell-due { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-top: 12px; border-top: 1px solid var(--im-line-2); transition: opacity .12s; }
+.staff-sell-due strong { font-size: 40px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+.staff-sell-voucher { display: flex; align-items: center; gap: 12px; }
+.staff-sell-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.staff-sell-tiles.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 980px) and (min-width: 700px) { .staff-sell-tiles.n4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.staff-sell-tile { flex-direction: row; align-items: center; gap: 10px; min-height: 64px; }
+.staff-sell-cash { display: flex; flex-wrap: wrap; gap: 8px; }
+.staff-sell-cash .staff-bo-chip { flex: 1 1 96px; align-items: center; }
+.staff-sell-change { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 64px; padding: 14px 18px; border-radius: var(--im-r2); background: var(--im-sunk); border: 1.5px solid transparent; }
+.staff-sell-change strong { font-size: 30px; font-weight: 700; line-height: 1.1; }
+.staff-sell-change.on { border-color: var(--im-ok); }
+.staff-sell-change.big { padding: 18px 24px; }
+.staff-sell-change.big span { font-size: 18px; font-weight: 600; }
+.staff-sell-change.big strong { font-size: 44px; }
+.staff-sell-finish { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+
+/* sold */
+.staff-sell-done { display: flex; flex-direction: column; gap: 16px; max-width: 1040px; }
+.staff-sell-done-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.staff-sell-done-head h2 { font-size: 26px; }
+.staff-sell-done-mark { flex: none; display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; border: 2px solid var(--im-ok); }
+.staff-sell-done-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.staff-sell-tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 12px; }
+.staff-sell-ticket { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; text-align: center; }
+.staff-sell-photo { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.staff-sell-photo > .stack { flex: 1; min-width: 240px; }
+.staff-sell-photo h3 { font-size: 22px; }
+.staff-sell-gift-code { font-size: clamp(22px, 4vw, 34px); font-weight: 700; letter-spacing: .06em; }

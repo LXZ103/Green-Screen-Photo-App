@@ -224,6 +224,7 @@ describe('what the booth says about itself (same words as the booth check)', () 
     expect(spaceLine(1.26)).toEqual({ light: 'bad', text: '1.3 gb free. delete old photos or files before you start.' })
     expect(spaceLine(7.5).light).toBe('warn'); expect(spaceLine(212.4, 2)).toEqual({ light: 'ok', text: '212 gb free. 2 photos are waiting to go online.' })
     expect(screenLine(true).light).toBe('ok'); expect(screenLine(false, 2).text).toMatch(/second screen is connected/); expect(screenLine(false, 1).text).toMatch(/^optional/)
+    expect(screenLine(true, 2).text).toMatch(/guests see themselves/); expect(screenLine(true, 1)).toEqual({ light: 'ok', text: 'open in its own window on this screen. plug in a second screen and guests can see themselves.' })
     expect(verdictLine(['ok', 'off'])).toBe('everything looks good'); expect(verdictLine(['bad', 'warn'])).toBe('1 thing needs a hand first'); expect(verdictLine(['warn', 'warn'])).toMatch(/2 things to look at/)
   })
 })
@@ -272,7 +273,7 @@ describe('scenes', () => {
     expect(cleanLook(undefined, usual)).toBeUndefined()
   })
   it('hides test photos and ones taken off the list', () => {
-    expect(realSessions([{ id: 'a', test: true }, { id: 'b' }, { id: 'c', removed: true }] as never).map(s => s.id)).toEqual(['b'])
+    expect(realSessions([{ id: 'a', test: true, printed: 1 }, { id: 'b', printed: 1 }, { id: 'c', removed: true, printed: 1 }] as never).map(s => s.id)).toEqual(['b'])
   })
 })
 

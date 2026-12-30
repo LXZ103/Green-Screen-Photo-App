@@ -1,4 +1,5 @@
 // ─── Shared contracts. Every module codes against THIS file. Change only with the integrator. ───
+import type { TicketLookup, TicketRedemption, TicketsPing, TicketUnredeemed } from './tickets'
 
 export type ImageData64 = string // data URL (image/jpeg|png) – used across IPC for simplicity
 
@@ -168,13 +169,19 @@ export interface Session {
   variant?: number
   /** taken off today's list (retaken); files stay until the retention period ends */
   removed?: boolean
+  /** its pictures were deleted because the venue keeps them no longer; it goes on counting */
+  purgedAt?: number
   /** what the guest bought, when the venue sells packages */
   sale?: Sale
+  /** paid for with a ticket order (imagination station): the prepaid package that was used for this photo */
+  prepaid?: TicketLink
   /** guest link, kept so a reprint or a restart uses the same one */
   shareId?: string
   guestUrl?: string
 }
 export interface Sale { packageId?: string; name: string; price: number; at: number }
+/** The prepaid photo package a photo was paid with. Order number and ids only: the buyer's name and email stay on the ticketing server. */
+export interface TicketLink { order: string; entitlementId: string; redemptionId: string; label: string; prints: number; digital: boolean; at: number }
 /** Something the counter sells, e.g. '2 prints + digital' for 20. */
 export interface PhotoPackage { id: string; name: string; price: number; prints: number; digital?: boolean }
 
@@ -220,6 +227,16 @@ export interface VenueSettings {
   showResult?: boolean
   /** Flip the guest screen like a mirror. Default off, so words in the artwork stay readable. */
   mirrorDisplay?: boolean
+  /** imagination station: what this computer shows when the app starts. */
+  suite?: SuiteSettings
+  /** imagination station: the ticketing server this booth works with. Both empty = no ticketing, and the booth is exactly as before. */
+  tickets?: TicketsSettings
+}
+/** 'home' = the imagination station home screen (photo booth and tickets). 'booth' = straight to the photo booth, as before. */
+export interface SuiteSettings { startOn: 'home' | 'booth' }
+export interface TicketsSettings {
+  url: string          // e.g. https://tickets.example.com (https, or http://localhost while trying it out)
+  deviceToken: string  // this booth's key, issued by the ticketing server. Never shown in full again, never exported.
 }
 export interface PaperCount { capacity: number; left: number; warnAt: number }
 export const DEFAULT_PAPER: PaperCount = { capacity: 400, left: 400, warnAt: 25 }
@@ -244,7 +261,9 @@ export const DEFAULT_SETTINGS: VenueSettings = {
   maxPrintsPerSession: 2, adminPin: '1234', defaultLayoutId: 'classic-4x6', key: DEFAULT_KEY,
   brand: { accent: '#B80021' },
   mode: 'staff',
-  staff: { autoPrint: false, copies: 1, ticketPrefix: 'A', captureKey: ' ', countdownSec: 3 }
+  staff: { autoPrint: false, copies: 1, ticketPrefix: 'A', captureKey: ' ', countdownSec: 3 },
+  suite: { startOn: 'home' },
+  tickets: { url: '', deviceToken: '' }
 }
 
 // ─── Driver interfaces (main process) ───
@@ -336,7 +355,7 @@ export interface BoothAPI {
   }
   settings: { get(): Promise<VenueSettings>; set(s: Partial<VenueSettings>): Promise<VenueSettings> }
   stats: {
-    summary(): Promise<{ sessions: number; prints: number; byScene: Record<string, number>; byDay: Record<string, number> }>
+    summary(): Promise<StatsSummary>
     /** everything about one day ('2026-12-22'; default today) */
     day(day?: string): Promise<DayReport>
     /** save that day's list as a spreadsheet file. null = cancelled */
@@ -362,10 +381,25 @@ export interface BoothAPI {
     /** open the booth when the computer starts. Without an argument it only reports the current setting. */
     autoStart(on?: boolean): Promise<boolean>
   }
+  /** imagination station: the ticketing server named in admin, settings. Whatever goes wrong arrives as plain words. */
+  tickets: {
+    /** open the ticketing window on its staff page, or bring it to the front */
+    open(): Promise<void>
+    /** is the address right, and does the server know this booth? `draft` tries an address or key that is typed but not saved yet */
+    ping(draft?: Partial<TicketsSettings>): Promise<TicketsPing>
+    /** find an order by ticket code, order number or photo pass code; a scanned link works too */
+    lookup(code: string): Promise<TicketLookup>
+    /** use one photo of a prepaid package. `reference` is what the booth calls the photo (its number, 'A012') */
+    redeem(entitlementId: string, reference?: string): Promise<TicketRedemption>
+    /** take that back */
+    unredeem(redemptionId: string): Promise<TicketUnredeemed>
+  }
 }
-export type SessionPatch = Partial<Pick<Session, 'sceneId' | 'frameId' | 'emailed' | 'test' | 'ticket' | 'label' | 'removed' | 'variant'>> & { sale?: Sale | null }
+export type SessionPatch = Partial<Pick<Session, 'sceneId' | 'frameId' | 'emailed' | 'test' | 'ticket' | 'label' | 'removed' | 'variant'>> & { sale?: Sale | null; prepaid?: TicketLink | null }
 export type SystemFolder = 'data' | 'prints' | 'exhibits' | 'photos' | 'logs' | 'hot'
 export interface SystemInfo { version: string; platform: string; screens: number; displayOpen: boolean; freeGb?: number; dataDir: string; hotFolder: string }
+/** Everything so far, counted like a day. `prints`: on paper; `pdfs`: only saved as a file. */
+export interface StatsSummary { sessions: number; prints: number; pdfs: number; byScene: Record<string, number>; byDay: Record<string, number> }
 export interface DayReport {
   day: string
   groups: number

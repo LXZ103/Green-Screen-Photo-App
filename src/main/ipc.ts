@@ -1,4 +1,4 @@
-import type { BoothAPI, BackgroundScene, Exhibit, FrameOverlay, ImageData64, PrintLayout, PrintRequest, SessionPatch, SystemFolder, VenueSettings } from '@shared/types'
+import type { BoothAPI, BackgroundScene, Exhibit, FrameOverlay, ImageData64, PrintLayout, PrintRequest, SessionPatch, SystemFolder, TicketsSettings, VenueSettings } from '@shared/types'
 import { cameraMessage } from '@shared/friendly'
 import { CH } from './channels'
 import { CameraError } from './camera/exec'
@@ -85,7 +85,13 @@ export function buildHandlers(sv: Services): Record<string, Handler> {
     [CH.systemOpenFolder]: (which: SystemFolder) => sv.tools.openFolder(which),
     [CH.systemPickFolder]: (title?: string) => sv.tools.pickFolder(title),
     [CH.systemSavePicture]: (name: string, d: ImageData64) => sv.tools.savePicture(name, d),
-    [CH.systemAutoStart]: (on?: boolean) => sv.tools.autoStart(on)
+    [CH.systemAutoStart]: (on?: boolean) => sv.tools.autoStart(on),
+    // imagination station. whatever goes wrong is thrown as plain words (see @shared/tickets), so the screen can show it as it is
+    [CH.ticketsOpen]: () => sv.tools.openTickets(),
+    [CH.ticketsPing]: (draft?: Partial<TicketsSettings>) => sv.tickets.ping(draft && typeof draft === 'object' ? draft : undefined),
+    [CH.ticketsLookup]: (code: string) => sv.tickets.lookup(code),
+    [CH.ticketsRedeem]: (entitlementId: string, reference?: string) => sv.tickets.redeem(entitlementId, reference),
+    [CH.ticketsUnredeem]: (redemptionId: string) => sv.tickets.unredeem(redemptionId)
   }
 }
 

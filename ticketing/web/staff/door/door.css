@@ -1,0 +1,213 @@
+/* The door: the screen staff hold at the entrance. It fills the screen and the page never scrolls.
+   The band around everything is the answer: green lets in, amber asks, pink refuses. It is always there
+   (in the colour of the page when nothing is being said), so nothing moves when it lights up.
+   Status colours are this band, dots and icons only: there are no filled coloured panels, and no red button. */
+
+html.staff-door-open, html.staff-door-open body { overflow: hidden; overscroll-behavior: none; }
+
+.staff-door { --door-edge: 16px; --door-round: 26px; --door-tone: var(--im-ink); position: relative; display: flex; height: calc(100vh - var(--door-top, 0px)); height: calc(100dvh - var(--door-top, 0px)); padding: var(--door-edge); padding-bottom: max(var(--door-edge), env(safe-area-inset-bottom)); background: var(--door-tone); -webkit-user-select: none; user-select: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.staff-door[data-tone='ok'] { --door-tone: var(--im-ok); }
+.staff-door[data-tone='ask'] { --door-tone: var(--im-warn); }
+.staff-door[data-tone='no'] { --door-tone: var(--im-bad); }
+.staff-door[data-tone='lost'] { --door-tone: #fff; }
+.staff-door[data-tone='done'] { --door-tone: #8c8c8c; }
+.staff-door [hidden] { display: none !important; }
+.staff-door input { -webkit-user-select: text; user-select: text; }
+/* nothing to press is smaller than 44 px, the kit's small buttons included */
+.staff-door .btn.small { min-height: 44px; }
+.staff-door .btn.icon.small { width: 44px; }
+.staff-door .seg { flex: none; align-self: flex-start; }
+.staff-door .seg button { min-height: 44px; }
+
+.staff-door-inner { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--im-ink); border-radius: var(--door-round); overflow: hidden; }
+/* a scan that is not being taken (somebody is still waiting for a decision): the band jumps */
+.staff-door[data-nudge='a'] .staff-door-inner { animation: staff-door-nudge-a .32s; }
+.staff-door[data-nudge='b'] .staff-door-inner { animation: staff-door-nudge-b .32s; }
+@keyframes staff-door-nudge-a { 35% { transform: scale(.972); } }
+@keyframes staff-door-nudge-b { 35% { transform: scale(.972); } }
+
+.staff-door .staff-bar { position: static; padding: 10px 12px; gap: 10px; border-bottom: 0; }
+.staff-door-run { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+/* on a phone the city would be cut off, and it is what tells two doors of one show apart */
+@media (max-width: 480px) { .staff-door-run { white-space: normal; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
+.staff-door-sound { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--im-s1); color: var(--im-t2); font-weight: 600; font-size: 14px; white-space: nowrap; cursor: pointer; }
+.staff-door-sound[aria-pressed='true'] { color: #fff; }
+
+/* the counts: always on the screen */
+.staff-door-counts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding: 0 12px 10px; }
+.staff-door-count { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 3px; min-width: 0; min-height: 58px; padding: 8px 14px; border: 0; border-radius: 18px; background: var(--im-s1); color: inherit; font: inherit; text-align: left; text-transform: inherit; }
+button.staff-door-count { cursor: pointer; }
+.staff-door-count-label { font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--im-t3); white-space: nowrap; }
+.staff-door-count-num { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.staff-door-count-num b { font-size: 26px; line-height: 1; font-weight: 700; }
+.staff-door-count-num > span { font-size: 15px; color: var(--im-t2); }
+.staff-door-count-long { display: none; }
+.staff-door-count-none { font-size: 17px; font-weight: 600; color: var(--im-t2); }
+
+.staff-door-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* the camera and the other ways in share one place; on a tablet the lists sit beside or below it */
+.staff-door-main { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); gap: 12px; padding: 0 12px; }
+.staff-door-stage, .staff-door-panel, .staff-door-today { grid-area: 1 / 1; min-width: 0; min-height: 0; }
+
+.staff-door-stage { position: relative; container-type: size; border-radius: 22px; overflow: hidden; background: var(--im-sunk); }
+.staff-door-stage.away { visibility: hidden; }
+.staff-door-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.staff-door-aim { position: absolute; left: 50%; top: 50%; width: 62%; width: min(62cqw, 62cqh); aspect-ratio: 1; transform: translate(-50%, -50%); pointer-events: none; }
+.staff-door-aim i { position: absolute; width: 20%; height: 20%; border: 4px solid #fff; filter: drop-shadow(0 0 6px rgba(0, 0, 0, .5)); }
+.staff-door-aim i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 22px; }
+.staff-door-aim i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 22px; }
+.staff-door-aim i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 22px; }
+.staff-door-aim i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 22px; }
+.staff-door-hint { position: absolute; left: 0; right: 0; bottom: 16px; padding: 0 16px; text-align: center; font-size: 15px; font-weight: 600; text-shadow: 0 1px 8px #000, 0 0 2px #000; pointer-events: none; }
+.staff-door-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; }
+.staff-door-tool { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: rgba(16, 16, 16, .78); color: #fff; font-weight: 600; font-size: 14px; white-space: nowrap; cursor: pointer; }
+.staff-door-tool.lit { background: #fff; color: #000; }
+.staff-door-last { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 6px 6px 16px; border-radius: 999px; background: rgba(16, 16, 16, .86); font-size: 14px; }
+.staff-door-last-what { display: flex; flex-direction: column; line-height: 1.25; }
+.staff-door-last-what > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.staff-door-last-what > span:first-child { font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--im-t3); }
+.staff-door-notice { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 64px 24px 24px; text-align: center; background: var(--im-sunk); overflow-y: auto; }
+.staff-door-notice h2 { font-size: clamp(22px, 5.4vw, 34px); }
+.staff-door-notice p { max-width: 30em; color: var(--im-t2); }
+
+.staff-door-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--im-t3); }
+.staff-door-dot.ok { background: var(--im-ok); }
+.staff-door-dot.ask { background: var(--im-warn); }
+.staff-door-dot.no { background: var(--im-bad); }
+
+/* by hand: a code, or a guest found by name */
+.staff-door-panel { display: flex; flex-direction: column; gap: 12px; padding: 4px 2px 12px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.staff-door-panel > * { flex: none; }
+.staff-door-form { display: flex; flex-direction: column; gap: 14px; }
+.staff-door-code.input { min-height: 64px; font-size: 20px; letter-spacing: .08em; }
+.staff-door-search { display: flex; gap: 8px; }
+.staff-door-search .input { flex: 1; min-width: 0; }
+/* what to type is read in full on a phone 360 px wide */
+.staff-door-search .btn { gap: 8px; padding: 0 14px; }
+.staff-door-empty { color: var(--im-t2); padding: 8px 6px; }
+.staff-door-order { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 20px; background: var(--im-s1); border: 1px solid var(--im-line); }
+.staff-door-order-head { display: flex; flex-direction: column; gap: 2px; }
+.staff-door-order-mail { font-weight: 400; font-size: 14px; }
+.staff-door-tickets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.staff-door-tickets li { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 4px 0; border-top: 1px solid var(--im-line); }
+.staff-door-ticket-state { gap: 8px; font-size: 14px; color: var(--im-t2); white-space: nowrap; }
+
+/* one tap away: the last scans and the day's entry times */
+.staff-door-today { display: flex; flex-direction: column; gap: 10px; padding-bottom: 2px; }
+.staff-door-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.staff-door-col > h2 { padding: 0 6px; }
+.staff-door-list { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; position: relative; border-radius: 18px; background: var(--im-s1); }
+.staff-door-list > li + li { border-top: 1px solid var(--im-line); }
+.staff-door-scan-row { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 6px 8px 6px 14px; }
+.staff-door-scan-when { flex: none; width: 60px; font-size: 13px; color: var(--im-t2); }
+.staff-door-scan-what { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.staff-door-scan-what > span { overflow-wrap: anywhere; }
+/* ticket · order · who: pieces that wrap whole. Each piece carries the dot before it, and the row hides a dot that would start a line. */
+.staff-door-scan-bits { display: flex; flex-wrap: wrap; column-gap: 15px; overflow: hidden; }
+.staff-door-scan-bits > span { position: relative; white-space: nowrap; }
+.staff-door-scan-bits > span.long { min-width: 0; white-space: normal; }
+.staff-door-scan-bits > span::before { content: '·'; position: absolute; left: -15px; width: 15px; text-align: center; }
+.staff-door-time-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 84px; align-items: center; gap: 12px; min-height: 42px; padding: 0 14px; }
+.staff-door-time-row.head { min-height: 34px; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--im-t3); position: sticky; top: 0; z-index: 1; background: var(--im-s1); }
+.staff-door-time-row > :last-child { text-align: right; white-space: nowrap; }
+.staff-door-time-row.past { color: var(--im-t3); }
+.staff-door-time-row.current { background: rgba(255, 255, 255, .07); font-weight: 600; }
+.staff-door-time-name { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.staff-door-time-row:not(.head) > .staff-door-time-name:only-child { grid-column: 1 / -1; }
+/* nobody books these ahead (open tickets, tickets for another day): no bar, so the words have room */
+.staff-door-time-row > .staff-door-time-name:nth-last-child(2) { grid-column: 1 / 3; }
+.staff-door-time-tag { padding: 1px 8px; border-radius: 999px; background: #fff; color: #000; font-size: 11px; font-weight: 700; }
+.staff-door-time-num b { font-weight: 700; }
+.staff-door-bar { height: 4px; border-radius: 2px; background: var(--im-line-2); overflow: hidden; }
+.staff-door-bar i { display: block; height: 100%; border-radius: 2px; background: #fff; }
+.staff-door-time-row.past .staff-door-bar i { background: var(--im-t3); }
+
+.staff-door-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; padding: 10px 12px 12px; }
+.staff-door-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 58px; padding: 0 4px; border: 0; border-radius: 18px; background: var(--im-s1); color: var(--im-t2); font-weight: 600; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.staff-door-tab[aria-pressed='true'] { background: #fff; color: #000; }
+
+/* over everything below the counts: no connection, checking, the answer.
+   They carry the panel's bottom corners themselves: left square and only cut off by the panel, Chrome leaves a stale patch in each corner of the band. */
+.staff-door-cover, .staff-door-answer { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; text-align: center; background: var(--im-ink); border-radius: 0 0 var(--door-round) var(--door-round); overflow: hidden; }
+.staff-door-cover { z-index: 4; justify-content: center; gap: 14px; padding: 28px 22px; }
+.staff-door-cover h2 { font-size: clamp(38px, min(12vw, 8vh), 92px); font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+.staff-door-cover p { max-width: 20em; font-size: clamp(17px, min(4.6vw, 2.6vh), 26px); color: var(--im-t2); }
+.staff-door-checking { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgba(16, 16, 16, .72); border-radius: 0 0 var(--door-round) var(--door-round); opacity: 0; animation: staff-door-late .15s .3s forwards; }
+/* the word sits on its own dark plate: on a tablet the middle of the screen is where the camera meets the lists */
+.staff-door-checking > div { display: flex; flex-direction: column; align-items: center; gap: 14px; min-width: 190px; padding: 26px 34px 22px; border-radius: 30px; background: var(--im-ink); border: 1px solid var(--im-line-2); font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.staff-door-checking .spinner { width: 34px; height: 34px; }
+.staff-door-checking small { max-width: 11em; font-size: 16px; font-weight: 500; line-height: 1.3; color: var(--im-t2); text-align: center; }
+@keyframes staff-door-late { to { opacity: 1; } }
+
+.staff-door-answer { z-index: 6; gap: 12px; padding: clamp(14px, 2.4vh, 32px) 16px 16px; }
+.staff-door-answer.ok, .staff-door-answer.no, .staff-door-answer.done { cursor: pointer; }
+.staff-door-answer-main { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(8px, 1.6vh, 20px); animation: staff-door-pop .16s cubic-bezier(.2, .9, .3, 1.2); }
+@keyframes staff-door-pop { from { transform: scale(.88); opacity: .3; } }
+/* on a low screen the sign gives way before the words do */
+.staff-door-mark { flex: 0 1 auto; min-height: 44px; width: clamp(92px, min(42vw, 20vh), 260px); height: auto; color: #fff; }
+.staff-door-mark.ok { color: var(--im-ok); }
+.staff-door-mark.ask { color: var(--im-warn); }
+.staff-door-mark.no { color: var(--im-bad); }
+.staff-door-headline { font-size: clamp(44px, min(15vw, 9.4vh), 124px); font-weight: 800; line-height: .98; letter-spacing: -.035em; text-wrap: balance; }
+.staff-door-sentence { max-width: 20em; font-size: clamp(18px, min(5vw, 2.9vh), 34px); font-weight: 500; line-height: 1.22; text-wrap: balance; }
+.staff-door-sentence .keep { white-space: nowrap; }   /* an order number stays in one piece */
+.staff-door-details { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; max-width: 100%; font-size: clamp(17px, min(4.5vw, 2.5vh), 28px); line-height: 1.32; color: var(--im-t2); }
+.staff-door-details li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.staff-door-details li.ticket { color: #fff; font-weight: 600; }
+.staff-door-note { font-size: clamp(15px, min(4vw, 2.2vh), 22px); color: var(--im-t2); }
+.staff-door-actions { flex: none; width: 100%; max-width: 640px; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.staff-door-actions:empty { display: none; }
+.staff-door-actions .btn.big { min-height: 68px; font-size: 21px; }
+.staff-door-actions .btn:not(.big) { align-self: center; min-width: 160px; }
+/* the line that runs out while "let in" is on the screen */
+.staff-door-timer { position: absolute; left: 28px; right: 28px; bottom: 6px; height: 4px; border-radius: 99px; background: linear-gradient(#fff, #fff) left / 100% 100% no-repeat; animation: staff-door-timer 2.5s linear forwards; }
+@keyframes staff-door-timer { to { background-size: 0% 100%; } }
+
+/* a tablet: thicker band, bigger type, and the lists always in view */
+@media (min-width: 700px) and (min-height: 700px) {
+  .staff-door { --door-edge: 26px; --door-round: 36px; }
+  .staff-door .staff-bar { padding: 14px 18px; }
+  .staff-door .staff-bar h1 { font-size: 24px; }
+  .staff-door-run { font-size: 18px; }
+  .staff-door-counts { gap: 12px; padding: 0 18px 14px; }
+  .staff-door-count { min-height: 76px; padding: 12px 20px; border-radius: 22px; }
+  .staff-door-count-label { font-size: 12px; }
+  .staff-door-count-num b { font-size: 36px; }
+  .staff-door-count-num > span { font-size: 18px; }
+  .staff-door-count-short { display: none; }
+  .staff-door-count-long { display: inline; }
+  .staff-door-main { gap: 16px; padding: 0 18px; grid-template: minmax(0, 1.35fr) minmax(0, 1fr) / minmax(0, 1fr); }
+  .staff-door-today { grid-area: 2 / 1; flex-direction: row; gap: 16px; }
+  .staff-door-stage { border-radius: 28px; }
+  .staff-door-hint { font-size: 18px; bottom: 22px; }
+  .staff-door-last { left: 16px; right: 16px; bottom: 16px; font-size: 16px; }
+  .staff-door-tools { top: 16px; right: 16px; }
+  .staff-door-panel { padding: 6px 4px 12px; }
+  .staff-door-tabs { gap: 10px; padding: 14px 18px 18px; }
+  .staff-door-tab { flex-direction: row; gap: 10px; min-height: 62px; font-size: 17px; }
+  .staff-door-tab.phone { display: none; }
+  .staff-door-answer { padding: 28px 28px 30px; gap: 20px; }
+  .staff-door-actions { flex-direction: row; gap: 16px; max-width: 820px; }
+  .staff-door-actions .btn.big { flex: 1; min-height: 88px; font-size: 27px; }
+  .staff-door-actions .btn:not(.big) { min-height: 64px; min-width: 220px; font-size: 20px; margin: 0 auto; }
+  .staff-door-timer { left: 40px; right: 40px; bottom: 12px; height: 6px; }
+}
+@media (min-width: 1000px) and (min-height: 700px) and (orientation: landscape) {
+  .staff-door-main { grid-template: minmax(0, 1fr) / minmax(0, 1.25fr) minmax(0, 1fr); }
+  .staff-door-today { grid-area: 1 / 2; flex-direction: column; }
+}
+/* a phone on its side: very little height, so everything gets shorter and the answer is laid out sideways */
+@media (max-height: 520px) {
+  .staff-door { --door-edge: 10px; }
+  .staff-door .staff-bar { padding: 4px 10px; }
+  .staff-door-counts { padding: 0 10px 6px; }
+  .staff-door-count { min-height: 44px; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+  .staff-door-tabs { padding: 6px 10px 8px; }
+  .staff-door-tab { flex-direction: row; gap: 8px; min-height: 46px; }
+  .staff-door-answer { flex-direction: row; gap: 16px; padding: 10px 16px; }
+  .staff-door-answer-main { gap: 4px; }
+  .staff-door-mark { width: 64px; }
+  .staff-door-headline { font-size: 40px; }
+  .staff-door-actions { width: 34%; }
+  .staff-door-actions .btn.big { min-height: 56px; font-size: 17px; padding: 0 12px; }
+}

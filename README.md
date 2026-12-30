@@ -15,6 +15,15 @@ a scene from the exhibition, prints the photo and can hand it over by QR code or
 Windows 10/11 is the target; macOS and Linux builds exist. Runs on an ordinary laptop with a DSLR or mirrorless camera (or a
 webcam), a dye-sub printer and a green or blue screen.
 
+## Imagination Station
+
+The photo booth is one of two apps for exhibitions that go under the name **imagination station**. The other is
+**[tickets](ticketing/README.md)** in `ticketing/`: an online store, a box office, a door scanner, a self-serve kiosk and a
+back office. It runs in practice mode for now (pretend payments, no real emails).
+
+The desktop app opens on a home screen with both. The two are linked: a ticket can carry a prepaid photo package, and in the
+photo booth **K** looks a ticket up and uses it for the photo on screen.
+
 ## Try it
 
 ```bash

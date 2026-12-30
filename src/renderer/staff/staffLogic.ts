@@ -1,7 +1,8 @@
 // Pure helpers for the staff operator console (no DOM, no window.booth) — unit tested in tests/staff.
 import { DEFAULT_SETTINGS } from '../../shared/types'
-import type { StaffSettings, Session, BackgroundScene, PaperCount, PhotoPackage, PrinterHealth, Sale } from '../../shared/types'
+import type { StaffSettings, Session, BackgroundScene, PaperCount, PhotoPackage, PrinterHealth, Sale, TicketLink } from '../../shared/types'
 import { ticketText } from '../../shared/report'
+import type { TicketLookup, TicketOrder, TicketPackage, TicketRedemption } from '../../shared/tickets'
 import type { KeyQuality } from '@core/index'
 
 export const DEFAULT_STAFF: StaffSettings = DEFAULT_SETTINGS.staff as StaffSettings
@@ -154,8 +155,11 @@ export function healthFromQuality(q: Pick<KeyQuality, 'coverage' | 'edgeNoise'> 
 export type KeyAction =
   | { type: 'capture' } | { type: 'scene'; index: number } | { type: 'sceneStep'; dir: -1 | 1 }
   | { type: 'print' } | { type: 'retake' } | { type: 'queueStep'; dir: -1 | 1 }
-  | { type: 'focusSearch' } | { type: 'escape' } | { type: 'help' } | { type: 'check' } | { type: 'today' }
+  | { type: 'focusSearch' } | { type: 'escape' } | { type: 'help' } | { type: 'check' } | { type: 'today' } | { type: 'ticket' }
 
+/** is this key meant for the field that has the focus? a list (the exhibits) keeps the focus after somebody picked from it, so the capture key is never the list's */
+export const typesInto = (field: { tagName: string; isContentEditable?: boolean } | null, key: string, captureKey: string | undefined): boolean =>
+  !!field && (field.tagName === 'INPUT' || field.tagName === 'TEXTAREA' || (field.tagName === 'SELECT' && key !== captureKey) || !!field.isContentEditable)
 /** pure key -> action mapping. `typing` = focus is inside a text field (only Esc works then). */
 export function actionForKey(key: string, captureKey: string, typing: boolean): KeyAction | null {
   if (key === 'Escape') return { type: 'escape' }
@@ -172,10 +176,39 @@ export function actionForKey(key: string, captureKey: string, typing: boolean): 
     case 'f': case 'F': return { type: 'focusSearch' }
     case 'b': case 'B': return { type: 'check' }
     case 't': case 'T': return { type: 'today' }
+    case 'k': case 'K': return { type: 'ticket' } // imagination station: the guest's ticket. does nothing on a booth without tickets
     case '?': return { type: 'help' }
   }
   return null
 }
+
+// ─── imagination station: the guest's ticket ───
+/** why a prepaid package cannot be used for a photo right now */
+export type PrepaidBlock = 'refunded' | 'cancelled' | 'none-left' | 'no-photo' | 'practice' | 'has-one'
+/**
+ * Can this prepaid package from a ticket order be used for this photo right now? null = yes. The order comes first (a refunded
+ * order has nothing to use, whatever is selected), then the photo. `photo` is the photo that is selected, undefined when none is.
+ * Tickets itself has the last word either way.
+ */
+export function prepaidBlock(photo: { practice?: boolean; prepaid?: unknown } | undefined | null, order: Pick<TicketOrder, 'status'>, pkg: Pick<TicketPackage, 'remaining'>): PrepaidBlock | null {
+  if (order.status === 'refunded') return 'refunded'
+  if (order.status === 'cancelled') return 'cancelled'
+  if (!(pkg.remaining > 0)) return 'none-left'
+  if (!photo) return 'no-photo'
+  if (photo.practice) return 'practice'
+  return photo.prepaid ? 'has-one' : null
+}
+/** the same, in a few plain words */
+export const PREPAID_BLOCK: Record<PrepaidBlock, string> = {
+  refunded: 'this order was refunded', cancelled: 'this order was cancelled', 'none-left': 'none left',
+  'no-photo': 'select a photo first', practice: 'not for a practice photo', 'has-one': 'this photo already has a prepaid package'
+}
+/** What goes on the photo's record once tickets has said yes: the order's number and the ids, nothing about the buyer. */
+export function prepaidLink(order: Pick<TicketOrder, 'number'>, pkg: Pick<TicketPackage, 'id' | 'label'>, r: TicketRedemption, at = Date.now()): TicketLink {
+  return { order: order.number, entitlementId: pkg.id, redemptionId: r.redemptionId, label: r.package.label || pkg.label, prints: r.package.prints, digital: r.package.digital, at }
+}
+/** the order as it stands after one of its packages changed (one was used, or given back) */
+export const withPackage = (l: TicketLookup, p: TicketPackage): TicketLookup => ({ ...l, packages: l.packages.map(x => x.id === p.id ? p : x) })
 
 /** human name for a key, for buttons and help ("space", "enter", "page down") */
 export function keyLabel(key: string): string {

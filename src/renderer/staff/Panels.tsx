@@ -53,6 +53,8 @@ export function SceneStrip({ scenes, categories, category, onCategory, selectedI
   adding?: boolean
 }) {
   const sel = useRef<HTMLButtonElement>(null)
+  /** the list of exhibits was last touched with the mouse or a finger. Then a choice gives the keyboard back to the screen; somebody who types a name into it still needs it */
+  const tapped = useRef(false)
   useEffect(() => { sel.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [selectedId])
   return (
     <section className="st-scenes" aria-label={title}>
@@ -62,7 +64,8 @@ export function SceneStrip({ scenes, categories, category, onCategory, selectedI
         {exhibit && (
           <label className="st-exhibit">
             <span className="im-eyebrow">exhibit</span>
-            <select value={exhibit.activeId} onChange={e => exhibit.onChange(e.target.value)} aria-label="exhibit">
+            <select value={exhibit.activeId} onPointerDown={() => { tapped.current = true }} onKeyDown={() => { tapped.current = false }} aria-label="exhibit"
+              onChange={e => { exhibit.onChange(e.target.value); if (tapped.current) e.currentTarget.blur() }}>
               {exhibit.list.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
             </select>
           </label>
@@ -168,7 +171,8 @@ export function QueuePanel({ items, all, view, onView, selectedKey, onSelect, qu
 }
 
 // ─── help ───
-export function HelpOverlay({ captureKey, onClose }: { captureKey: string; onClose(): void }) {
+/** `tickets`: this booth is linked to tickets, so the ticket key does something */
+export function HelpOverlay({ captureKey, onClose, tickets }: { captureKey: string; onClose(): void; tickets?: boolean }) {
   const rows: [string, string, string][] = [
     [keyLabel(captureKey), 'capture the group', 'big capture button'],
     ['1 – 9', 'pick a scene', 'tap a scene'],
@@ -179,6 +183,7 @@ export function HelpOverlay({ captureKey, onClose }: { captureKey: string; onClo
     ['f', 'find a ticket number', 'tap the search box'],
     ['b', 'booth check', 'camera or printer button at the top'],
     ['t', 'today’s numbers', 'today button at the top'],
+    ...(tickets ? [['k', 'the guest’s ticket: what they prepaid, and their email', 'ticket button at the top'] as [string, string, string]] : []),
     ['esc', 'close what is open, stop a countdown', 'close button']
   ]
   return (

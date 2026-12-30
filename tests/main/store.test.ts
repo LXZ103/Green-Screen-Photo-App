@@ -3,6 +3,7 @@ import { readFile, readdir, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { DEFAULT_SETTINGS } from '../../src/shared/types'
+import { dayKey, dayReport } from '../../src/shared/report'
 import { SettingsStore } from '../../src/main/store/settings'
 import { SessionStore } from '../../src/main/store/sessions'
 import { LibraryStore } from '../../src/main/store/library'
@@ -62,16 +63,28 @@ describe('sessions', () => {
     expect((await st.list(5))[0].id).toBe(s.id)
     expect(await st.get('../etc')).toBeUndefined()
   })
+  it('prints are sheets of paper, pdf files are counted on their own, a second scene is not a second group: the same numbers as the day', async () => {
+    const st = new SessionStore(await tmp())
+    const a = await st.start(); await st.saveShot(a.id, await pngDataUrl()); await st.update(a.id, x => { x.printed = 3; x.pdfs = 1 })
+    const b = await st.duplicate(a.id); await st.update(b.id, x => { x.printed = 1; x.pdfs = 1 })
+    const c = await st.start(); await st.saveShot(c.id, await pngDataUrl()); await st.update(c.id, x => { x.printed = 2; x.pdfs = 2 })
+    const all = await st.stats(), day = dayReport(dayKey(a.createdAt), await st.list())
+    expect(all).toMatchObject({ sessions: 2, prints: 2, pdfs: 4 }); expect(Object.values(all.byDay)).toEqual([2])
+    expect({ sessions: day.groups, prints: day.prints, pdfs: day.pdfs }).toEqual({ sessions: all.sessions, prints: all.prints, pdfs: all.pdfs })
+  })
   it('purges old session files but keeps stats', async () => {
     const d = await tmp()
     let now = Date.now() - 40 * 86_400_000
     const st = new SessionStore(d, () => now)
     const old = await st.start(); await st.saveShot(old.id, await pngDataUrl()); await st.patch(old.id, { sceneId: 'ocean' })
+    const empty = await st.start() // the picture never reached the disk
+    const numbers = async () => { const all = await st.stats(), day = dayReport(dayKey(old.createdAt), await st.onDay(dayKey(old.createdAt))); return [all.byDay[dayKey(old.createdAt)], day.groups] }
+    expect(await numbers()).toEqual([1, 1])
     now = Date.now()
     const fresh = await st.start(); await st.saveShot(fresh.id, await pngDataUrl())
     expect(await st.purgeOlderThan(0)).toBe(0)
-    expect(await st.purgeOlderThan(30)).toBe(1)
-    expect(await readdir(join(d, 'sessions', old.id))).toEqual(['session.json'])
+    expect(await st.purgeOlderThan(30)).toBe(2)
+    expect(await readdir(join(d, 'sessions', old.id))).toEqual(['session.json']); expect(await numbers()).toEqual([1, 1]); expect((await st.get(empty.id))!.removed).toBe(true)
     expect((await st.get(fresh.id))!.shots).toHaveLength(1)
     expect((await st.stats()).byScene).toEqual({ ocean: 1 })
     void utimes

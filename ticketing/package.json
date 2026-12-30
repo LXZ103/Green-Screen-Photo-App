@@ -1,0 +1,44 @@
+{
+  "name": "imagination-station-tickets",
+  "version": "0.1.0",
+  "private": true,
+  "description": "imagination station tickets: online store, box office, door and back office for exhibitions",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "art": "node scripts/art.mjs",
+    "build": "node scripts/art.mjs --if-missing && vite build && node scripts/build-server.mjs",
+    "build:vercel": "node scripts/art.mjs && vite build && node scripts/build-vercel.mjs",
+    "start": "node dist-server/node.mjs",
+    "db:setup": "tsx server/setup.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@vercel/functions": "^4.0.8",
+    "jsqr": "^1.4.0",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "esbuild": "^0.28.2",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
+  }
+}

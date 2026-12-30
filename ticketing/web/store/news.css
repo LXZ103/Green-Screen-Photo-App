@@ -1,0 +1,17 @@
+/* the news box, the waiting list of a show that is not on sale yet, and the page behind the links in emails.
+   Addresses and company names can be longer than a phone is wide: they break where they must. */
+
+.store-news { display: flex; flex-direction: column; gap: 12px; }
+.store-news .check > span { min-width: 0; overflow-wrap: anywhere; }
+.store-news-small { font-size: 13px; color: var(--im-t3); overflow-wrap: anywhere; }
+.store-news > .store-news-small { padding-left: 30px; }
+.store-on-news { gap: 8px 14px; }
+.store-on-news p { min-width: 0; overflow-wrap: anywhere; }
+
+.store-soon { gap: 14px; }
+.store-soon > .store-news { padding-top: 16px; border-top: 1px solid var(--im-line); }
+.store-soon-done { overflow-wrap: anywhere; }
+.store-soon-done:focus { outline: none; }
+
+.store-news-title { font-size: 26px; overflow-wrap: anywhere; }
+.store-news-words { gap: 8px; }

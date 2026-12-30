@@ -1,8 +1,10 @@
 // Pure helpers for the admin UI (no DOM / no window.booth) — unit tested in tests/admin.
 import { DEFAULT_KEY, DEFAULT_SETTINGS } from '../../shared/types'
 import { orderKey, sameKey } from '../../shared/lighting'
-import { printerSentence } from '../../shared/friendly'
-import type { BackgroundScene, Exhibit, KeyParams, KeyProfile, PaperCount, PhotoPackage, PrintLayout, PrintSize, PrinterHealth, RemovedPack, VenueSettings, Session, ShareSettings } from '../../shared/types'
+import { guestScreenSentence, printerSentence } from '../../shared/friendly'
+import { counted, paperPrints } from '../../shared/report'
+import { keyEnding, ticketsAddress } from '../../shared/tickets'
+import type { BackgroundScene, Exhibit, KeyParams, KeyProfile, PaperCount, PhotoPackage, PrintLayout, PrintSize, PrinterHealth, RemovedPack, VenueSettings, Session, ShareSettings, TicketsSettings } from '../../shared/types'
 
 export interface Summary { sessions: number; prints: number; byScene: Record<string, number>; byDay: Record<string, number> }
 /** What the admin reads and writes. `retentionDays` is kept by the main process next to the venue settings (it is not in VenueSettings). */
@@ -45,6 +47,11 @@ export function sessionLabel(s: Session): string {
 }
 /** '1 print', '3 prints' */
 export const count = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
+/** what became of a photo, in the words of the staff list: '2 prints', 'saved as pdf ×2', '1 print, saved as pdf' */
+export function printsLabel(s: Pick<Session, 'printed' | 'pdfs'>): string {
+  const paper = paperPrints(s), pdfs = s.pdfs ?? 0
+  return [paper || !pdfs ? count(paper, 'print') : '', pdfs ? `saved as pdf${pdfs > 1 ? ` ×${pdfs}` : ''}` : ''].filter(Boolean).join(', ')
+}
 
 // ─── saving settings: only what changed ───
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -55,12 +62,12 @@ export function stable(v: unknown): string {
   return JSON.stringify(v) ?? 'null'
 }
 export const sameValue = (a: unknown, b: unknown): boolean => stable(a) === stable(b)
-/** the booth merges these three one level deep (src/main/store/settings.ts); everything else is replaced whole */
-const MERGED = new Set(['key', 'brand', 'staff'])
+/** the booth merges these one level deep (src/main/store/settings.ts); everything else is replaced whole */
+const MERGED = new Set(['key', 'brand', 'staff', 'suite', 'tickets'])
 
 /**
  * What to send to the booth so that `saved` becomes `next`: only the settings that differ. A setting that was taken away is
- * sent as `undefined`, which is how the booth is told to forget it. Inside key / brand / staff only the parts that differ are sent,
+ * sent as `undefined`, which is how the booth is told to forget it. Inside key / brand / staff / suite / tickets only the parts that differ are sent,
  * so a change made somewhere else in the meantime (the staff console, the paper counter) is never written over by an old copy.
  */
 export function settingsPatch<T extends object>(saved: T, next: T): Partial<T> {
@@ -90,7 +97,8 @@ const ID = /^[A-Za-z0-9_-]+$/
 export interface Skipped { key: string; why: string }
 /** what this booth has, so a file cannot point a setting at something that is not here */
 /** what this booth has, so a file is checked against it. `share`: this booth's sharing settings now (null = none); left out = not known */
-export interface ImportContext { exhibits?: string[]; scenes?: string[]; layouts?: string[]; files?: string[]; share?: ShareSettings | null }
+/** `tickets`: this booth's ticketing settings now (null = none); left out = not known */
+export interface ImportContext { exhibits?: string[]; scenes?: string[]; layouts?: string[]; files?: string[]; share?: ShareSettings | null; tickets?: TicketsSettings | null }
 export interface ImportResult { ok: boolean; settings?: Partial<AdminSettings>; errors: string[]; skipped: Skipped[] }
 
 const WHY_COMPUTER = 'belongs to the computer it was saved on. choose it again in hardware.'
@@ -105,6 +113,7 @@ const NEVER_IMPORTED: Record<string, string> = {
 /** What an export leaves out, in words for the person saving the file. */
 export const EXPORT_LEFT_OUT: Skipped[] = [
   { key: 'share.apiKey', why: 'the sharing key is a secret. type it in again on the other booth.' },
+  { key: 'tickets.deviceToken', why: 'this booth’s key for tickets is a secret, and every booth has its own. type the other booth’s key in there.' },
   { key: 'adminPin', why: 'the admin pin stays on this booth.' },
   { key: 'camera, webcam, printer, photo folder', why: 'they belong to this computer. choose them again in hardware on the other booth.' },
   { key: 'paper left', why: 'how much paper is left belongs to this printer.' },
@@ -280,8 +289,31 @@ export function validateSettingsImport(raw: unknown, ctx: ImportContext = {}): I
     else errors.push('the currency must be a three-letter code like usd or eur')
   }
 
+  // imagination station
+  if (r.suite !== undefined) {
+    if (isObj(r.suite) && (r.suite.startOn === 'home' || r.suite.startOn === 'booth')) out.suite = { startOn: r.suite.startOn }
+    else errors.push('what this computer starts on must be the home screen or the photo booth (home or booth)')
+  }
+  if (r.tickets !== undefined && r.tickets !== null) {
+    const t = r.tickets
+    if (!isObj(t) || (t.url !== undefined && typeof t.url !== 'string')) errors.push('the tickets settings could not be read')
+    else {
+      // every booth has its own key, and it is a secret: never read from a file
+      if (typeof t.deviceToken === 'string' && t.deviceToken) skipped.push({ key: 'tickets.deviceToken', why: 'the key for tickets is a secret and is never read from a file. type this booth’s own key in under imagination station.' })
+      const url = typeof t.url === 'string' ? t.url.trim() : ''
+      const a = ticketsAddress(url)
+      // a file with no tickets address says nothing: it never switches ticketing off on a booth that has it
+      if (url && !a.ok) errors.push('the tickets address has to start with https://')
+      else if (a.ok) {
+        // a file may bring the address to a booth that has no key yet, but this booth's key is never sent to an address that came out of a file
+        if (ctx.tickets?.deviceToken && !sameTicketsAddress(ctx.tickets.url, a.base)) skipped.push({ key: 'tickets.url', why: 'the file has another tickets address than this booth. this booth keeps its own, so its key is not sent somewhere new. change the address by hand under imagination station.' })
+        else out.tickets = { url: a.base } as TicketsSettings
+      }
+    }
+  }
+
   const handled = new Set([...Object.keys(NEVER_IMPORTED), 'venueName', 'welcomeText', 'idleTimeoutSec', 'countdownSec', 'maxPrintsPerSession', 'retentionDays', 'defaultLayoutId', 'activeExhibitId',
-    'brand', 'key', 'keyProfiles', 'mode', 'staff', 'share', 'preview', 'turn', 'autoSize', 'autoDisplay', 'showResult', 'mirrorDisplay', 'paper', 'packages', 'currency'])
+    'brand', 'key', 'keyProfiles', 'mode', 'staff', 'share', 'preview', 'turn', 'autoSize', 'autoDisplay', 'showResult', 'mirrorDisplay', 'paper', 'packages', 'currency', 'suite', 'tickets'])
   for (const k of Object.keys(r)) if (!handled.has(k)) skipped.push({ key: k, why: 'not a setting this version of the booth knows.' })
 
   if (Object.keys(out).length === 0 && errors.length === 0) errors.push(skipped.length ? 'nothing in this file can be copied to this booth' : 'no settings were found in this file')
@@ -289,13 +321,14 @@ export function validateSettingsImport(raw: unknown, ctx: ImportContext = {}): I
 }
 
 /**
- * The settings as a file for another booth. Left out on purpose: secrets (the sharing key, the admin pin) and everything that
- * belongs to this computer (camera, webcam, printer, photo folder, how much paper is left). See EXPORT_LEFT_OUT.
+ * The settings as a file for another booth. Left out on purpose: secrets (the sharing key, the key for tickets, the admin pin) and
+ * everything that belongs to this computer (camera, webcam, printer, photo folder, how much paper is left). See EXPORT_LEFT_OUT.
  */
 export function exportSettingsJson(s: AdminSettings): string {
-  const { share, adminPin: _pin, cameraId: _c, webcam: _w, printerName: _p, hotFolder: _h, paper, ...rest } = s
+  const { share, tickets, adminPin: _pin, cameraId: _c, webcam: _w, printerName: _p, hotFolder: _h, paper, ...rest } = s
   const out: Record<string, unknown> = { ...rest }
   if (share) { const { apiKey: _k, ...pub } = share; out.share = pub }
+  if (tickets) { const { deviceToken: _t, ...pub } = tickets; out.tickets = pub }
   if (paper) out.paper = { capacity: paper.capacity, warnAt: paper.warnAt }
   return JSON.stringify(out, null, 2)
 }
@@ -323,8 +356,63 @@ export function applyImport<T extends AdminSettings>(cur: T, imp: Partial<AdminS
   if (imp.staff) next.staff = { ...cur.staff, ...imp.staff }
   if (imp.share) next.share = mergeImportedShare(cur.share, imp.share)
   if (imp.paper) next.paper = mergeImportedPaper(cur.paper, imp.paper)
+  if (imp.suite) next.suite = { ...cur.suite, ...imp.suite }
+  if (imp.tickets) next.tickets = mergeImportedTickets(cur.tickets, imp.tickets)
   return next as T
 }
+
+// ─── imagination station ───
+/** two tickets addresses that mean the same place ('https://Tickets.example.com/' and 'https://tickets.example.com') */
+export function sameTicketsAddress(a?: string, b?: string): boolean {
+  const x = ticketsAddress(a), y = ticketsAddress(b)
+  return x.ok && y.ok && x.base === y.base
+}
+/**
+ * An imported tickets address over this booth's. The key always stays this booth's own, and it is never sent to an address
+ * that came out of a file: a booth that has a key keeps its address, whatever the file says.
+ */
+export function mergeImportedTickets(cur: TicketsSettings | undefined, imp: Partial<TicketsSettings>): TicketsSettings {
+  const key = cur?.deviceToken ?? '', mine = cur?.url ?? '', a = ticketsAddress(imp.url)
+  return { url: a.ok && (!key || sameTicketsAddress(mine, a.base)) ? a.base : mine, deviceToken: key }
+}
+/**
+ * Does the saved key go with this address? A key is given out by one tickets site, so it is only ever sent to that site:
+ * the same site at another path keeps it, another site does not.
+ */
+export function keyGoesWith(saved: Pick<AdminSettings, 'tickets'>, address: string | undefined): boolean {
+  const a = ticketsAddress(saved.tickets?.url), b = ticketsAddress(address)
+  return a.ok && b.ok && a.origin === b.origin
+}
+/** What the settings page says about the saved key. The key itself is never put on the page again. `typedUrl`: the address box as it shows now. */
+export function savedKeyLine(saved: Pick<AdminSettings, 'tickets'>, removing = false, typedUrl?: string): string {
+  const key = saved.tickets?.deviceToken?.trim() ?? ''
+  if (!key) return 'no key is saved yet. whoever set tickets up gives each booth its own.'
+  if (removing) return 'the saved key is taken off this booth when you save.'
+  if (typedUrl !== undefined && ticketsAddress(typedUrl).ok && !keyGoesWith(saved, typedUrl)) return 'the saved key belongs to the address that was here before, so it is not used for this one. paste the key for this address.'
+  const end = keyEnding(key)
+  return `a key is saved${end ? `, ending in ····${end}` : ''}. it is never shown again: type a new one here to replace it.`
+}
+/**
+ * What "test the connection" tries: the page as it shows, saved or not. A box that was not touched is left out, so the booth
+ * uses what it has saved. `problem` = there is nothing to try yet, said plainly.
+ */
+export function ticketsTest(saved: Pick<AdminSettings, 'tickets'>, d: Pick<SettingsDraft, 'ticketsUrl' | 'ticketsKey' | 'ticketsKeyOff'>): { draft: Partial<TicketsSettings>; problem?: string } {
+  const typed = d.ticketsKey.trim(), savedKey = !d.ticketsKeyOff && !!saved.tickets?.deviceToken?.trim()
+  const hasKey = !!typed || (savedKey && keyGoesWith(saved, d.ticketsUrl))
+  const draft: Partial<TicketsSettings> = { url: d.ticketsUrl.trim(), ...(typed ? { deviceToken: typed } : {}) }
+  if (!d.ticketsUrl.trim()) return { draft, problem: 'no tickets address yet. type it in the box above, then test again.' }
+  if (!ticketsAddress(d.ticketsUrl).ok) return { draft, problem: TICKETS_URL_RULE }
+  // the saved key is never sent to a site other than the one it was saved for
+  if (!typed && savedKey && !hasKey) return { draft, problem: 'the saved key belongs to the address that was here before. paste the key for this address in the box above, then test again.' }
+  if (!hasKey) return { draft, problem: 'no key yet. paste this booth’s key in the box above, then test again.' }
+  // a key with a gap in it was copied badly: say that, instead of asking tickets about a key that cannot be right
+  if (typed && !looksLikeKey(typed)) return { draft, problem: TICKETS_KEY_RULE }
+  return { draft }
+}
+const TICKETS_URL_RULE = 'that address can’t be used. it has to start with https://, or be http://localhost on this computer.'
+const TICKETS_KEY_RULE = 'that does not look like a key: there is a space or a line break in it. copy it again and paste it here.'
+/** a key is one run of letters, numbers and signs, with nothing in between */
+const looksLikeKey = (k: string): boolean => /^[\x21-\x7e]+$/.test(k)
 
 // ─── sharing ───
 export const DEFAULT_RETENTION_DAYS = 30
@@ -409,10 +497,7 @@ export function spaceLine(freeGb?: number, waitingOnline = 0): StatusLine {
   }
 }
 export function screenLine(displayOpen: boolean, screens = 1): StatusLine {
-  return {
-    light: displayOpen ? 'ok' : 'off',
-    text: displayOpen ? 'open. guests see themselves, the countdown and their finished photo.' : screens > 1 ? 'a second screen is connected but not in use.' : 'optional. plug in a second screen and guests can see themselves.'
-  }
+  return { light: displayOpen ? 'ok' : 'off', text: guestScreenSentence(displayOpen, screens) }
 }
 export function verdictLine(lights: Light[]): string {
   const bad = lights.filter(l => l === 'bad').length, soon = lights.filter(l => l === 'warn').length
@@ -678,8 +763,8 @@ export const defaultSettings = (): VenueSettings => structuredClone(DEFAULT_SETT
 export const rgbToHex = ([r, g, b]: number[]) => '#' + [r, g, b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')
 export const SIZE_PX: Record<string, [number, number]> = { '4x6': [1200, 1800], '2x6-strip': [600, 1800], '5x7': [1500, 2100], '6x8': [1800, 2400] }
 
-/** Photos staff should see in lists: test photos and ones taken off the list are hidden. */
-export const realSessions = (l: Session[]): Session[] => l.filter(s => !s.test && !s.removed)
+/** Photos staff should see in lists: the ones that count. Practice, photos taken off the list and records without a picture are hidden. */
+export const realSessions = (l: Session[]): Session[] => l.filter(counted)
 
 
 // ─── operating mode (staff console vs self-serve kiosk) ───
@@ -688,10 +773,10 @@ export const COUNTDOWN_RANGE: [number, number] = [0, 10]
 /**
  * Keys that already do something, so they cannot also take the photo. The staff screen's own shortcuts
  * (actionForKey in src/renderer/staff/staffLogic.ts): esc, 1 to 9, the left and right arrows, p print, r retake, [ and ] step
- * through the queue, f find, b booth check, t today, ? help. The window itself takes f11 (full screen), f5 and f12.
+ * through the queue, f find, b booth check, t today, k ticket, ? help. The window itself takes f11 (full screen), f5 and f12.
  */
 const RESERVED_KEYS = new Set(['Escape', 'Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'ArrowLeft', 'ArrowRight', '[', ']', '?',
-  'p', 'P', 'r', 'R', 'f', 'F', 'b', 'B', 't', 'T', 'F5', 'F11', 'F12', ...'123456789'.split('')])
+  'p', 'P', 'r', 'R', 'f', 'F', 'b', 'B', 't', 'T', 'k', 'K', 'F5', 'F11', 'F12', ...'123456789'.split('')])
 export const isReservedCaptureKey = (k: string) => RESERVED_KEYS.has(k)
 /** a key as people say it: ' ' -> space, 'PageDown' -> page down */
 export function captureKeyLabel(k: string): string {
@@ -755,6 +840,10 @@ export interface SettingsDraft {
   welcomeText: string; idleTimeoutSec: number | ''; countdownSec: number | ''; maxPrints: number | ''
   packages: PackageDraft[]; currency: string
   keepForever: boolean; keepDays: number | ''
+  /** imagination station. `ticketsKey` is a key typed in now: the saved one is never put into the page, so '' means "leave it alone" */
+  startOn: 'home' | 'booth'; ticketsUrl: string; ticketsKey: string
+  /** take the saved key off this booth */
+  ticketsKeyOff: boolean
 }
 export type SettingsEdits = Partial<SettingsDraft>
 export const KEEP_DAYS_RANGE: [number, number] = [1, 3650]
@@ -766,7 +855,8 @@ export function settingsToDraft(s: AdminSettings): SettingsDraft {
     autoSize: s.autoSize !== false,
     welcomeText: s.welcomeText ?? '', idleTimeoutSec: s.idleTimeoutSec, countdownSec: s.countdownSec, maxPrints: s.maxPrintsPerSession,
     packages: packagesToDraft(s.packages), currency: (s.currency ?? 'USD').toUpperCase(),
-    keepForever: keep <= 0, keepDays: keep <= 0 ? DEFAULT_RETENTION_DAYS : keep
+    keepForever: keep <= 0, keepDays: keep <= 0 ? DEFAULT_RETENTION_DAYS : keep,
+    startOn: s.suite?.startOn === 'booth' ? 'booth' : 'home', ticketsUrl: typeof s.tickets?.url === 'string' ? s.tickets.url : '', ticketsKey: '', ticketsKeyOff: false
   }
 }
 /** the page as it shows: what is saved, with the person's own changes on top */
@@ -794,6 +884,9 @@ export function checkDraft(d: SettingsDraft, edits: SettingsEdits = d): DraftErr
   if (!d.keepForever && (has('keepDays') || has('keepForever'))) { const r = wholeNumber(d.keepDays, ...KEEP_DAYS_RANGE, 'the number of days'); if (r.error) e.keepDays = r.error }
   if (has('packages')) { const p = checkPackages(d.packages); if (!p.ok) e.rows = p.errors }
   if ((has('currency') || has('packages')) && d.packages.length && !isCurrency(d.currency)) e.currency = 'choose a currency'
+  // an empty address is fine: it means this booth has no ticketing
+  if (has('ticketsUrl') && d.ticketsUrl.trim() && !ticketsAddress(d.ticketsUrl).ok) e.ticketsUrl = TICKETS_URL_RULE
+  if (has('ticketsKey') && d.ticketsKey.trim() && !looksLikeKey(d.ticketsKey.trim())) e.ticketsKey = TICKETS_KEY_RULE
   return e
 }
 export const draftOk = (e: DraftErrors): boolean => Object.keys(e).length === 0
@@ -821,6 +914,18 @@ export function applyEdits(fresh: AdminSettings, edits: SettingsEdits): AdminSet
   if (has('packages')) { const list = checkPackages(edits.packages!).packages; next.packages = list.length ? list : undefined }
   if (has('currency')) next.currency = edits.currency!.toUpperCase()
   if (has('keepForever') || has('keepDays')) { const v = draftView(fresh, edits); next.retentionDays = v.keepForever ? 0 : (v.keepDays as number) }
+  if (has('startOn')) next.suite = { ...fresh.suite, startOn: edits.startOn === 'booth' ? 'booth' : 'home' }
+  if (has('ticketsUrl') || has('ticketsKey') || has('ticketsKeyOff')) {
+    const t: TicketsSettings = { url: fresh.tickets?.url ?? '', deviceToken: fresh.tickets?.deviceToken ?? '' }
+    if (has('ticketsUrl')) {
+      const a = ticketsAddress(edits.ticketsUrl); t.url = a.ok ? a.base : '' // saved the way the booth uses it: https:// in front, no slash at the end
+      // a key is given out by one tickets site: when the address moves to another site the old key does not go with it
+      if (a.ok && t.deviceToken && !keyGoesWith(fresh, a.base)) t.deviceToken = ''
+    }
+    if (edits.ticketsKeyOff) t.deviceToken = ''
+    if (edits.ticketsKey?.trim()) t.deviceToken = edits.ticketsKey.trim()
+    if (!sameValue(t, fresh.tickets)) next.tickets = t
+  }
   return next
 }
 /** does this change make the booth delete photos it would have kept? (days: 0 = keep until someone deletes them) */
@@ -835,7 +940,8 @@ export const SETTING_NAMES: Record<string, string> = {
   retentionDays: 'how long photos are kept', defaultLayoutId: 'print layout', activeExhibitId: 'exhibit on the booth', brand: 'brand colour', key: 'green screen', keyProfiles: 'lighting setups',
   mode: 'how the booth runs', staff: 'staff options', share: 'sharing (without the key)', preview: 'live picture', turn: 'how the camera is mounted', autoSize: 'keep guests a similar size',
   autoDisplay: 'open the guest screen by itself', showResult: 'show the finished photo', mirrorDisplay: 'mirror the guest screen', paper: 'paper counter (roll size and warning)',
-  packages: 'what the counter sells', currency: 'currency',
+  packages: 'what the counter sells', currency: 'currency', suite: 'what this computer starts on', tickets: 'tickets address (without the key)',
+  'tickets.url': 'tickets address', 'tickets.deviceToken': 'key for tickets',
   adminPin: 'admin pin', cameraId: 'camera', webcam: 'webcam', printerName: 'printer', hotFolder: 'photo folder', 'share.apiKey': 'sharing key', 'share.enabled': 'sharing switched on', 'paper.left': 'paper left on the roll',
   'brand.logoFile': 'logo on the prints', 'staff.defaultSceneId': 'scene the staff screen starts on'
 }

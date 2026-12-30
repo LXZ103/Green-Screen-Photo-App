@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cameraMessage, cleanError, printerMessage, printerSentence, printerShort, webcamMessage } from '../../src/shared/friendly'
+import { cameraMessage, cleanError, guestScreenSentence, printerMessage, printerSentence, printerShort, webcamMessage } from '../../src/shared/friendly'
 import type { CameraErrorCode } from '../../src/shared/types'
 
 describe('what staff are told when something is wrong', () => {
@@ -28,6 +28,13 @@ describe('what staff are told when something is wrong', () => {
     expect(cameraMessage('no-photo')).toMatch(/button on the camera/)
   })
 
+  it('the guest screen: guests only see themselves on a second screen, so with one screen nobody says they do', () => {
+    expect(guestScreenSentence(true, 2)).toBe('open. guests see themselves, the countdown and their finished photo.')
+    expect(guestScreenSentence(false, 2)).toBe('a second screen is connected but not in use.')
+    expect(guestScreenSentence(true, 1)).toMatch(/^open in its own window on this screen\. plug in a second screen/)
+    expect(guestScreenSentence(false, 1)).toMatch(/^optional\. plug in a second screen/)
+    for (const open of [true, false]) expect(guestScreenSentence(open)).toBe(guestScreenSentence(open, 1))
+  })
   it('a webcam that will not open: who is blocking it and where to allow it', () => {
     expect(webcamMessage('NotAllowedError', { platform: 'darwin' })).toMatch(/system settings, privacy & security, camera/)
     expect(webcamMessage('NotAllowedError', { platform: 'win32' })).toMatch(/settings, privacy, camera/)

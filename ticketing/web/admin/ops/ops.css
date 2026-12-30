@@ -1,0 +1,172 @@
+/* all shows, reports, gift vouchers, groups and partner sellers: the pieces these back-office pages share.
+   Every name starts with "admin-ops-". Red is only ever the one button to press; what is chosen is white; green, amber and pink are small dots. */
+
+
+/* the views of one page, and things to choose between: the one you are on is white */
+.admin-ops-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.admin-ops-tabs a, .admin-ops-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px; background: var(--im-s1); border: 1px solid var(--im-line); color: var(--im-t2); font: inherit; font-weight: 600; font-size: 14px; text-decoration: none; white-space: nowrap; cursor: pointer; }
+@media (hover: hover) { .admin-ops-tabs a:hover, .admin-ops-chip:hover { color: #fff; border-color: var(--im-line-2); } }
+.admin-ops-tabs a[aria-current='page'], .admin-ops-chip[aria-pressed='true'] { background: #fff; color: #000; border-color: #fff; }
+.admin-ops-chip small { font-weight: 500; font-size: 13px; opacity: .72; font-variant-numeric: tabular-nums; text-transform: none; }
+.admin-ops-chip:disabled { opacity: .35; cursor: not-allowed; }
+.admin-ops-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* filters above a report or a list: fields with their names above them */
+.admin-ops-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px 14px; align-items: end; }
+.admin-ops-filters .wide, .admin-ops-filters > :only-child { grid-column: span 2; }
+/* a phone: the exhibition on a line of its own, the two days side by side below it */
+@media (max-width: 520px) { .admin-ops-filters .wide, .admin-ops-filters > :only-child { grid-column: 1 / -1; } }
+
+/* big numbers: the frame's cards, with room for long amounts */
+.admin-ops-kpis { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 640px) { .admin-ops-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.admin-ops-kpis .admin-kpi { padding: 14px 16px; min-width: 0; container-type: inline-size; }
+.admin-ops-kpis .admin-kpi .value { font-size: 22px; line-height: 1.15; white-space: nowrap; }
+.admin-ops-kpis .admin-kpi .label { line-height: 1.3; }
+.admin-ops-kpis .admin-kpi.lead .value { font-size: 28px; }
+/* a long amount ("COP 450,490,000") gets smaller type rather than breaking in the middle of the number: --len is how many characters it has */
+@supports (font-size: 1cqi) {
+  .admin-ops-kpis .admin-kpi .value { font-size: clamp(13px, calc(100cqi / (var(--len, 6) * .62)), 22px); }
+  .admin-ops-kpis .admin-kpi.lead .value { font-size: clamp(13px, calc(100cqi / (var(--len, 6) * .62)), 28px); }
+}
+
+/* a table in a card */
+.admin-ops-table { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.admin-ops-table .table th:first-child, .admin-ops-table .table td:first-child { padding-left: 20px; }
+.admin-ops-table .table th:last-child, .admin-ops-table .table td:last-child { padding-right: 20px; }
+.admin-ops-table .table th { padding-top: 14px; white-space: normal; vertical-align: bottom; }
+@media (max-width: 1100px) {
+  .admin-ops-table .table th, .admin-ops-table .table td { padding-left: 7px; padding-right: 7px; }
+  .admin-ops-table .table th:first-child, .admin-ops-table .table td:first-child { padding-left: 14px; }
+  .admin-ops-table .table th:last-child, .admin-ops-table .table td:last-child { padding-right: 14px; }
+}
+@media (max-width: 900px) {
+  .admin-ops-table .table th { letter-spacing: .06em; }
+  /* a currency written as letters ("COP 8,400,000") drops them inside a table when room is short: the page says above which currency it is */
+  .admin-ops-table .admin-ops-cur { display: none; }
+}
+.admin-ops-table .table td { white-space: nowrap; }
+.admin-ops-table .table td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 180px; }
+.admin-ops-table .table tfoot td { font-weight: 700; border-top: 1px solid var(--im-line-2); }
+.admin-ops-table .table tr.quiet td { color: var(--im-t3); }
+.admin-ops-table .table tr[aria-selected='true'] td { background: rgba(255, 255, 255, .06); }
+.admin-ops-table .table tr[aria-selected='true'] td:first-child { box-shadow: inset 3px 0 0 #fff; }
+.admin-ops-table .table a { text-decoration: none; }
+@media (hover: hover) { .admin-ops-table .table a:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.admin-ops-table .table .admin-bar { min-width: 90px; }
+@media (max-width: 1100px) { .admin-ops-table .table .admin-bar { min-width: 60px; } }
+.admin-ops-two { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.admin-ops-two small { color: var(--im-t3); font-size: 13px; }
+.admin-ops-zero { color: var(--im-t3); }
+@media (max-width: 1000px) { .admin-ops-wide { display: none; } }
+/* these lists need more room than any iPad has beside the menu */
+@media (max-width: 1400px) { .admin-ops-list .admin-ops-wide { display: none; } }
+
+/* a bar chart made of plain boxes: one white bar a day */
+.admin-ops-chart { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 18px 20px 14px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.admin-ops-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.admin-ops-chart-head h2 { font-size: 16px; }
+.admin-ops-chart-head span { color: var(--im-t3); font-size: 13px; }
+.admin-ops-plot { display: flex; align-items: flex-end; gap: var(--gap, 6px); height: 180px; border-bottom: 1px solid var(--im-line-2); background: linear-gradient(var(--im-line), var(--im-line)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--im-line), var(--im-line)) 0 50% / 100% 1px no-repeat; }
+.admin-ops-plot > div { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; }
+.admin-ops-plot i { display: block; width: 100%; height: calc(var(--part, 0) * 100%); background: #fff; border-radius: 4px 4px 0 0; }
+.admin-ops-plot i.some { min-height: 2px; }
+.admin-ops-axis { display: flex; gap: var(--gap, 6px); }
+.admin-ops-axis > span { flex: 1; min-width: 0; text-align: center; font-size: 11px; line-height: 1.25; color: var(--im-t3); white-space: nowrap; display: flex; flex-direction: column; align-items: center; }
+.admin-ops-axis > span > b { font-weight: 600; color: var(--im-t2); }
+
+/* all shows side by side. One bar a show, as long as its number: our own sales white, fever grey, whoever sold more */
+.admin-shows-chart .admin-ops-chart-head { align-items: center; }
+.admin-shows-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--im-t2); font-size: 14px; }
+.admin-shows-legend > span, .admin-shows-bar .tip > span { display: flex; align-items: center; gap: 8px; }
+.admin-shows-legend i, .admin-shows-bar .tip i { flex: none; width: 12px; height: 12px; border-radius: 3px; }
+.admin-shows-chart i.ours { background: #fff; } .admin-shows-chart i.fever { background: #7d7d7d; }
+.admin-shows-chart i { forced-color-adjust: none; }
+/* somebody whose computer chooses the colours: white bars would be gone on white */
+@media (forced-colors: active) { .admin-shows-chart i.ours { background: CanvasText; } .admin-shows-chart i.fever { background: GrayText; } }
+.admin-shows-bars { list-style: none; margin: 0; padding: 0; }
+/* the numbers all get the room of the longest of them (--len: how many characters it has), so that every bar has the same way to go */
+.admin-shows-bar { display: grid; grid-template-columns: minmax(110px, 28%) minmax(0, 1fr) calc(var(--len, 5) * .64em + 6px); align-items: center; gap: 4px 14px; min-height: 44px; font-size: 14px; border-radius: var(--im-r1); }
+.admin-shows-bar .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.25; overflow-wrap: anywhere; }
+.admin-shows-bar .value { text-align: right; font-weight: 600; white-space: nowrap; }
+.admin-shows-bar .line { position: relative; display: flex; gap: 2px; height: 16px; }
+.admin-shows-bar .line > i { flex: none; width: calc(var(--part, 0) * (100% - 2px)); min-width: 3px; }
+.admin-shows-bar .line > i:last-of-type { border-radius: 0 4px 4px 0; }
+.admin-shows-bar .track { background: var(--im-s3); border-radius: 0 4px 4px 0; }
+/* what is behind a bar, for the pointer, the keyboard and a finger. The table has it all as well */
+.admin-shows-bar .tip { display: flex; position: absolute; left: 0; top: calc(100% + 6px); z-index: 5; flex-direction: column; gap: 4px; width: max-content; max-width: min(300px, 100%); padding: 12px 14px; border-radius: var(--im-r2); background: var(--im-s3); box-shadow: var(--im-shadow); color: var(--im-t2); font-size: 13px; line-height: 1.35; pointer-events: none; }
+.admin-shows-bar .tip b { color: #fff; } .admin-shows-bar .tip > b { font-size: 17px; }
+@media (max-width: 640px) {
+  .admin-shows-bar { grid-template-columns: minmax(0, 1fr) auto; padding: 5px 0; }
+  .admin-shows-bar .line { grid-row: 2; grid-column: 1 / -1; }
+}
+
+/* a name leads to its show or city: 44 px to press, without making the rows higher */
+.admin-shows-name a { position: relative; }
+.admin-shows-name a::after { content: ''; position: absolute; inset: -12px 0; }
+
+/* the table: a heading is what sorts it, and a show's cities stand below it */
+.admin-shows-table th { padding-top: 6px !important; padding-bottom: 4px; }
+.admin-shows-table th button { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit; text-wrap: balance; cursor: pointer; }
+.admin-shows-table th button:hover, .admin-shows-table th[aria-sort] button { color: #fff; }
+.admin-shows-table th i { font-style: normal; font-size: 13px; letter-spacing: 0; }
+.admin-shows-table th i:empty { display: none; }   /* so that a heading ends where its numbers end */
+.admin-shows-table td { vertical-align: top; }
+.admin-ops-table .admin-shows-table td.wrap { min-width: 112px; }
+.admin-ops-table .admin-shows-table td:first-child { width: 28%; }
+@media (max-width: 1300px) { .admin-ops-table .admin-shows-table :is(th, td):not(:first-child, :last-child) { padding-left: 8px; padding-right: 8px; } }
+.admin-shows-table td.state { color: var(--im-t2); }
+.admin-shows-table .admin-ops-two { align-items: flex-end; }
+.admin-shows-table td.wrap .admin-ops-two { align-items: flex-start; }
+.admin-shows-table .admin-bar { width: 100%; min-width: 96px !important; max-width: 150px; margin: 3px 0; }
+.admin-shows-table tr.city td { border-top: 0; padding-top: 4px; color: var(--im-t2); }
+.admin-ops-table .admin-shows-table tr.city td:first-child { padding-left: 36px; }
+.admin-ops-table .admin-shows-table tfoot small { font-weight: 400; }
+.admin-shows-table tr.cur td { padding: 22px 20px 8px; }
+.admin-shows-table tr.city .admin-bar > i { background: var(--im-t2); }
+.admin-shows-all { min-height: 44px; }
+.admin-shows-order { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; max-width: 460px; }
+.admin-shows-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; }
+.admin-shows-cards > h2 { grid-column: 1 / -1; margin-top: 8px; }
+.admin-shows-cards .admin-bar { max-width: 220px; margin: 3px 0; }
+.admin-shows-cards .admin-ops-facts { grid-template-columns: 146px minmax(0, 1fr); }   /* the numbers of every card and city below each other */
+.admin-shows-cards .admin-ops-facts small { color: var(--im-t3); font-size: 13px; }
+.admin-shows-cards dd > small { margin-left: 8px; }
+/* a show with several cities takes the whole width, and they stand beside each other where there is room */
+.admin-shows-several { grid-column: 1 / -1; }
+.admin-shows-cities { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 16px 28px; }
+.admin-shows-cities > div { border-top: 1px solid var(--im-line); padding-top: 14px; display: flex; flex-direction: column; gap: 12px; }
+
+/* facts: a word and what it is */
+.admin-ops-card { background: var(--im-s1); border: 1px solid var(--im-line); border-radius: var(--im-r3); padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.admin-ops-card > h2 { font-size: 16px; }
+.admin-ops-facts { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 1fr); gap: 9px 18px; font-size: 14px; margin: 0; }
+.admin-ops-facts dt { color: var(--im-t3); }
+.admin-ops-facts dd { margin: 0; overflow-wrap: anywhere; }
+.admin-ops-words { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; text-transform: none; }
+.admin-ops-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .admin-ops-split { grid-template-columns: 1fr; } }
+.admin-ops-help { color: var(--im-t3); font-size: 13px; max-width: 80ch; }
+.admin-ops-help code, .admin-ops-code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; text-transform: none; font-size: 13px; }
+
+/* forms */
+.admin-ops-form { max-width: 760px; }
+.admin-ops-unit { position: relative; display: block; }
+.admin-ops-unit > .input { padding-right: 62px; }
+.admin-ops-unit > span { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--im-t3); font-size: 14px; pointer-events: none; text-transform: none; }
+.admin-ops-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.admin-ops-foot .says { flex: 1; min-width: 200px; font-size: 14px; color: var(--im-t2); }
+.admin-ops-sum { background: var(--im-sunk); border-radius: var(--im-r2); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.admin-ops-sum > div { display: flex; justify-content: space-between; gap: 16px; }
+.admin-ops-sum > div.total { font-weight: 700; font-size: 17px; border-top: 1px solid var(--im-line-2); padding-top: 8px; margin-top: 2px; }
+.admin-ops-paste { min-height: 220px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 13px; line-height: 1.5; white-space: pre; overflow: auto; }
+.admin-ops-file { position: relative; overflow: hidden; }
+.admin-ops-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+
+/* entry times to choose from: the chosen one is white */
+.admin-ops-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.admin-ops-time { border: 1.5px solid var(--im-line-2); background: var(--im-sunk); border-radius: var(--im-r2); padding: 8px; min-height: 56px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font: inherit; font-weight: 600; color: #fff; }
+.admin-ops-time small { font-weight: 400; font-size: 12px; color: var(--im-t3); }
+.admin-ops-time[aria-pressed='true'] { background: #fff; color: #000; border-color: #fff; }
+.admin-ops-time[aria-pressed='true'] small { color: rgba(0, 0, 0, .6); }
+.admin-ops-time:disabled { opacity: .35; cursor: not-allowed; }

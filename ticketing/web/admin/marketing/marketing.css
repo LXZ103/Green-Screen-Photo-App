@@ -1,0 +1,12 @@
+/* what more than one of the marketing pages needs, and what they need of the pages they hang in */
+
+/* "needs someone" on the page today is always there, because what is in it arrives in parts. With nothing in it, it is not seen */
+.admin-section:has(> .bo-attention:empty) { display: none; }
+
+/* the bar at the foot of a form reaches down to the edge of its page. In the settings something still follows it */
+.admin-page > .bo-savebar:not(:last-child) { margin-bottom: 0; }
+
+/* a button of a part that has its own, beside what it says */
+.mk-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
+.mk-foot .bo-says { flex: 1; min-width: 200px; font-size: 14px; color: var(--im-t2); }
+.mk-foot .bo-says.bad { color: var(--im-bad); }

@@ -4,7 +4,7 @@ import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import type { Session } from '../../src/shared/types'
-import { csvCell, dayCsv, dayKey, dayReport, paperPrints, ticketText } from '../../src/shared/report'
+import { allTime, csvCell, dayCsv, dayKey, dayReport, paperPrints, ticketText } from '../../src/shared/report'
 import { cameraMessage, cleanError, printerMessage } from '../../src/shared/friendly'
 import { SessionStore } from '../../src/main/store/sessions'
 import { LibraryStore } from '../../src/main/store/library'
@@ -30,10 +30,16 @@ describe('day report', () => {
     expect(r.sales).toEqual([{ name: '2 prints', count: 2, amount: 40.1 }]); expect([r.byHour[10], r.byHour[15]]).toEqual([1, 1])
     expect(paperPrints(list[2])).toBe(0)
   })
+  it('a party stays one group when its first scene is deleted, or taken again', () => {
+    const second = s({ id: 'b', ticket: 1, variant: 2, variantOf: 'a', printed: 1 }), retaken = s({ id: 'a', ticket: 1, removed: true }), again = s({ id: 'n', ticket: 1, createdAt: at(11) })
+    for (const l of [[second], [retaken, second], [retaken, second, again]]) { expect(dayReport('2026-12-22', l)).toMatchObject({ groups: 1, prints: 1 }); expect(allTime(l)).toMatchObject({ sessions: 1, prints: 1, byDay: { '2026-12-22': 1 } }) }
+    // self-serve gives no numbers: every photo is a group of its own; the same number on another day is another group
+    expect(allTime([s({ id: 'p' }), s({ id: 'q' }), s({ id: 'r', ticket: 1 }), s({ id: 't', ticket: 1, createdAt: at(10) + 86_400_000 })])).toMatchObject({ sessions: 4, byDay: { '2026-12-22': 3, '2026-12-23': 1 } })
+  })
   it('spreadsheet: tickets, quoting, no formulas, no email addresses', () => {
     const csv = dayCsv(list, [{ id: 'v', name: 'volcano' }], 'B')
     const rows = csv.replace('\uFEFF', '').trim().split('\r\n')
-    expect(rows).toHaveLength(5) // header, a, b, c, f
+    expect(rows).toHaveLength(4) // header, a, b, c: the same photos that the report counts
     expect(rows[1]).toBe("B001,2026-12-22,10:05,'=cmd,volcano,3,0,2 prints,20,yes")
     expect(rows[2].startsWith('B001-2,')).toBe(true); expect(rows[3]).toContain('"smith, party of 4"')
     expect(csv).not.toContain('example.com')

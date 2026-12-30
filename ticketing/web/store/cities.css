@@ -1,0 +1,30 @@
+/* one show, several cities: the choice right under the picture, and the city beside what is being bought */
+.store-cities { width: 100%; padding-top: 28px; display: flex; flex-direction: column; gap: 14px; }
+.store-cities h2 { font-size: 22px; }
+.store-city-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; }
+.store-city { min-width: 0; display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px; text-align: left; border-radius: var(--im-r3); border: 1.5px solid var(--im-line-2); background: var(--im-s1); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: border-color .15s, background .15s; }
+@media (hover: hover) { .store-city:hover { border-color: rgba(255, 255, 255, .5); } }
+.store-city[aria-checked='true'] { border-color: #fff; background: var(--im-s2); }
+.store-city-mark { flex: none; width: 24px; height: 24px; margin-top: 1px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .5); }
+.store-city[aria-checked='true'] .store-city-mark { background: #fff; border-color: #fff; color: #000; }
+.store-city-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: break-word; }
+.store-city-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.store-city-name { min-width: 0; font-size: 19px; font-weight: 700; line-height: 1.3; }
+.store-city-price { font-weight: 600; font-size: 15px; }
+/* the words say it; the dot only helps to find what is open at a glance */
+.store-city-says { display: flex; align-items: baseline; gap: 8px; margin-top: 5px; }
+.store-city-says::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--im-t3); }
+.store-city-says.open::before { background: var(--im-ok); }
+.store-city-says.soon::before { background: var(--im-warn); }
+
+.store-city-over { overflow-wrap: anywhere; }
+
+.store-city-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; min-height: 44px; margin: -6px 0 14px; color: var(--im-t2); }
+.store-city-line .strong { color: #fff; }
+.store-city-other { display: inline-flex; align-items: center; min-height: 44px; color: #fff; text-underline-offset: 3px; }
+
+/* "book tickets for san francisco" goes over two lines before it pushes the price away */
+.store-bar .btn.store-bar-long { flex: 0 1 auto; max-width: 64%; white-space: normal; text-align: center; text-wrap: balance; line-height: 1.25; padding-block: 8px; }
+.store-side-book.store-bar-long { white-space: normal; text-align: center; text-wrap: balance; line-height: 1.25; }
+.store-bar-city { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 960px) { .store-bar-city { display: none; } }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../src/shared/types'
-import { shapeByDay, topScenes, niceMax, validateSettingsImport, buildReportMarkdown, buildReportJson, checklistProgress, CHECKLIST, tipsFromStats, analyzeFrame, sessionsToday, dayKey, staffToDraft, validateStaffDraft, normalizeTicketPrefix, captureKeyLabel, isReservedCaptureKey } from '../../src/renderer/admin/helpers'
+import { shapeByDay, topScenes, niceMax, validateSettingsImport, buildReportMarkdown, buildReportJson, checklistProgress, CHECKLIST, tipsFromStats, analyzeFrame, sessionsToday, dayKey, printsLabel, staffToDraft, validateStaffDraft, normalizeTicketPrefix, captureKeyLabel, isReservedCaptureKey } from '../../src/renderer/admin/helpers'
 
 describe('stats shaping', () => {
   it('zero-fills last n days oldest first', () => {
@@ -131,8 +131,14 @@ describe('sharing helpers', () => {
     expect(mergeImportedShare(s.share, r.settings!.share!)).toMatchObject({ enabled: true, apiKey: 'SECRET' })
     expect(validateSettingsImport({ share: { baseUrl: 'http://evil.com' } }).ok).toBe(false)
   })
-  it('hides test sessions', () => {
-    expect(realSessions([{ id: 'a', test: true } as any, { id: 'b' } as any]).map(s => s.id)).toEqual(['b'])
+  it('a print is a sheet of paper, a pdf file is a pdf file', () => {
+    expect(printsLabel({ printed: 0 })).toBe('0 prints'); expect(printsLabel({ printed: 1 })).toBe('1 print'); expect(printsLabel({ printed: 3, pdfs: 0 })).toBe('3 prints')
+    expect(printsLabel({ printed: 1, pdfs: 1 })).toBe('saved as pdf'); expect(printsLabel({ printed: 2, pdfs: 2 })).toBe('saved as pdf ×2')
+    expect(printsLabel({ printed: 3, pdfs: 1 })).toBe('2 prints, saved as pdf')
+  })
+  it('hides test sessions and records that never got a picture; one whose pictures were deleted with age stays', () => {
+    const shots = [{ raw: 'r' }]
+    expect(realSessions([{ id: 'a', test: true, shots } as any, { id: 'b', shots } as any, { id: 'c', shots: [] } as any, { id: 'd', shots: [], purgedAt: 1 } as any]).map(s => s.id)).toEqual(['b', 'd'])
   })
 })
 
