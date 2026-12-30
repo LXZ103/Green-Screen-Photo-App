@@ -4,7 +4,7 @@ import type { Me, StaffRun } from '../../shared/api-staff'
 import { mediumDate } from '../../shared/format'
 import { api, ApiFailure } from '../lib/api'
 import { useLoad } from '../lib/hooks'
-import { atLeast, SignIn, useSession } from '../lib/session'
+import { atLeast, SignedIn, SignIn, useSession } from '../lib/session'
 import { Button, Failed, Field, Loading, Note, Select, TextInput, Wordmark } from '../ui/kit'
 import { saveDevice, type StoredDevice } from './device'
 
@@ -17,7 +17,7 @@ export function Setup({ onStart }: { onStart: (device: StoredDevice) => void }) 
 }
 
 function Staff({ onStart }: { onStart: (device: StoredDevice) => void }) {
-  const { me, signIn, signOut } = useSession()
+  const { me, gone, signIn, signOut } = useSession()
   if (me === undefined) return <Loading />
   if (me === null) return <SignIn title="set up this kiosk" onSignIn={signIn} />
   if (!atLeast(me, 'manager')) {
@@ -33,7 +33,7 @@ function Staff({ onStart }: { onStart: (device: StoredDevice) => void }) {
       </div>
     )
   }
-  return <SetupForm me={me} signOut={signOut} onStart={onStart} />
+  return <SignedIn me={me} gone={gone} signIn={signIn}><SetupForm me={me} signOut={signOut} onStart={onStart} /></SignedIn>
 }
 
 // the list says the exhibition and its city; the line under it says the rest for the one chosen, so nothing is cut short in the list

@@ -7,7 +7,6 @@
 .store-skip:focus { left: 12px; }
 .center-text { text-align: center; }
 .keep-line { white-space: nowrap; }
-.store-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .store-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .store-cur { font-size: .72em; font-weight: 600; letter-spacing: .08em; color: var(--im-t3); text-transform: uppercase; }
 .store-bad { color: var(--im-bad); }
@@ -177,7 +176,7 @@ html:has(.store-bar) { scroll-padding-bottom: 104px; }
 .store-cal-wd { padding: 4px 0 6px; text-align: center; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--im-t3); }
 /* the days touch each other, so each is 44 px to press on a phone; the circle is drawn a little smaller inside */
 .store-cal-day { position: relative; aspect-ratio: 1; min-width: 0; padding: 2px; border: 0; border-radius: 50%; background: var(--im-s2) content-box; color: #fff; font-weight: 600; font-size: 15px; display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-@media (hover: hover) { .store-cal-day:not(:disabled):hover { background-color: var(--im-s3); } }
+@media (hover: hover) { .store-cal-day:not([aria-pressed='true']):not(:disabled):hover { background-color: var(--im-s3); } }
 .store-cal-day:disabled { background: none; color: rgba(255, 255, 255, .28); font-weight: 400; cursor: default; }
 .store-cal-day.sold_out span, .store-cal-key s { text-decoration: line-through; }
 .store-cal-day[aria-pressed='true'] { background-color: #fff; color: #000; }

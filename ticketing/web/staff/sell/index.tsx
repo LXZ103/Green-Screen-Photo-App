@@ -171,7 +171,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
         setStage('build'); reload(); window.scrollTo(0, 0)
         return
       }
-      if (e instanceof ApiFailure && e.status !== 0) q.again()   // the price, or what a voucher covers, may have changed
+      if (e instanceof ApiFailure && e.status !== 0 && e.status !== 401) q.again()   // the price, or what a voucher covers, may have changed
       throw e
     }
   })
@@ -195,7 +195,7 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
       <div className="staff-bo-line staff-bo-total"><span>total</span><span className="num">{money(amount ?? 0)}</span></div>
       <p className="small faint">no tax on a voucher: it is paid when the voucher is spent.</p>
     </div>
-  ) : q.quote ? (
+  ) : q.quote && (stage === 'pay' || !q.error) ? (
     <>
       {when ? <p className="strong">{when}{places ? <span className="muted"> · {plural(places, 'person', 'people')}</span> : null}</p> : null}
       <Totals pricing={q.quote.pricing} money={money} dim={!q.fresh} />
@@ -210,13 +210,15 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
       </div>
     )
   }
-  if (stage === 'pay') {
+  // the payment page stands on a price the server has given: without one there is nothing to take
+  const due = mode === 'voucher' ? amount : q.quote?.due ?? null
+  if (stage === 'pay' && due !== null) {
     return (
       <div className="staff-bo staff-sell">
         <Bar title="take payment" short={run.short} onBack={() => { pay.clear(); setStage('build') }} backLabel="back to the sale" />
-        <Pay money={money} currency={d.run.currency} due={mode === 'voucher' ? amount ?? 0 : q.quote?.due ?? 0} fresh={mode === 'voucher' ? true : q.fresh}
+        <Pay money={money} currency={d.run.currency} due={due} fresh={mode === 'voucher' ? true : q.fresh} unpriced={mode === 'voucher' ? null : q.error} onPrice={q.again}
           recap={recap} covers={mode === 'voucher' ? [] : q.quote?.vouchers ?? []} canVouchers={mode !== 'voucher'} canComp={atLeast(me, 'manager')}
-          busy={pay.busy} error={pay.error ?? (mode === 'voucher' ? null : q.error)}
+          busy={pay.busy} error={pay.error}
           onAddVoucher={code => setVouchers(v => (v.includes(code) ? v : [...v, code]))} onDropVoucher={code => setVouchers(v => v.filter(c => c !== code))}
           onBack={() => { pay.clear(); setStage('build') }} onFinish={rest => void pay.run(rest)} />
       </div>
@@ -368,15 +370,16 @@ function Counter({ me, run, d, wanted, problem, onDate, reload, onExit, onNext }
             ) : null}
           </section>
           <div className="staff-sell-paybar">
-            {mode !== 'voucher' && q.quote ? <Sums pricing={q.quote.pricing} money={money} dim={!q.fresh} /> : null}
+            {mode !== 'voucher' && q.quote && !q.error ? <Sums pricing={q.quote.pricing} money={money} dim={!q.fresh} /> : null}
             <div className="staff-sell-payrow">
               <div className="staff-sell-paytotal" aria-live="polite">
                 <span className="muted">total</span>
-                <strong className="num" style={mode !== 'voucher' && !empty && !q.fresh ? { opacity: .5 } : undefined}>{money(total ?? 0)}</strong>
+                <strong className="num" style={mode !== 'voucher' && !empty && !q.fresh ? { opacity: .5 } : undefined}>{q.error ? '—' : money(total ?? 0)}</strong>
               </div>
               <div className="staff-sell-paybtn">
                 <Button variant="primary" size="big" block disabled={blocker !== null} onClick={() => { pay.clear(); setGone(null); setStage('pay'); window.scrollTo(0, 0) }}>take payment</Button>
                 {blocker ? <p className="small muted staff-sell-blocker" role="status">{blocker}</p> : null}
+                {q.error && blocker === q.error.message ? <Button size="small" block style={{ marginTop: 8 }} onClick={q.again}>try again</Button> : null}
               </div>
             </div>
           </div>

@@ -59,7 +59,7 @@ export function Ask() {
           </div>
           <Link to="/privacy" className="link small">{t('ask.choose')}</Link>
         </div>
-        {config.practice ? <p className="faint small">{t('ask.practice')}</p> : null}
+        {config.practice && (stats || ads.length > 0) ? <p className="faint small">{t('ask.practice')}</p> : null}
         {say.error && refused === config ? <Note tone="bad">{errorText(say.error)}</Note> : null}
       </div>
     </section>

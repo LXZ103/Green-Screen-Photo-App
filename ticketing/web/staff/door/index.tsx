@@ -4,16 +4,16 @@ import type { ScanResult, ScanTicket } from '../../../shared/api-staff'
 import { codeFromScan } from '../../../shared/codes'
 import { clock, tl } from '../../../shared/format'
 import { api, ApiFailure, qs } from '../../lib/api'
-import { useAction, useStored } from '../../lib/hooks'
+import { useAction, useStaffSession, useStored } from '../../lib/hooks'
 import { atLeast } from '../../lib/session'
 import { Button, Icon, Note, Sheet, type IconName } from '../../ui/kit'
 import type { StaffAreaProps } from '../types'
 import { useCamera } from './camera'
 import { FindPanel } from './find'
-import { Answer, CameraNotice, CodePanel, Counts, Glyph, Mark, Today, type Detail, type Shown, type TodayList, type UndoTarget } from './parts'
+import { Answer, CameraNotice, CodePanel, Counts, cursorAfter, Glyph, Mark, Today, type Detail, type Shown, type TodayList, type UndoTarget } from './parts'
 import { signal, wakeSound, type Signal } from './sound'
 import { useWedge } from './wedge'
-import { admit, atVenue, HEADLINE, sentenceOf, TONE, undoneLine, usedLine, whenFor, type Source, type Tone } from './words'
+import { admit, atVenue, HEADLINE, sentenceOf, TONE, typedBy, undoneLine, usedLine, whenFor, type Source, type Tone } from './words'
 import './door.css'
 
 // The door: the screen staff hold at the entrance, on a phone in one hand or a tablet on a stand.
@@ -57,7 +57,7 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 const ticketsWord = (n: number): string => `${n} ticket${n === 1 ? '' : 's'}`
 /** why a check got no answer, and what that means for the ticket (or the n tickets) in hand */
 function lostWords(e: ApiFailure, n = 1): string {
-  const why = e.code === 'offline' ? 'no connection' : e.code === 'slow' ? 'no answer yet' : e.status === 401 ? 'you are signed out' : null
+  const why = e.code === 'offline' ? 'no connection' : e.code === 'slow' ? 'no answer yet' : e.status === 401 ? 'you were signed out' : null
   return why ? `${why}. ${n === 1 ? 'this ticket is' : `${ticketsWord(n)} are`} not checked.` : e.message
 }
 
@@ -166,8 +166,7 @@ export default function Door({ me, run, onExit }: StaffAreaProps) {
 
   /** what a failed call says about the whole screen */
   const failed = useCallback((e: ApiFailure) => {
-    if (e.status === 401) setSignedOut(true)
-    else if (e.code === 'offline') setTrouble('offline')
+    if (e.code === 'offline') setTrouble('offline')
     else if (e.status >= 500 || e.code === 'slow') setTrouble('server')
   }, [])
 
@@ -186,6 +185,9 @@ export default function Door({ me, run, onExit }: StaffAreaProps) {
     }
   }, [run.id, failed])
   useEffect(() => { void loadBoard() }, [loadBoard])
+  // the sign-in form comes up over this screen by itself (lib/session.tsx). Until somebody has signed in no ticket is read
+  useStaffSession('gone', () => setSignedOut(true))
+  useStaffSession('back', () => { setSignedOut(false); void loadBoard() })
   useEffect(() => {
     // while there is trouble, look often: this is how the screen notices the connection is back
     const id = window.setInterval(() => { if (document.visibilityState === 'visible') void loadBoard() }, trouble ? BOARD_WHEN_DOWN_MS : BOARD_EVERY_MS)
@@ -438,11 +440,11 @@ export default function Door({ me, run, onExit }: StaffAreaProps) {
               ) : null}
             </section>
             <section className="staff-door-panel" hidden={showing !== 'code'} aria-label="type a code">
-              <CodePanel active={showing === 'code'} busy={busy} onCheck={text => void check(text, 'typed')} />
+              <CodePanel cursor={showing !== 'code' ? false : blocked ? undefined : cursorAfter(shown)} onCheck={text => void check(text, typedBy(text, busy))} />
             </section>
             <section className="staff-door-panel" hidden={showing !== 'find'} aria-label="find a guest">
               <FindPanel runId={run.id} timezone={run.timezone} today={today} changed={changed} active={showing === 'find'} busy={busy}
-                mayUndo={t => t.status === 'used' && mayUndo(t.used_at)} onCheck={text => void check(text, 'typed')} onLetIn={t => void check(t.code, 'list')}
+                mayUndo={t => t.status === 'used' && mayUndo(t.used_at)} onCheck={text => void check(text, typedBy(text, busy))} onLetIn={t => void check(t.code, 'list')}
                 onLetAll={(tickets, about) => void letAll(tickets, about)} onUndo={askUndo} onFailure={failed} />
             </section>
             <section className="staff-door-today" hidden={!wide && showing !== 'today'} aria-label="today">
@@ -469,13 +471,6 @@ export default function Door({ me, run, onExit }: StaffAreaProps) {
           ) : null}
           {busy && !shown ? <div className="staff-door-checking" role="status"><div><span className="spinner" />checking{hurried ? <small>wait: one ticket at a time</small> : null}</div></div> : null}
           {shown && !signedOut ? <Answer key={shown.id} shown={shown} busy={busy} onClose={dismiss} onUndo={askUndo} /> : null}
-          {signedOut ? (
-            <div className="staff-door-cover" role="alert" data-trouble="signed-out">
-              <h2>signed out</h2>
-              <p>sign in again to carry on checking tickets.</p>
-              <Button variant="white" size="big" onClick={() => window.location.reload()}>sign in again</Button>
-            </div>
-          ) : null}
         </div>
       </div>
 

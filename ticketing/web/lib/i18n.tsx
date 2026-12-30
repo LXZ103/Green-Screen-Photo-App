@@ -6,8 +6,8 @@ import { formatMoney } from '../../shared/money'
 
 export interface I18n {
   locale: Locale
-  /** the guest picks a language: remembered on this device */
-  setLocale(l: Locale): void
+  /** the guest picks a language: remembered on this device. keep: false when only an email speaks it, which is nobody's choice */
+  setLocale(l: Locale, keep?: boolean): void
   /** a venue offers its own language: used only when we could not tell the guest's from their browser and they have not picked one */
   suggest(l: Locale): void
   /** the words for a key in the guest's language */
@@ -48,7 +48,7 @@ export function LocaleProvider({ children, fixed }: { children: ReactNode; fixed
   useEffect(() => { document.documentElement.lang = locale }, [locale])
   const value = useMemo<I18n>(() => ({
     locale,
-    setLocale: l => { setState({ locale: l, sure: true }); try { localStorage.setItem(STORE, l) } catch { /* keep it for this visit */ } },
+    setLocale: (l, keep = true) => { setState({ locale: l, sure: true }); if (keep) try { localStorage.setItem(STORE, l) } catch { /* keep it for this visit */ } },
     suggest: l => setState(s => (s.sure || s.locale === l ? s : { locale: l, sure: false })),
     t: (key, vars) => translate(locale, key, vars),
     tx: (key, vars) => translate(locale, key).split(/(\{\w+\})/).map((part, i) => {

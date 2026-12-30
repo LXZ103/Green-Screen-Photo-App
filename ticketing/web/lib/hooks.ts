@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiFailure } from './api'
+import { ApiFailure, staffSession } from './api'
 
 export interface Loaded<T> { data: T | undefined; error: ApiFailure | null; loading: boolean; reload: () => void; set: (value: T) => void }
 
-/** loads something when the page opens and again whenever deps change; an answer that arrives too late is dropped */
+/** runs when the session of staff has ended ('gone'), and when the same person is signed in again ('back'): see session.tsx */
+export function useStaffSession(what: 'gone' | 'back', run: () => void): void {
+  const latest = useRef(run)
+  latest.current = run
+  useEffect(() => {
+    const told = () => latest.current()
+    staffSession.addEventListener(what, told)
+    return () => staffSession.removeEventListener(what, told)
+  }, [what])
+}
+
+/** loads something when the page opens, again whenever deps change, and after signing in again: nothing on the page is then older than that. An answer that arrives too late is dropped */
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
   const [state, setState] = useState<{ data: T | undefined; error: ApiFailure | null; loading: boolean }>({ data: undefined, error: null, loading: true })
   const [turn, setTurn] = useState(0)
@@ -17,7 +28,9 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, turn])
-  return { ...state, reload: useCallback(() => setTurn(t => t + 1), []), set: useCallback((data: T) => setState({ data, error: null, loading: false }), []) }
+  const reload = useCallback(() => setTurn(t => t + 1), [])
+  useStaffSession('back', reload)
+  return { ...state, reload, set: useCallback((data: T) => setState({ data, error: null, loading: false }), []) }
 }
 
 /** runs something when a button is pressed: says when it is busy and what went wrong */

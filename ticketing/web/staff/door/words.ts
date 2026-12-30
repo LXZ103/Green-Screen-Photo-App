@@ -7,6 +7,8 @@ import { clock, shortDate } from '../../../shared/format'
 export type Tone = 'ok' | 'ask' | 'no' | 'lost' | 'done'
 /** how a code reached us: the camera, a handheld scanner, typed by hand, or picked from the list of a guest's tickets */
 export type Source = 'camera' | 'scanner' | 'typed' | 'list'
+/** how what stands in a field got there: nobody types a link by hand, or a whole code while the one before is still being checked */
+export const typedBy = (text: string, busy: boolean): Source => (busy || text.includes('/t/') ? 'scanner' : 'typed')
 
 export const TONE: Record<ScanResult['result'], Tone> = { ok: 'ok', warn: 'ask', reject: 'no' }
 

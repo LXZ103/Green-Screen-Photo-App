@@ -158,14 +158,17 @@ export function CameraNotice({ state, onRetry, onTurnOn }: { state: Exclude<Came
 }
 
 // ---- by hand: the code under the QR code ----
-export function CodePanel({ active, busy, onCheck }: { active: boolean; busy: boolean; onCheck: (text: string) => void }) {
+/** whether the cursor belongs in the code box: again once the answer has gone. One that waits for a person puts it away, and with it the keyboard of a phone, which would cover the buttons; "let in" leaves it as it is */
+export const cursorAfter = (shown: Shown | null): boolean | undefined => (!shown ? true : shown.tone === 'ok' || shown.tone === 'done' ? undefined : false)
+
+export function CodePanel({ cursor, onCheck }: { cursor: boolean | undefined; onCheck: (text: string) => void }) {
   const [text, setText] = useState('')
   const id = useId()
-  useEffect(() => { if (active) document.getElementById(id)?.focus() }, [active, id])
+  useEffect(() => { const box = document.getElementById(id); if (cursor) box?.focus(); else if (cursor === false) box?.blur() }, [cursor, id])
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const typed = text.trim()
-    if (!typed || busy) return
+    if (!typed) return
     setText('')
     onCheck(typed)
   }
@@ -175,7 +178,8 @@ export function CodePanel({ active, busy, onCheck }: { active: boolean; busy: bo
         <TextInput id={id} className="mono staff-door-code" value={text} onChange={e => setText(e.target.value)} placeholder="ABCD EFGH JKMN PQRS" maxLength={600}
           autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} enterKeyHint="go" />
       </Field>
-      <Button type="submit" variant="white" size="big" block busy={busy} disabled={!text.trim()}>check ticket</Button>
+      {/* never switched off while a ticket is checked: enter would do nothing then, and the next ticket of a scanner would lie in the box without a word */}
+      <Button type="submit" variant="white" size="big" block disabled={!text.trim()}>check ticket</Button>
     </form>
   )
 }

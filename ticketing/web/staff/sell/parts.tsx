@@ -4,7 +4,7 @@ import type { BoxOfficeDay, StaffOrder, StaffQuote, StaffQuoteInput } from '../.
 import { clock, longDate, moment, shortDate, tl, wholeAddress } from '../../../shared/format'
 import { formatMoney } from '../../../shared/money'
 import { api, ApiFailure, qs } from '../../lib/api'
-import { useLoad } from '../../lib/hooks'
+import { useLoad, useStaffSession } from '../../lib/hooks'
 import { Button, Qr } from '../../ui/kit'
 import './boxoffice.css'
 
@@ -58,24 +58,28 @@ export const useDay = (runId: string, date: string | undefined) => useLoad(() =>
 
 /**
  * The server's price for what is in the basket, asked again a moment after it changes.
- * quote is the last answer (it may be for the basket as it was a moment ago); fresh says it is for the basket as it is now.
+ * quote is the last answer (it may be for the basket as it was a moment ago, or from before the last try failed); fresh says it is for the basket as it is now.
  */
 export function useQuote(body: StaffQuoteInput | null): { quote: StaffQuote | null; error: ApiFailure | null; fresh: boolean; again: () => void } {
   const key = body ? JSON.stringify(body) : ''
+  /** key: the basket the quote is for; '' when the last try failed, because then it is not known whether it still holds */
   const [state, setState] = useState<{ key: string; quote: StaffQuote | null; error: ApiFailure | null }>({ key: '', quote: null, error: null })
   const [turn, setTurn] = useState(0)
+  const again = () => setTurn(t => t + 1)
+  useStaffSession('back', again)
   useEffect(() => {
     if (!key) { setState({ key: '', quote: null, error: null }); return }
     let live = true
+    setState(s => (s.error ? { ...s, error: null } : s))
     const timer = setTimeout(() => {
       api.post<StaffQuote>('/api/staff/quote', JSON.parse(key)).then(
         quote => { if (live) setState({ key, quote, error: null }) },
-        e => { if (live) setState({ key, quote: null, error: e instanceof ApiFailure ? e : new ApiFailure(0, 'error', String(e?.message ?? e)) }) },
+        e => { if (live) setState(s => ({ key: '', quote: s.quote, error: e instanceof ApiFailure ? e : new ApiFailure(0, 'error', String(e?.message ?? e)) })) },
       )
     }, 160)
     return () => { live = false; clearTimeout(timer) }
   }, [key, turn])
-  return { quote: key ? state.quote : null, error: key && state.key === key ? state.error : null, fresh: !!key && state.key === key && !!state.quote, again: () => setTurn(t => t + 1) }
+  return { quote: key ? state.quote : null, error: key ? state.error : null, fresh: !!key && state.key === key, again }
 }
 
 /** the bar every area starts with: the way back, the area's name, the exhibition being worked on */

@@ -310,6 +310,16 @@ describe('the question at the foot of a page', () => {
     }
   })
 
+  it('says that practice mode loads nothing only where there is something to load, and so does /privacy: about the link alone that would answer a question nobody asked', async () => {
+    given.arrived = true
+    /** each of the two screens in each language: [is it there?, does it say so?] */
+    const all = async () => { const found: boolean[][] = []; for (const Screen of [Ask, Choices]) for (const locale of ['en', 'es'] as const) { const s = await sees(Screen, { locale }); found.push([s.draw() !== GONE, s.words().includes(translate(locale, 'ask.practice'))]) } return found }
+    expect(await all()).toEqual(Array(4).fill([true, false]))
+    await setUp()
+    expect(await all()).toEqual(Array(4).fill([true, true]))
+    given.arrived = false
+  })
+
   it('is there while there is something to ask, and for a visit without trackers only when something came along', async () => {
     expect((await asked()).ask).toBe('arrived')
     given.arrived = false

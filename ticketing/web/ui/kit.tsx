@@ -83,8 +83,8 @@ export function nextInside(panel: HTMLElement, at: Element | null, back: boolean
 /** the panels that are open, the top one last: only that one listens to the keyboard */
 const panels: object[] = []
 
-/** a panel over the page. Esc and a click outside close it; focus moves into it, stays there while it is open and comes back afterwards. */
-export function Sheet({ open, onClose, title, wide, closeLabel = 'close', children }: { open: boolean; onClose: () => void; title: ReactNode; wide?: boolean; closeLabel?: string; children: ReactNode }) {
+/** a panel over the page. Esc and a click outside close it; focus moves into it, stays there while it is open and comes back afterwards. Without onClose it cannot be put away, and nothing behind it can be read. */
+export function Sheet({ open, onClose, title, wide, closeLabel = 'close', children }: { open: boolean; onClose?: () => void; title: ReactNode; wide?: boolean; closeLabel?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   // kept aside, so a page that draws itself again does not take the focus out of the field someone is typing in
   const close = useRef(onClose)
@@ -100,23 +100,26 @@ export function Sheet({ open, onClose, title, wide, closeLabel = 'close', childr
     const before = opener.current as HTMLElement | null
     const key = (e: KeyboardEvent) => {
       if (panels[panels.length - 1] !== me) return
-      if (e.key === 'Escape') close.current()
+      if (e.key === 'Escape') close.current?.()
       const to = e.key === 'Tab' && ref.current ? nextInside(ref.current, document.activeElement, e.shiftKey) : null
       if (to) { e.preventDefault(); to.focus() }
     }
     document.addEventListener('keydown', key)
-    const scroll = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     ref.current?.focus()
-    return () => { panels.splice(panels.indexOf(me), 1); document.removeEventListener('keydown', key); document.body.style.overflow = scroll; before?.focus?.() }
+    return () => {
+      panels.splice(panels.indexOf(me), 1); document.removeEventListener('keydown', key)
+      if (!panels.length) document.body.style.overflow = ''   // two panels can go at once, the lower one first
+      before?.focus?.()
+    }
   }, [open])
   if (!open) return null
   return (
-    <div className="sheet-back no-print" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+    <div className={`sheet-back no-print ${onClose ? '' : 'shut'}`} onMouseDown={e => { if (e.target === e.currentTarget) onClose?.() }}>
       <div className={`sheet ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref}>
         <header>
           <h2 id={titleId}>{title}</h2>
-          <Button size="small" icon="x" aria-label={closeLabel} onClick={onClose} />
+          {onClose ? <Button size="small" icon="x" aria-label={closeLabel} onClick={onClose} /> : null}
         </header>
         {children}
       </div>

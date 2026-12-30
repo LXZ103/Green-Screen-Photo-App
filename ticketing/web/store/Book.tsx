@@ -418,14 +418,14 @@ export function Flow({ run, several, onStopped }: { run: RunDetail; several?: bo
           <div className="stack grow" style={{ gap: 0, minWidth: 0 }}>
             <span className="faint tiny store-bar-city">{run.venue.city}</span>
             {step === 'when' ? (
-              <span className={bookable ? 'strong store-clip' : 'muted'}>{bookable ? whenShort : none ? t('cal.soldOut') : access === 'timed' && date ? t('book.chooseTime') : access === 'open' ? t('way.open.title') : t('book.chooseDate')}</span>
+              <span className={bookable ? 'strong' : 'muted'}>{bookable ? whenShort : none ? t('cal.soldOut') : access === 'timed' && date ? t('book.chooseTime') : access === 'open' ? t('way.open.title') : t('book.chooseDate')}</span>
             ) : pricing || noPrice ? (
               <>
                 {pricing ? <span className={`strong num ${fresh ? '' : 'stale'}`}>{m(pricing.total)}</span> : <span className="muted">{t('book.noPrice')}</span>}
                 {noPrice ? <span><button type="button" className="link small" onClick={() => { setMissed(null); askAgain() }}>{t('common.tryAgain')}</button></span>
-                  : <span className="faint tiny store-clip">{n('book.tickets', tickets)} · {whenShort}</span>}
+                  : <span className="faint tiny">{n('book.tickets', tickets)} · {whenShort}</span>}
               </>
-            ) : tickets ? <Spinner small label={t('common.loading')} /> : <span className="muted store-clip">{t('book.chooseTickets')}</span>}
+            ) : tickets ? <Spinner small label={t('common.loading')} /> : <span className="muted">{t('book.chooseTickets')}</span>}
           </div>
           {/* the keys keep these three apart: as one button, "continue" would turn into the form's own button while it is being pressed and send the form in the same press */}
           {step === 'you'

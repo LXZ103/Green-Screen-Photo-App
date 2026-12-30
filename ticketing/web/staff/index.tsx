@@ -32,8 +32,8 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
   const path = usePath()
   const runs = useLoad(() => api.get<StaffRun[]>('/api/staff/runs'), [])
   const [runId, setRunId] = useStored<string | null>('is_staff_run', null)
-  if (runs.error) return <Failed error={runs.error} retry={runs.reload} />
-  if (!runs.data) return <Loading />
+  // a list that could not be loaded again takes nobody out of the middle of a sale
+  if (!runs.data) return runs.error ? <Failed error={runs.error} retry={runs.reload} /> : <Loading />
   const run = runs.data.find(r => r.id === runId) ?? null
   const areas = AREAS.filter(a => atLeast(me, a.min))
   const open = areas.map(a => ({ a, m: matchPath(`/staff/${a.path}/*`, path) })).find(x => x.m)

@@ -2,12 +2,13 @@
 // of the news list, of the waiting lists and of their emails, for guests and for staff, as the whole app draws them.
 import { act, createElement as h } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { sql } from '../server/db/index'
 import { seedOne } from '../server/db/seed/index'
+import { createStaff } from '../server/domain/auth'
 import { queueEmails } from '../server/domain/emails'
 import { newsPaid } from '../server/domain/news'
-import { buyer, FIXTURE, makeWorld, type Visitor, type World } from './helpers'
+import { buyer, FIXTURE, makeWorld, OWNER, type Visitor, type World } from './helpers'
 
 let w: World, guest: Visitor
 beforeEach(async () => { w = await makeWorld(); guest = w.visitor('10.0.0.7'); await w.signIn() })
@@ -435,7 +436,7 @@ describe('what staff see and download', () => {
 
 /** an element or a piece of text on that page */
 class Piece {
-  parentNode: Piece | null = null; childNodes: Piece[] = []; namespaceURI = 'http://www.w3.org/1999/xhtml'; style: { display?: string; setProperty(): void } = { setProperty() {} }; checked = false; selected = false; scrollTop = 0
+  parentNode: Piece | null = null; childNodes: Piece[] = []; namespaceURI = 'http://www.w3.org/1999/xhtml'; style: { display?: string; overflow?: string; setProperty(): void } = { setProperty() {} }; checked = false; selected = false; scrollTop = 0
   private said = new Map<string, string>(); private typed?: string
   constructor(readonly nodeType: number, readonly nodeName: string, public nodeValue: string | null = null) {}
   get tagName() { return this.nodeName } get ownerDocument() { return document } get parentElement() { return this.parentNode }
@@ -448,8 +449,8 @@ class Piece {
   removeChild(c: Piece) { if (c.contains(focused())) focused().blur(); this.childNodes = this.childNodes.filter(x => x !== c); c.parentNode = null; return c }
   contains(o: Piece | null): boolean { return !!o && (o === this || this.contains(o.parentNode)) }
   setAttribute(name: string, value: unknown) { this.said.set(name, String(value)) } getAttribute(name: string) { return this.said.get(name) ?? null } removeAttribute(name: string) { this.said.delete(name) }
-  toggleAttribute(name: string, on: boolean) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name) } getBoundingClientRect() { return { top: 0, bottom: 0 } }
-  addEventListener() {} removeEventListener() {} scrollIntoView() {} getClientRects() { return [this] }
+  toggleAttribute(name: string, on: boolean) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name) } getBoundingClientRect() { return { top: 0, bottom: 0 } } classList = { add() {}, remove() {} }
+  addEventListener() {} removeEventListener() {} scrollIntoView() {} select() {} getClientRects() { return [this] }
   focus() { Object.assign(document, { activeElement: this }) } blur() { Object.assign(document, { activeElement: document.body }) }
   /** the few selectors that are needed: "a, b", "outer inner", tag, .class, [name] and [name="value"] */
   matches(path: string): boolean {
@@ -468,6 +469,9 @@ const dom = (e: Piece) => e as unknown as Element
 let root: Root | null = null, body: Piece, react: typeof import('react-dom/test-utils')['Simulate']
 /** what the page asked for, and how much of it has no answer yet: every page counts its own, or one that is left waiting holds up all after it · without a connection when `offline` */
 let asked: { path: string; method: string; body?: any }[] = [], open = { n: 0 }, offline = false
+/** what listens to the whole page */
+let hears: Record<string, Set<(e: unknown) => void>> = {}
+const happens = async (what: string, e: unknown = {}) => { await act(async () => { hears[what]?.forEach(f => f(e)) }); await settle() }
 /** the page's own clocks: they stop when it is closed */
 let timers: NodeJS.Timeout[] = []
 const { setTimeout: timer } = globalThis
@@ -477,19 +481,20 @@ beforeEach(() => { vi.stubGlobal('fetch', service) })
 let settling: Promise<void> = Promise.resolve()
 /** until everything the page asks for is answered and drawn, or the page is closed */
 const settle = (ms = 1): Promise<void> => (settling = (async () => { const page = open; for (let quiet = 0; quiet < 3 && page === open; quiet = page.n ? 0 : quiet + 1) await act(() => new Promise<void>(r => setTimeout(r, quiet ? 1 : ms))) })())
-/** somebody opens an address in a browser that has never been here. state: what that browser kept beside the page, when it is one step back that leads here */
-async function visit(path: string, who: Visitor = guest, state: unknown = null): Promise<void> {
+/** somebody opens an address in a browser that has never been here. state: what that browser kept beside the page, when it is one step back that leads here. keeps: what it kept from another day */
+async function visit(path: string, who: Visitor = guest, state: unknown = null, keeps: Record<string, string> = {}): Promise<void> {
   await close()
-  const el = (name: string) => new Piece(1, name), html = el('html'), kept = new Map<string, string>(), location = new URL(path, 'http://test'), page = open
-  body = html.appendChild(el('body')); asked = []; offline = false
+  const el = (name: string) => new Piece(1, name), html = el('html'), kept = new Map(Object.entries(keeps)), location = new URL(path, 'http://test'), page = open
+  body = html.appendChild(el('body')); asked = []; hears = {}; offline = false
   const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v) }, removeItem: (k: string) => { kept.delete(k) } }
   const document = {
-    nodeType: 9, documentElement: html, body, activeElement: body, title: '', referrer: '', addEventListener() {}, removeEventListener() {}, querySelector: (p: string) => body.querySelector(p),
+    nodeType: 9, documentElement: html, body, activeElement: body, title: '', referrer: '', visibilityState: 'visible',
+    addEventListener(what: string, f: (e: unknown) => void) { (hears[what] ??= new Set()).add(f) }, removeEventListener(what: string, f: (e: unknown) => void) { hears[what]?.delete(f) }, querySelector: (p: string) => body.querySelector(p), getElementById: (id: string) => body.querySelector(`[id="${id}"]`),
     createElement: el, createElementNS: (_: string, name: string) => el(name), createTextNode: (text: string) => new Piece(3, '#text', text),
   }
   const browser = {
     document, location, localStorage: storage, sessionStorage: storage, navigator: { languages: ['en'], userAgent: '' }, history: { state, pushState(s: unknown, _: string, to: string) { this.state = s; location.href = new URL(to, location).href }, replaceState(s: unknown, _: string, to: string) { this.state = s; location.href = new URL(to, location).href } },
-    Element: Piece, HTMLElement: Piece, HTMLIFrameElement: class {}, addEventListener() {}, removeEventListener() {}, scrollTo() {}, setTimeout: (f: () => void, ms?: number) => { const t = timer(f, ms); timers.push(t); return t }, requestAnimationFrame: (f: () => void) => setTimeout(f, 0),
+    Element: Piece, HTMLElement: Piece, HTMLIFrameElement: class {}, addEventListener() {}, removeEventListener() {}, scrollTo() {}, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), clearTimeout, setInterval, clearInterval, setTimeout: (f: () => void, ms?: number) => { const t = timer(f, ms); timers.push(t); return t }, requestAnimationFrame: (f: () => void) => setTimeout(f, 0),
     fetch: async (to: string, o: { method: string; body: string }) => {
       if (!to.startsWith('/')) return service(to)
       const body = o.body && JSON.parse(o.body)
@@ -503,6 +508,7 @@ async function visit(path: string, who: Visitor = guest, state: unknown = null):
   }
   for (const [name, value] of Object.entries({ ...browser, window: browser, IS_REACT_ACT_ENVIRONMENT: true })) vi.stubGlobal(name, value)
   const { createRoot } = await import('react-dom/client'), { App } = await import('../web/App')
+  if (path.startsWith('/staff')) await Promise.all([import('../web/staff/index'), import('../web/staff/sell/index'), import('../web/staff/orders/index'), import('../web/staff/day/index'), import('../web/staff/door/index')])
   react = (await import('react-dom/test-utils')).Simulate
   // (loaded before they are asked for, so that nobody has to wait for them)
   await Promise.all(path.startsWith('/admin') ? [import('../web/admin/index'), import('../web/admin/marketing/news'), import('../web/admin/people/emails'), import('../web/admin/orders/index'), import('../web/admin/ops/vouchers')] : [import('../web/store/index')])
@@ -518,7 +524,7 @@ async function close(): Promise<void> {
 afterEach(async () => { await close(); vi.unstubAllGlobals() })
 
 /** the part of the page that can be used: a question lies over everything else */
-const top = (): Piece => body.querySelector('.sheet') ?? body
+const top = (): Piece => body.all('.sheet').at(-1) ?? body
 /** what a button or a link is called */
 const called = (e: Piece): string => (e.getAttribute('aria-label') ?? e.textContent).toLowerCase()
 async function click(name: string | RegExp, inside: Piece = top()): Promise<void> {
@@ -632,6 +638,15 @@ describe('the page behind the link in an email', () => {
     // whoever opens the same email again later sees that it worked, and may want to stop
     await visit(`/n/${link}`)
     expect([see('main'), red(), posts()]).toEqual(['estás en la lista de noticias de Imagine.\ndejar de recibirlas', ['dejar de recibirlas'], []])
+  })
+
+  it('leaves the language to a guest who has chosen one in this browser: the email decides only for somebody who has not', async () => {
+    const said = await words('es'), spanish = (await pay(await order('ana@example.test', { news: said.id, locale: 'es' }))).news, english = await joins('ben@example.test')
+    for (const [link, chosen, shown] of [[spanish, 'en', 'en'], [english, 'es', 'es'], [spanish, null, 'es'], [english, null, 'en']] as const) {
+      await visit(`/n/${link}`, guest, null, chosen ? { is_locale: chosen } : {})
+      expect([document.documentElement.lang, red()], `${link === spanish ? 'es' : 'en'} ${chosen}`).toEqual([shown, [shown === 'es' ? 'dejar de recibirlas' : 'stop']])
+      expect(localStorage.getItem('is_locale')).toBe(chosen)   // what an email speaks is not kept as if the guest had chosen it: the next one, in the other language, would no longer decide
+    }
   })
 
   it('says what went wrong, and the next press counts', async () => {
@@ -1044,6 +1059,218 @@ describe('the menu of the back office', () => {
     expect(now()).toEqual(['orders', { top: 150, bottom: 200 }, false])
     await click('emails', menu())
     expect(now()).toEqual(['emails', { top: 175, bottom: 225 }, true])
+  })
+})
+
+describe('a page of staff', () => {
+  const opened = (path: string) => visit(path, w, null, { is_staff_run: JSON.stringify(w.runId) })
+  /** somebody signs out in another tab of the same browser, or starts a kiosk there */
+  const ends = () => w.api('POST', '/api/auth/logout')
+  const signIn = async (password: string) => { await type('password', password); await click('sign in') }
+  const PANEL = 'you are signed out\nsign in again to go on where you were. if somebody else signs in, this page starts from the beginning.\nemail\npassword\nsign in'
+  const OUT = 'you were signed out, so that was not done. try it again'
+  /** a hand scanner types into whatever has the cursor, and presses enter: that does nothing while the button of the form is switched off */
+  const scan = async (text: string) => {
+    const e = focused(), form = e.closest('form')!
+    e.value = text; await act(async () => { react.change(dom(e)) })
+    if (form.querySelector('button[type="submit"]')!.getAttribute('disabled') === null) await act(async () => { react.submit(dom(form)) })
+    await settle()
+  }
+  /** a basket is priced a moment after the last press */
+  const priced = () => settle(350)
+  const total = () => see('.staff-sell-paytotal').replace('\n', ' ')
+
+  it('whose session has ended has the sign-in form over it by itself. The same person goes on in the middle of the sale, and that is made once', async () => {
+    await opened('/staff/sell')
+    await click('more: adult'); await click('more: adult'); await priced()
+    await click('take payment'); await click('$50')
+    await ends()
+    await click('cash taken · finish sale')
+    expect([see(top()), field('email').value, focused() === field('password'), top().all('button').map(called)]).toEqual([PANEL, OWNER.email, true, ['sign in']])   // nothing puts it away
+    // a scanner at the desk types a ticket into that field: it is not sent as a password, because after a few wrong ones nobody can sign in for a while
+    asked = []
+    await signIn('http://test/t/ABCDEFGH23456789')
+    expect([see('.sheet .note'), field('password').value, asked]).toEqual(['that was a scanned code, not a password. sign in first, then scan it again.', '', []])
+    await signIn('not-the-password')
+    expect(see('.sheet .note')).toBe('that email and password do not match')
+    await signIn(OWNER.password)
+    expect(body.querySelector('.sheet')).toBeNull()
+    expect(see('.staff-sell')).toMatch(new RegExp(`2 × adult\\$40\n(?:.*\n)*to pay\n\\$44\n(?:.*\n)*change to give back\n\\$6\n${OUT}\ncash taken · finish sale$`))
+    await click('cash taken · finish sale')
+    expect(see('.staff-sell')).toMatch(/sold · order .*\n\$44 · cash/)
+    expect(await w.db.query(sql`select total, status from orders`)).toEqual([{ total: 4400, status: 'paid' }])
+  })
+
+  it('is told so by what a person asks for, and never by a wrong password or a kiosk whose key was switched off', async () => {
+    const { api, setDeviceToken, staffSession } = await import('../web/lib/api'), ended = vi.fn()
+    await visit('/')
+    staffSession.addEventListener('gone', ended)
+    onTestFinished(() => { staffSession.removeEventListener('gone', ended); setDeviceToken(null) })
+    await expect(api.post('/api/auth/login', { email: OWNER.email, password: 'not-the-password' })).rejects.toThrow('that email and password do not match')
+    setDeviceToken('switched-off')
+    await expect(api.get('/api/staff/runs')).rejects.toMatchObject({ status: 401, message: 'sign in first' })
+    expect(ended).not.toHaveBeenCalled()
+    setDeviceToken(null)
+    await expect(api.get('/api/staff/runs')).rejects.toMatchObject({ status: 401, message: OUT })
+    expect(ended).toHaveBeenCalledTimes(1)
+    // what was asked before somebody signed in and is answered after it says nothing about now: the form would come back by itself
+    const ask = fetch
+    let answer = () => {}
+    vi.stubGlobal('fetch', async (to: string, o: RequestInit) => { const r = await ask(to, o); if (to === '/api/staff/runs') await new Promise<void>(go => { answer = go }); return r })
+    const old = api.get('/api/staff/runs').catch(e => e)
+    await api.post('/api/auth/login', { email: OWNER.email, password: OWNER.password })
+    answer()
+    expect(await old).toMatchObject({ status: 401, message: OUT })
+    expect(ended).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks who is signed in when it comes back into view, and when a file is pressed: the browser fetches that by itself, and would only not get it', async () => {
+    await joins('ana@example.test')
+    await opened('/admin/news')
+    await ends()
+    await happens('visibilitychange')
+    expect(see(top())).toBe(PANEL)
+    await signIn(OWNER.password)
+    expect(body.querySelector('.sheet')).toBeNull()
+    await click('download the list')
+    const [no, file] = ['cancel', 'download'].map(name => top().all('button, a').find(b => called(b) === name)!)
+    await ends()
+    asked = []
+    await happens('click', { target: no })
+    expect([asked, body.all('.sheet').length]).toEqual([[], 1])
+    await happens('click', { target: file })
+    expect(see(top())).toBe(PANEL)
+    await signIn(OWNER.password)
+    expect(see(top())).toMatch(/^download 1 address\?/)
+  })
+
+  it('starts from the beginning when somebody else signs in, also with a password that looks like the code of a ticket', async () => {
+    await createStaff(w.db, w.orgId, { email: 'desk@example.test', name: 'Example Seller', role: 'box_office', password: 'abcdEFGH23456789' })
+    await opened('/staff/sell')
+    await click('more: adult'); await priced()
+    await ends()
+    await click('more: child'); await priced()
+    await type('email', 'desk@example.test'); await signIn('abcdEFGH23456789')
+    expect([body.querySelector('.sheet'), see('.staff-sell-summary'), total()]).toEqual([null, 'this sale\nnothing chosen yet.\napply', 'total $0'])
+    // a question that was open under the form goes with it, and the page can be scrolled again
+    const { number } = await pay(await order('ana@example.test', { tickets: [{ id: w.ids.flex, qty: 2 }] }))
+    await w.api('POST', '/api/auth/login', { email: OWNER.email, password: OWNER.password })
+    await opened('/staff/orders')
+    await scan(number)
+    await ends()
+    await click('refund'); await priced()
+    expect([body.all('.sheet').length, see(top()), body.style.overflow]).toEqual([2, PANEL, 'hidden'])
+    await type('email', 'desk@example.test'); await signIn('abcdEFGH23456789')
+    expect([body.querySelector('.sheet'), body.style.overflow]).toEqual([null, ''])
+  })
+
+  it('never shows figures of before as if they were those of now, and asks again by itself once the person is back', async () => {
+    await opened('/staff/sell')
+    await click('more: adult'); await priced()
+    expect(total()).toBe('total $22')
+    await ends()
+    await click('more: child'); await priced()
+    expect([see('.staff-sell-summary'), total(), see('.staff-sell-blocker')]).toEqual(['this sale\nno price yet.\napply', 'total —', OUT])
+    await signIn(OWNER.password); await priced()
+    expect([total(), see('.staff-sell-summary')]).toEqual(['total $33', expect.stringMatching(/1 × adult.*\n1 × child/)])
+    // the totals of a day, which cannot be printed either
+    await opened('/staff/day')
+    const day = () => [see('h2'), body.querySelector('.stack[aria-busy]') !== null, body.all('button').find(b => called(b) === 'print')!.getAttribute('disabled') !== null, body.querySelector('.staff-bo-print') === null]
+    expect(day()).toEqual(['wednesday 10 march 2027 · so far', false, false, false])
+    await ends()
+    await click('the day before')
+    expect([day(), see('.staff-day .note')]).toEqual([['wednesday 10 march 2027 · so far', true, true, true], `${OUT}\ntry again`])   // not on paper either, also with the keys that print
+    await signIn(OWNER.password)
+    expect([day(), body.querySelector('.staff-day .note')]).toEqual([['tuesday 9 march 2027', false, false, false], null])
+  })
+
+  it('takes a payment only at a price the server has given: "nothing to pay" is never said from figures that are missing', async () => {
+    const { code } = (await w.api('POST', '/api/admin/ops/vouchers', { amount: 5000, currency: 'USD', recipient_name: 'Friend', recipient_email: 'friend@example.test', reason: 'a prize', locale: 'en' })).data
+    await opened('/staff/sell')
+    await click('more: adult'); await priced()
+    await click('take payment'); await click('gift voucher'); await type('gift voucher code', code)
+    await click('use this voucher')
+    offline = true
+    await priced()
+    const pays = () => see('.staff-sell-ways')
+    expect(pays()).toContain('no connection: check the internet and try again\ntry again')
+    expect(pays()).not.toMatch(/nothing (left )?to pay|costs nothing/)
+    await expect(click(/finish sale/)).rejects.toThrow('there is not one')
+    offline = false
+    await click('try again'); await priced()
+    expect(pays()).toBe('how are they paying?\nnothing left to pay: the gift voucher covers it.\nfinish sale')
+  })
+
+  it('at the door has the cursor ready for the next ticket of a hand scanner when an answer has gone, and a ticket nobody could check is checked after signing in', async () => {
+    const { tickets: [one, two, three, four, five] } = await pay(await order('ana@example.test', { tickets: [{ id: w.ids.flex, qty: 5 }] }))
+    w.setNow('2027-03-10T11:00:00Z')
+    await opened('/staff/door')
+    expect(focused().nodeName).toBe('body')   // a phone that reads with its camera has no keyboard in the way
+    const headline = () => body.querySelector('.staff-door-headline')?.textContent, ready = () => focused() === field('ticket code')
+    const used = async () => (await w.db.query(sql`select code from tickets where status = 'used'`)).map(t => t.code).sort()
+    // the ticket of a guest right behind another, whose own is still being checked: it is not left lying in the box, or thrown away, without a word
+    for (const [tab, now, next] of [['find guest', four, `http://test/t/${five.code}`], ['type code', three, five.code]] as const) {
+      const ask = fetch
+      let answer = () => {}
+      vi.stubGlobal('fetch', async (to: string, o: RequestInit) => { const r = await ask(to, o); if (to === '/api/door/scan') await new Promise<void>(go => { answer = go }); return r })
+      await click(tab)
+      await scan(`http://test/t/${now.code}`); await scan(next)
+      expect([see('.staff-door-checking'), focused().value]).toEqual([expect.stringContaining('wait: one ticket at a time'), ''])
+      vi.stubGlobal('fetch', ask); await act(async () => { answer() }); await settle()
+      expect(headline()).toBe('admit one')
+      await settle(2600)   // it goes by itself
+    }
+    expect([headline(), ready(), await used()]).toEqual([undefined, true, [three.code, four.code].sort()])
+    await scan('ABCD EFGH')
+    expect([headline(), ready()]).toEqual(['not our ticket', false])   // the keyboard of a phone would cover the button
+    await click('next ticket')
+    expect([headline(), ready()]).toEqual([undefined, true])
+    await scan(`http://test/t/${one.code}`)
+    expect([headline(), ready()]).toEqual(['admit one', true])   // the next one can be scanned while this still stands there
+    await ends()
+    await scan(`http://test/t/${two.code}`)
+    expect([see(top()), focused() === field('password')]).toEqual([PANEL, true])
+    asked = []
+    await scan(`http://test/t/${two.code}`)
+    expect([see('.sheet .note'), asked]).toEqual(['that was a scanned code, not a password. sign in first, then scan it again.', []])
+    await signIn(OWNER.password)
+    expect([see('.staff-door-answer'), ready()]).toEqual(['not checked\nyou were signed out. this ticket is not checked.\ntry again\nclose', false])
+    await click('try again')
+    expect([headline(), await used()]).toEqual(['admit one', [one.code, two.code, three.code, four.code].sort()])
+  })
+
+  it('at the box office does what was asked for in vain once the person is back: the search for an order, and what a refund of it would give back', async () => {
+    await pay(await order('ana@example.test', { tickets: [{ id: w.ids.flex, qty: 2 }] }))
+    await opened('/staff/orders')
+    await ends()
+    await scan('ana@example.test')
+    expect(see(top())).toBe(PANEL)
+    await signIn(OWNER.password)
+    expect([body.querySelector('.sheet'), see('.staff-orders')]).toEqual([null, expect.stringMatching(/1 order found for “ana@example\.test”/)])
+    await click(/ana@example\.test/)
+    await ends()
+    await click('refund'); await priced()
+    expect(see(top())).toBe(PANEL)
+    await signIn(OWNER.password); await priced()
+    expect(see(top())).toContain('goes back\n$81.40\n')
+    // signed out once more with the reason typed: it is still there, and the money goes back once
+    await type('why', 'cannot come')
+    await ends()
+    await click('refund $81.40')
+    await signIn(OWNER.password); await priced()
+    expect([field('why').value, see(top())]).toEqual(['cannot come', expect.stringContaining(OUT)])
+    await click('refund $81.40')
+    expect([body.querySelector('.sheet'), await w.db.query(sql`select amount from payments where kind = 'refund'`)]).toEqual([null, [{ amount: 8140 }]])
+  })
+
+  it('of the back office keeps what was typed, and the list is there after signing in', async () => {
+    for (const email of ['ana@example.test', 'ben@example.test']) await pay(await order(email))
+    await visit('/admin/orders', w)
+    await ends()
+    await type('search orders', 'ana@ex', 350)
+    expect(see(top())).toBe(PANEL)
+    await signIn(OWNER.password)
+    expect([body.querySelector('.sheet'), field('search orders').value, body.all('tbody tr').length, see('tbody')]).toEqual([null, 'ana@ex', 1, expect.stringContaining('ana@example.test')])
   })
 })
 

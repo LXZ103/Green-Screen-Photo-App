@@ -124,6 +124,7 @@ select.input { appearance: none; background-image: url("data:image/svg+xml,%3Csv
 .sheet > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .sheet > header h2 { font-size: 22px; }
 .sheet > header > button { flex: none; }
+.sheet-back.shut { z-index: 70; background: rgba(8, 8, 9, .82); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
 @media (min-width: 640px) { .sheet-back { align-items: center; padding: 24px; } .sheet { border-radius: var(--im-radius); padding: 28px; } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }

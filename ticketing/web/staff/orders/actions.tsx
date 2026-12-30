@@ -4,7 +4,7 @@ import { clock, longDate } from '../../../shared/format'
 import { parseMoney, plainMoney } from '../../../shared/money'
 import { api, ApiFailure } from '../../lib/api'
 import { elsewhere, placesOf } from '../../lib/booking'
-import { useAction } from '../../lib/hooks'
+import { useAction, useStaffSession } from '../../lib/hooks'
 import { mailWords } from '../../lib/mail'
 import type { sendOnce } from '../../lib/once'
 import { Button, Field, Loading, Note, Segmented, Sheet, TextArea, TextInput, useToast } from '../../ui/kit'
@@ -145,6 +145,8 @@ type Unreasoned = { kind: 'full' } | { kind: 'tickets'; ticket_ids: string[] } |
 function usePlan(orderId: string, what: Unreasoned | null): { plan: RefundPlan | null; error: ApiFailure | null; fresh: boolean } {
   const key = what ? JSON.stringify(what) : ''
   const [state, setState] = useState<{ key: string; plan: RefundPlan | null; error: ApiFailure | null }>({ key: '', plan: null, error: null })
+  const [turn, setTurn] = useState(0)
+  useStaffSession('back', () => setTurn(t => t + 1))
   useEffect(() => {
     if (!key) return
     let live = true
@@ -155,7 +157,7 @@ function usePlan(orderId: string, what: Unreasoned | null): { plan: RefundPlan |
       )
     }, 200)
     return () => { live = false; clearTimeout(timer) }
-  }, [orderId, key])
+  }, [orderId, key, turn])
   const mine = !!key && state.key === key
   return { plan: mine ? state.plan : null, error: mine ? state.error : null, fresh: mine && !!state.plan }
 }

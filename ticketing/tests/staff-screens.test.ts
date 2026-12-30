@@ -58,6 +58,7 @@ import { sendOnce } from '../web/lib/once'
 import { matchPath } from '../web/lib/router'
 import { PracticeStrip } from '../web/lib/session'
 import Staff from '../web/staff/index'
+import { FindPanel } from '../web/staff/door/find'
 import { Answer, Today as DoorToday, type Shown } from '../web/staff/door/parts'
 import { HEADLINE, logWords, undoneLine } from '../web/staff/door/words'
 import Day from '../web/staff/day/index'
@@ -455,6 +456,14 @@ describe('the door', () => {
     const scans = (myName: string) => draw(h(DoorToday, { board, split: false, list: 'scans', onList: nothing, myName, manager: true, onUndo: nothing }))
     expect(scans('Dana Example')).toContain('<span class="keep">Owner</span>')
     expect(scans('Owner')).not.toContain('Owner')   // nobody needs to be told of themselves
+  })
+
+  it('says what to type to find a guest in few enough letters for a phone, and in full to somebody who has it read out', () => {
+    const find = draw(h(FindPanel, { runId: w.runId, timezone: 'UTC', today: DAY, changed: {}, active: true, busy: false, mayUndo: () => false, onCheck: nothing, onLetIn: nothing, onLetAll: nothing, onUndo: nothing, onFailure: nothing }))
+    const [, hint, full] = find.match(/placeholder="([^"]*)" aria-label="([^"]*)"/)!
+    expect([hint, full]).toEqual(['name or number', 'order number, name or email'])
+    expect(find).toContain('an email address works too, typed whole.')   // what the hint has no room for stands under the field
+    expect(readFileSync(new URL('../web/staff/door/door.css', import.meta.url), 'utf8')).toMatch(/\.staff-door-search \.btn \{ gap: 8px; padding: 0 14px; \}/)   // the button leaves room for them
   })
 
   it('draws a bar only where people are booked ahead, so it crosses no words', async () => {

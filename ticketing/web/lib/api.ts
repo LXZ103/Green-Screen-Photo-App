@@ -9,12 +9,18 @@ let deviceToken: string | null = null
 /** a kiosk sends its key with every request */
 export const setDeviceToken = (token: string | null): void => { deviceToken = token }
 
+/** tells the pages of staff 'gone' when the server says that nobody is signed in any more, and 'back' when the same person is again (session.tsx) */
+export const staffSession = new EventTarget()
+/** goes up with every sign-in: the answer to something that was asked before it says nothing about now */
+let signIns = 0
+
 /** how long a request may take before the screen stops waiting for it: a little longer than the server ever takes to answer */
 export const API_TIMEOUT_MS = 35_000
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
   let data: unknown = null
+  const before = signIns
   // a request that never comes back (a train tunnel, a venue's wifi dropping) must not leave the screen waiting for ever
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), API_TIMEOUT_MS)
@@ -35,8 +41,14 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (!res.ok) {
     const err = (data as ApiError | null)?.error
+    // a kiosk has a key instead of a session, and a wrong password ends nothing. The words are read once the person is signed in again
+    if (res.status === 401 && !deviceToken && path !== '/api/auth/login') {
+      if (before === signIns) staffSession.dispatchEvent(new Event('gone'))
+      throw new ApiFailure(401, 'signed_out', 'you were signed out, so that was not done. try it again')
+    }
     throw new ApiFailure(res.status, err?.code ?? 'server', err?.message ?? 'something went wrong: try again', err?.fields)
   }
+  if (path === '/api/auth/login') signIns++
   return data as T
 }
 

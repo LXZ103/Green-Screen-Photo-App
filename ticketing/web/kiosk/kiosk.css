@@ -246,6 +246,7 @@ html.kiosk-locked input { -webkit-user-select: text; user-select: text; }
 /* in the middle when there is room, from the top when there is not, so the top of a tall panel can always be reached */
 .kiosk-staff > :first-child { margin-top: auto; }
 .kiosk-staff > :last-child { margin-bottom: auto; }
+.kiosk-staff > :has(+ .sheet-back) { margin-bottom: auto; }   /* the page behind the sign-in form stays where it was */
 .kiosk-staff .center { min-height: 0 !important; padding: 0; width: 100%; }
 .kiosk-staff-card { width: min(560px, 100%); display: flex; flex-direction: column; gap: 18px; padding: 28px; text-align: left; }
 .kiosk-staff-card h1 { font-size: 26px; }
@@ -263,8 +264,14 @@ html.kiosk-locked input { -webkit-user-select: text; user-select: text; }
   /* one bar along the bottom where there is the width for it: languages and start again on the left, the total and the red button on the right */
   .kiosk-bottom { gap: .6em 1.4em; padding: .7em 1.7em calc(.8em + env(safe-area-inset-bottom)); border-top: 1px solid var(--im-line); }
   .kiosk-foot { flex: 0 1 auto; padding: 0; }
+  .kiosk-foot:has(.kiosk-total) { flex-basis: 100%; }   /* where there is not, two, also when the words on the red button are short */
   .kiosk-util { flex: 0 1 auto; padding: 0; border-top: 0; margin-right: auto; gap: .7em; }
   .kiosk-bottom .btn.kiosk-btn.kiosk-big { min-height: max(72px, 3.3em); }
+  /* it is as high before the first press on + as after it, or all above it would move under the finger: the words over the total have their place from the start, in two lines, and long ones on a button take two as well */
+  .kiosk-total { flex: none; width: 12.5em; }
+  .kiosk-total-label { text-wrap: balance; }
+  .kiosk-total b { white-space: nowrap; }
+  .kiosk-bottom .btn.kiosk-btn { white-space: normal; text-wrap: balance; }
   .kiosk-col { max-width: 76em; }
   .kiosk-col-narrow { max-width: 46em; }
   .kiosk-next { min-height: max(104px, 5em); }
@@ -295,6 +302,18 @@ html.kiosk-locked input { -webkit-user-select: text; user-select: text; }
   .kiosk-col { gap: .8em; }
   .kiosk-bottom { padding-top: .5em; padding-bottom: calc(.5em + env(safe-area-inset-bottom)); }
   .kiosk-done-top .kiosk-tell { padding-top: .5em; padding-bottom: .5em; }
+}
+/* and from the shape of a tablet on it is one row, always. The red button gives way first: with the total it needs 29.2em, its longest words in two lines */
+@media (orientation: landscape) and (min-width: 1000px) and (min-aspect-ratio: 4/3) {
+  .kiosk-bottom { flex-wrap: nowrap; }
+  .kiosk-bottom .kiosk-foot { flex-basis: auto; }
+  .kiosk-foot + .kiosk-util { flex-shrink: 0; max-width: calc(100% - 29.2em); }
+}
+@media (orientation: landscape) and (max-width: 1300px), (orientation: landscape) and (max-aspect-ratio: 5/3) {
+  .kiosk-bottom { column-gap: 1em; }
+  .kiosk-util .btn.kiosk-btn, .kiosk-util .kiosk-lang button { padding: 0 .8em; }
+  .kiosk-foot { gap: 1em; }
+  .kiosk-foot .btn.kiosk-btn.kiosk-big { padding: 0 1.2em; }
 }
 /* a narrow screen: a tablet held upright, or smaller */
 @media (max-width: 900px) {

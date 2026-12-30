@@ -3,7 +3,7 @@ import type { NewsTokenView } from '../../shared/api-marketing'
 import type { Key } from '../../shared/i18n/index'
 import { api, ApiFailure } from '../lib/api'
 import { useAction, useLoad } from '../lib/hooks'
-import { useI18n } from '../lib/i18n'
+import { localeWasChosen, useI18n } from '../lib/i18n'
 import { Link } from '../lib/router'
 import { Button, Failed, Note } from '../ui/kit'
 import { newsLabel, NewsSmall } from './NewsTick'
@@ -17,8 +17,8 @@ export function News({ token }: { token: string }) {
   const at = `/api/news/${encodeURIComponent(token)}`
   const load = useLoad(() => api.get<NewsTokenView>(at), [at]), view = load.data
   const [justNow, setJustNow] = useState(false), [back, setBack] = useState(false)
-  // in the language of the words that were said yes to. Whoever wants the other one presses it above, as on every page
-  useEffect(() => { if (view) setLocale(view.locale) }, [!view])   // eslint-disable-line react-hooks/exhaustive-deps
+  // in the language of the words that were said yes to, unless this browser keeps a language its guest has chosen
+  useEffect(() => { if (view && !localeWasChosen()) setLocale(view.locale, false) }, [!view])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const words = config.news?.[locale]
   const answer = useAction(async (yes: boolean) => {

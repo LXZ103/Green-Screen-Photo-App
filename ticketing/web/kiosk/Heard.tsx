@@ -9,10 +9,10 @@ import type { Words } from './words'
 
 /**
  * what the room left over under the codes is enough for: the question with all its answers, one button that opens them, or nothing.
- * A screen lower than 700 px is for the codes alone
+ * button: how much height that one needs; null where it stands beside a line that is there already. A screen lower than 700 px is for the codes alone
  */
-export const fits = (screen: number, room: number, codes: number, question: number, button: number): 'all' | 'button' | 'nothing' =>
-  screen < 700 ? 'nothing' : codes + question <= room ? 'all' : codes + button <= room ? 'button' : 'nothing'
+export const fits = (screen: number, room: number, codes: number, question: number, button: number | null): 'all' | 'button' | 'nothing' =>
+  screen < 700 ? 'nothing' : codes + question <= room ? 'all' : button === null || codes + button <= room ? 'button' : 'nothing'
 
 interface Asked { w: Words; marked: Answer | null; kept: Answer | null; tap: (a: Answer) => void }
 const Ways = ({ w, marked, tap }: Omit<Asked, 'kept'>) => (
@@ -59,9 +59,8 @@ export function Heard({ w, order }: { w: Words; order: OrderView }) {
     if (!body || !codes || !me || !one) return
     const measure = () => {
       const { paddingTop, paddingBottom } = getComputedStyle(body)
-      // beside that line the button costs no height, only one more line of words where they no longer fit beside it. Once it stands there, that is in the height of the codes' column
-      const button = (was: typeof room) => (!beside ? one.offsetHeight : was === 'button' ? 0 : parseFloat(getComputedStyle(beside).lineHeight))
-      setRoom(was => fits(window.innerHeight, body.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom), codes.offsetHeight, me.offsetHeight, button(was)))
+      // beside that line it does not depend on the height of the codes: it can give the words there one more line, so it would change what it depends on, and come and go for ever
+      setRoom(fits(window.innerHeight, body.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom), codes.offsetHeight, me.offsetHeight, beside ? null : one.offsetHeight))
     }
     measure()
     const watch = new ResizeObserver(measure)

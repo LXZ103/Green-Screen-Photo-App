@@ -29,7 +29,10 @@ export default function Day({ me, run, onExit }: StaffAreaProps) {
   const shown = t?.date ?? date ?? today.current
   const isToday = shown === today.current
   const go = (next: string) => setDate(next >= today.current ? undefined : next)
-  const stale = !!t && date !== undefined && t.date !== date
+  // figures that could not be asked for again are figures of before: they stay in view, dimmed and not to be printed, until new ones come
+  const missed = useRef<DayTotals>()
+  if (totals.error) missed.current = t
+  const stale = !!t && (missed.current === t || (date !== undefined && t.date !== date))
   return (
     <div className="staff-bo staff-day">
       <Bar title={isToday ? "today's totals" : "a day's totals"} short={run.short} onBack={onExit} />
@@ -45,7 +48,7 @@ export default function Day({ me, run, onExit }: StaffAreaProps) {
           <span className="grow" />
           <Button variant="primary" icon="print" disabled={!t || stale} onClick={() => window.print()}>print</Button>
         </div>
-        {totals.error && t ? <Note tone="bad">{totals.error.message}</Note> : null}
+        {totals.error && t ? <Note tone="bad"><div className="row between wrapping"><span>{totals.error.message}</span><Button size="small" onClick={totals.reload}>try again</Button></div></Note> : null}
         {!t ? (totals.error ? <Failed error={totals.error} retry={totals.reload} /> : <Loading />) : (
           <div className="stack" style={{ gap: 16, ...(stale ? { opacity: .4 } : {}) }} aria-busy={stale || undefined}>
             <h2 className="staff-day-h">{longDate(t.date, 'en')}{t.date === today.current ? <span className="muted"> · so far</span> : null}</h2>
@@ -53,7 +56,7 @@ export default function Day({ me, run, onExit }: StaffAreaProps) {
           </div>
         )}
       </main>
-      {t ? <DayPrint t={t} money={moneyFor(t.currency, t.country)} run={run.name} venue={`${run.venue} · ${run.city}`} by={me.name} practice={me.practice} /> : null}
+      {t && !stale ? <DayPrint t={t} money={moneyFor(t.currency, t.country)} run={run.name} venue={`${run.venue} · ${run.city}`} by={me.name} practice={me.practice} /> : null}
     </div>
   )
 }

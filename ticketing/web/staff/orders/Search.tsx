@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { OrderHit, OrderSearchInput, OrderSearchResult } from '../../../shared/api-staff'
 import { formatMoney } from '../../../shared/money'
 import { api, ApiFailure } from '../../lib/api'
+import { useStaffSession } from '../../lib/hooks'
 import { Link, navigate } from '../../lib/router'
 import { Badge, Button, Icon, Loading, Note, Segmented, Select, Spinner } from '../../ui/kit'
 import type { StaffAreaProps } from '../types'
@@ -29,15 +30,19 @@ export function Search({ me, run, onExit }: Pick<StaffAreaProps, 'me' | 'run' | 
   const [error, setError] = useState<ApiFailure | null>(null)
   const box = useRef<HTMLInputElement>(null)
   const turn = useRef(0)
+  /** the last thing asked, to ask it again after signing in again. open: it has not been answered yet, and may be one order to go straight to */
+  const last = useRef<{ asked: Asked; open: boolean } | null>(null)
 
   /** asks the server. A newer search always wins over an older one still on its way, so a second scan is never lost. */
   const look = async (asked: Asked, open: boolean) => {
     const mine = ++turn.current
+    last.current = { asked, open }
     setBusy(true); setError(null)
     try {
       const body: OrderSearchInput = { q: asked.q || undefined, run_id: asked.scope === 'run' ? run.id : undefined, date: asked.date || undefined, status: (asked.status || undefined) as OrderSearchInput['status'] }
       const result = await api.post<OrderSearchResult>('/api/staff/orders/search', body)
       if (mine !== turn.current) return
+      last.current = { asked, open: false }
       memory = { who: me.id, run: run.id, asked, result }
       setFound({ asked, result })
       // a scanned ticket or a whole order number is one order: open it straight away
@@ -50,6 +55,7 @@ export function Search({ me, run, onExit }: Pick<StaffAreaProps, 'me' | 'run' | 
       if (mine === turn.current) setBusy(false)
     }
   }
+  useStaffSession('back', () => { if (last.current) void look(last.current.asked, last.current.open) })
   const now = (): Asked => ({ q: q.trim(), scope, date, status })
   const submit = (e: FormEvent) => { e.preventDefault(); void look(now(), true) }
 
@@ -59,7 +65,7 @@ export function Search({ me, run, onExit }: Pick<StaffAreaProps, 'me' | 'run' | 
     box.current?.focus(); box.current?.select()
     // a scanner types wherever the focus is: send what it types to the box, also after a filter was touched
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || e.key === ' ') return
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || e.key === ' ' || document.querySelector('[aria-modal]')) return
       const el = document.activeElement
       if (el && /^(input|textarea|select)$/i.test(el.tagName)) return
       box.current?.focus(); box.current?.select()

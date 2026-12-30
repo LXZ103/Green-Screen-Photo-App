@@ -85,7 +85,7 @@ export function Choices() {
             </label>
           ))}
         </div>
-        {practice ? <p className="faint small">{t('ask.practice')}</p> : null}
+        {practice && (stats || ads.length > 0) ? <p className="faint small">{t('ask.practice')}</p> : null}
         {save.error ? <Note tone="bad">{errorText(save.error)}</Note> : null}
         {signal ? null : (
           <div className="row wrapping" style={{ gap: '10px 18px' }}>

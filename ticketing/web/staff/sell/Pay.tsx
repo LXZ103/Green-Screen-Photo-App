@@ -27,12 +27,15 @@ export function likelyCash(due: number, currency: string): number[] {
 }
 
 /** taking the money: cash with the change worked out, the card machine, a gift voucher towards it, or free of charge from a manager */
-export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, canComp, busy, error, onAddVoucher, onDropVoucher, onBack, onFinish }: {
+export function Pay({ money, currency, due, fresh, unpriced, onPrice, recap, covers, canVouchers, canComp, busy, error, onAddVoucher, onDropVoucher, onBack, onFinish }: {
   money: Money; currency: string
   /** what is left to pay once the gift vouchers are spent: the server's figure */
   due: number
   /** the figures are for the sale as it is now */
   fresh: boolean
+  /** why the server's figures could not be had; onPrice asks for them again */
+  unpriced: ApiFailure | null
+  onPrice: () => void
   recap: ReactNode
   covers: VoucherCover[]
   canVouchers: boolean
@@ -63,6 +66,7 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
   const addVoucher = (e: FormEvent) => { e.preventDefault(); if (code.trim()) void add.run() }
 
   const nothing = due <= 0
+  const dim = fresh ? undefined : { opacity: .5 }
   const short = tendered !== null && tendered < due
   const ready = fresh && !busy && (nothing || (way === 'cash' ? tendered !== null && !short : way === 'card' ? true : way === 'comp' ? reason.trim().length >= 3 : false))
   const finish = () => {
@@ -81,7 +85,7 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
     ...(canComp && !covers.length ? [{ way: 'comp' as const, label: 'free of charge', icon: 'star' as const }] : []),
   ]
   const label = nothing ? 'finish sale' : way === 'cash' ? 'cash taken · finish sale' : way === 'card' ? 'card approved · finish sale' : way === 'comp' ? 'finish free of charge' : 'finish sale'
-  const hint = !fresh ? 'working out what is left to pay…'
+  const hint = !fresh ? (unpriced ? null : 'working out what is left to pay…')
     : nothing ? null
     : way === 'cash' && tendered === null ? 'choose what the guest handed over'
     : way === 'cash' && short ? 'that is not enough: take the rest, or choose another way to pay'
@@ -109,7 +113,7 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
             ))}
           </div>
         ) : null}
-        <div className="staff-sell-due" aria-live="polite" style={fresh ? undefined : { opacity: .5 }}>
+        <div className="staff-sell-due" aria-live="polite" style={dim}>
           <span>{covers.length ? 'left to pay' : 'to pay'}</span>
           <strong className="num">{money(due)}</strong>
         </div>
@@ -118,7 +122,7 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
 
       <section className="card pad stack staff-sell-ways">
         <h2 className="staff-bo-h">how are they paying?</h2>
-        {nothing ? <Note tone="ok">{covers.some(v => v.covers > 0) ? 'nothing left to pay: the gift voucher covers it.' : 'nothing to pay: this sale costs nothing.'}</Note> : (
+        {nothing ? (fresh ? <Note tone="ok">{covers.some(v => v.covers > 0) ? 'nothing left to pay: the gift voucher covers it.' : 'nothing to pay: this sale costs nothing.'}</Note> : null) : (
           <div className={`staff-sell-tiles n${ways.length}`} role="group" aria-label="way of paying">
             {ways.map(w => (
               <button key={w.way} type="button" className="staff-bo-chip staff-sell-tile" aria-pressed={way === w.way} onClick={() => setWay(w.way)}>
@@ -129,7 +133,7 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
         )}
 
         {!nothing && way === 'cash' ? (
-          <div className="stack">
+          <div className="stack" style={dim}>
             <div className="staff-sell-cash" role="group" aria-label="cash handed over">
               <button type="button" className="staff-bo-chip" aria-pressed={tendered === due} onClick={() => { setTendered(due); setOther('') }}>
                 <span className="small">exact</span><span className="strong num">{money(due)}</span>
@@ -152,7 +156,7 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
         ) : null}
 
         {!nothing && way === 'card' ? (
-          <div className="stack">
+          <div className="stack" style={dim}>
             <p>take <strong className="num">{money(due)}</strong> on the card machine. when the machine says approved, finish the sale here.</p>
             <Field label="approval or receipt number (optional)"><TextInput autoComplete="off" value={reference} maxLength={80} onKeyDown={onEnter} onChange={e => setReference(e.target.value)} /></Field>
           </div>
@@ -173,7 +177,8 @@ export function Pay({ money, currency, due, fresh, recap, covers, canVouchers, c
           </Field>
         ) : null}
 
-        {error ? <Note tone="bad">{error.message}</Note> : null}
+        {unpriced ? <Note tone="bad"><div className="row between wrapping"><span>{unpriced.message}</span><Button size="small" onClick={onPrice}>try again</Button></div></Note>
+          : error ? <Note tone="bad">{error.message}</Note> : null}
         <div className="staff-sell-finish">
           <Button variant="primary" size="big" block busy={busy} disabled={!ready} onClick={finish}>{label}</Button>
           {hint ? <p className="small muted" style={{ textAlign: 'center' }}>{hint}</p> : null}

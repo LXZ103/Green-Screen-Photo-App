@@ -168,6 +168,20 @@ describe('who is asked in the store', () => {
     expect(await asks({}, LATE)).toBe(false)
   })
 
+  it('and nobody who paid with the code of a link, however it was typed: that says which one. A code of no link says nothing', async () => {
+    const link = (promo: string, org = w.orgId, example = false) => { const id = `${org} ${promo}`; return w.db.run(sql`insert into links (id, org_id, name, place, source, medium, campaign, code, promo, is_example) values (${id}, ${org}, ${id}, 'poster', 'poster', 'print', ${id}, ${id}, ${promo}, ${example})`) }
+    const none = (await buys()).token, ten = (await buys({ promo: 'test10' })).token, five = (await buys({ promo: 'FIVER' })).token
+    expect([await page(none), await page(ten), await page(five)]).toEqual([[true, null], [true, null], [true, null]])
+    await w.db.run(sql`insert into orgs (id, slug, name) values ('org_other', 'other-company', 'Other Company')`)
+    await link('TEST10'); await link('FIVER', 'org_other')
+    expect([await page(none), await page(ten), await page(five)]).toEqual([[true, null], [false, null], [true, null]])
+    // the code of an example link is one for practice alone
+    await link('FIVER', w.orgId, true)
+    expect(await page(five)).toEqual([false, null])
+    await w.db.run(sql`update orders set practice = false`)
+    expect([await page(ten), await page(five)]).toEqual([[false, null], [true, null]])
+  })
+
   it('one company never answers for another: its order is not there', async () => {
     const { token } = await buys()
     await w.db.run(sql`insert into orgs (id, slug, name) values ('org_other', 'other-company', 'Other Company')`)
@@ -318,5 +332,7 @@ describe('the small question', () => {
     expect(fits(1920, 1500, 1421, 300, 80)).toBe('nothing')
     expect(fits(700, 1500, 100, 300, 80)).toBe('all')
     expect(fits(699, 1500, 100, 300, 80)).toBe('nothing')
+    // beside the line about the photos the button needs no height of its own, so it stands there however much the codes take: it came and went with them
+    expect([fits(1920, 1500, 1200, 300, null), fits(1920, 1500, 1201, 300, null), fits(820, 500, 900, 300, null), fits(699, 1500, 100, 300, null)]).toEqual(['all', 'button', 'button', 'nothing'])
   })
 })

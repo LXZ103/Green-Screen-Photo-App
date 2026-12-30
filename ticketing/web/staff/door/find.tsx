@@ -52,12 +52,12 @@ export function FindPanel({ runId, timezone, today, changed, active, busy, mayUn
   return (
     <>
       <form className="staff-door-search" onSubmit={submit} role="search">
-        <TextInput id={id} type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="order number, name or email" aria-label="order number, name or email"
+        <TextInput id={id} type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="name or number" aria-label="order number, name or email"
           autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} enterKeyHint="search" maxLength={120} />
         <Button type="submit" icon="search" busy={search.busy} disabled={!q.trim()}>find</Button>
       </form>
       {failure ? <Note tone="bad">{failure.message}</Note> : null}
-      {!found && !failure ? <p className="staff-door-empty">for a guest with no code to show. the order number is in their email: 8 letters and numbers, with or without the dash.</p> : null}
+      {!found && !failure ? <p className="staff-door-empty">for a guest with no code to show. an email address works too, typed whole. the order number is in their email: 8 letters and numbers, with or without the dash.</p> : null}
       {found && !found.result.orders.length ? <p className="staff-door-empty">nothing found for “<span className="keep">{found.asked}</span>” at this exhibition. check the spelling, or try the order number from their email. an email address has to be typed whole, or everything before the @.</p> : null}
       {found?.result.orders.map(o => {
         const tickets = o.tickets.map(t => changed[t.id] ?? t)

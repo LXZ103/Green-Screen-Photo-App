@@ -24,8 +24,10 @@ export async function saveHeard(c: Ctx, token: string, heard: Heard | null): Pro
   return { heard }
 }
 
-/** whether to put the question to the buyer of this order: bought online, paid today, no answer yet, and we do not know what brought him or her, or only that nobody did */
+/** whether to put the question to the buyer of this order: bought online, paid today, no answer yet, and neither a link nor a code that belongs to one (as in sources.ts) says what brought him or her */
 export async function askHeard(db: Db, order: { id: string; org_id: string; channel: string; kind: string; paid_at: Date | null }, now: Date): Promise<boolean> {
   if (order.channel !== 'online' || !isAsked(order) || !isOpen(order.paid_at, now)) return false
-  return !await db.one(sql`select 1 as ok from order_sources where order_id = ${order.id} and org_id = ${order.org_id} and coalesce(heard, source, medium, campaign, ad, site) is not null`)
+  return !await db.one(sql`select 1 as ok from orders o left join order_sources s on s.order_id = o.id and s.org_id = o.org_id
+    where o.id = ${order.id} and o.org_id = ${order.org_id} and (coalesce(s.heard, s.source, s.medium, s.campaign, s.ad, s.site) is not null
+      or exists (select 1 from links p where p.org_id = o.org_id and p.promo = upper(o.promo_code) and (o.practice or not p.is_example)))`)
 }

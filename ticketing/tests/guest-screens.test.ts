@@ -229,6 +229,19 @@ describe('booking', () => {
     expect(tooSoon(1000, 1600)).toBe(false)
   })
 
+  it('writes the whole day and time under the price in the bar at the foot, on a phone in two lines if need be, and never half a time', async () => {
+    given.data = day
+    for (const locale of ['en', 'es'] as const) {
+      saveCart(w.slug, basket())
+      given.query = `date=${DAY}&time=10:00&step=you`
+      const page = held(h(Flow, { run }), locale), bar = () => page.draw().split('<div class="store-bar ')[1]
+      page.stands()
+      await vi.waitFor(() => expect(bar()).toContain('$'))
+      expect(words(bar())).toContain(locale === 'en' ? '2 tickets · Thu 11 Mar · 10 am' : '2 entradas · jue 11 mar · 10:00')
+    }
+    expect(readFileSync(new URL('../web/store/store.css', import.meta.url), 'utf8')).not.toContain('text-overflow')   // no style of the store cuts words off
+  })
+
   it('says why a day has no tickets', () => {
     const like = (state: string, hours: [string, string][] = [['10:00', '18:00']]) => dayOver({ ...day, hours, day: { left: 0, capacity: 8, state } as DayView['day'] })
     expect(like('closed')).toBe('book.closedDay')
@@ -663,6 +676,10 @@ describe('the styles of the store', () => {
     expect(css('store')).toMatch(/html:has\(\.store-top\) \{ scroll-padding-top: 84px; \}\nhtml:has\(\.store-bar\) \{ scroll-padding-bottom: 104px; \}/)
   })
 
+  it('leave the chosen day of the calendar white under the mouse too: its number is black, and nobody could read that on grey', () => {
+    expect(css('store').match(/\.store-cal-day[^{},]*:hover/g)).toEqual([".store-cal-day:not([aria-pressed='true']):not(:disabled):hover"])
+  })
+
   it('let a long button take two lines on the narrowest screens, so that the page does not move sideways', () => {
     expect(css('store')).toMatch(/\.store-block \.btn \{ max-width: 100%; white-space: normal;/)
   })
@@ -951,6 +968,13 @@ describe('the kiosk', () => {
     expect([more(who(family, nineteen)), more(who(adult, nineteen))]).toEqual([false, true])
     expect(words(who(family, nineteen))).toContain(most)
     expect([more(who(family, { [family]: 5 })), more(who(adult, { [family]: 5 }))]).toEqual([false, false])
+  })
+
+  it('has a bar at the foot that is as high before the first press on + as after it, so that the second press hits: one row in a wide window, and room for the total from the start', () => {
+    const css = readFileSync(new URL('../web/kiosk/kiosk.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/@media \(orientation: landscape\) and \(min-width: 1000px\)[^{]*\{\s*\.kiosk-bottom \{ flex-wrap: nowrap; \}/)
+    expect(css).toMatch(/\.kiosk-foot:has\(\.kiosk-total\) \{ flex-basis: 100%; \}/)   // where the width is not there: always two rows, not one or two
+    expect(css).toMatch(/\.kiosk-total \{ flex: none; width: 12\.5em; \}/)
   })
 
   it('says that an exhibition is invented, in the language of the screen', () => {
