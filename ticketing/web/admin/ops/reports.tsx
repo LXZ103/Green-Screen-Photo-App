@@ -9,7 +9,7 @@ import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useQuery } from '../../lib/router'
 import { Field, Note, Select, TextInput } from '../../ui/kit'
 import type { AdminPageProps } from '../types'
-import { Amount, Cash, Chips, count, day, dayLong, dayYear, Empty, Kpis, LinkButton, money, Num, OpsPage, plural, RANGES, reportDays, Section, Share, TableCard, Tabs, time, Waiting } from './ui'
+import { Amount, Cash, Chips, count, day, dayLong, daysFrom, Empty, Kpis, LinkButton, money, Num, OpsPage, plural, RANGES, reportDays, Section, Share, TableCard, Tabs, time, Waiting } from './ui'
 
 // One page of reports: /admin/reports/<name>?run=&from=&to=. What is asked for lives in the address, so a report can be bookmarked or sent to someone.
 // Days are the venue's own days. Money in different currencies is never added together: with every run chosen, one currency is shown at a time.
@@ -37,7 +37,7 @@ export default function Reports({ rest }: AdminPageProps) {
   return (
     <OpsPage
       title="reports"
-      sub={<>{run ? <>{run.name} · {run.city}</> : 'every run'} · {dayYear(from)} to {dayYear(to)} · {run ? `days as they are in ${run.city}` : 'each venue’s own days'}</>}
+      sub={<>{run ? <>{run.name} · {run.city}</> : 'every run'} · {daysFrom(from, to)} · {run ? `days as they are in ${run.city}` : 'each venue’s own days'}</>}
       actions={<LinkButton href={`/api/admin/ops/reports/${name}.csv${search}`} download variant="primary" icon="download">download csv</LinkButton>}
     >
       <div className="stack" style={{ gap: 14 }}>

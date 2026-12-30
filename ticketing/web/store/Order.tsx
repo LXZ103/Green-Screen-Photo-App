@@ -367,6 +367,7 @@ function MoveSheet({ order, onClose, onMoved }: { order: OrderView; onClose: () 
     try { onMoved(await api.post<OrderView>(`/api/orders/${order.token}/move`, { date, ...(time ? { time } : {}) })) } catch (e) { dayLoad.reload(); throw e }   // what was free a moment ago may be gone
   })
   const same = date === order.visit_date && (access !== 'timed' || time === order.visit_time)
+  const chosen = !!date && !same && (access !== 'timed' || !!time)
   const pool = access === 'timed' ? day?.slots.find(s => s.time === time) : day?.day
   const free = !!pool && (pool.state === 'available' || pool.state === 'low') && pool.left >= need
   return (
@@ -383,9 +384,11 @@ function MoveSheet({ order, onClose, onMoved }: { order: OrderView; onClose: () 
             {day ? <SlotPicker day={day} value={time} onPick={tm => { move.clear(); setTime(tm) }} need={need} /> : <DayWait error={dayLoad.error} retry={dayLoad.reload} />}
           </div>
         ) : null}
-        {date && access === 'day' && day && !same && !free ? <Note tone="warn">{t(dayOver(day))}</Note> : null}
-        {move.error ? <Note tone="bad">{errorText(move.error)}</Note> : null}
-        <Button variant="primary" block disabled={!date || same || !free} busy={move.busy} onClick={() => void move.run()}>{t('move.confirm')}</Button>
+        <div className={`store-move-foot stack ${chosen ? 'chosen' : ''}`}>
+          {date && access === 'day' && day && !same && !free ? <Note tone="warn">{t(dayOver(day))}</Note> : null}
+          {move.error ? <Note tone="bad">{errorText(move.error)}</Note> : null}
+          <Button variant="primary" block disabled={!date || same || !free} busy={move.busy} onClick={() => void move.run()}>{t('move.confirm')}</Button>
+        </div>
       </div>
     </Sheet>
   )

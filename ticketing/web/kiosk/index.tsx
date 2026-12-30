@@ -51,7 +51,7 @@ function Running({ device, onStopped }: { device: StoredDevice; onStopped: () =>
       const skew = Date.parse(me.now) - (asked + Date.now()) / 2
       const rules = me.run
       if (!rules || !me.practice) { setMode({ is: 'closed', why: rules ? 'card' : 'run' }); return 'closed' }   // nothing to sell, or (until a card reader is connected) no way to be paid
-      sells.current = rules.name
+      sells.current = `${rules.name} · ${rules.city}`
       setMode(m => (m.is === 'selling' && m.practice === me.practice && JSON.stringify(m.rules) === JSON.stringify(rules) && Math.abs(m.skew - skew) < 2000 ? m : { is: 'selling', rules, practice: me.practice, skew }))
       return 'ok'
     } catch (e) {

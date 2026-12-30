@@ -15,6 +15,8 @@ export interface KioskDeviceCreated { id: string; token: string }
 export interface KioskRun {
   slug: string
   name: string
+  /** a show can be in several: this kiosk sells for this one */
+  city: string
   /** how many minutes before an entry time the door starts letting people in */
   early_minutes: number
   /** the last entry of a day is this many minutes before closing */

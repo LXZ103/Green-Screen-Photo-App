@@ -298,7 +298,8 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
         tx: [{ kind: 'issue', amount, order_id: order.id, at: new Date(paidAt) }] }
       const spendOn = mine.filter(o => o.channel === 'online' && o.status === 'paid' && !o.refunded && o.pricing.total > 0 && o.paid_at.getTime() > paidAt + HOUR)
       if (spendOn.length && r() < 0.6) {
-        const o = pick(spendOn)
+        // on a visit that cost less than the voucher, when there is one: then something is left on it, to look at and to try
+        const cheaper = spendOn.filter(o => o.pricing.total < amount), o = pick(cheaper.length ? cheaper : spendOn)
         const take = Math.min(voucher.balance, o.pricing.total)
         const at = o.paid_at
         o.buyer_name = to.name; o.buyer_email = to.email

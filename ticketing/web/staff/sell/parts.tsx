@@ -224,7 +224,7 @@ export function OrderPrint({ order, money }: { order: StaffOrder; money: Money }
           </div>
         </div>
       ) : null}
-      {v.packages.length ? <p>photos paid for: {v.packages.map(p => `${p.qty} × ${en(p.label)}`).join(', ')}{v.kind === 'tickets' ? '. the photo booth scans any of these tickets.' : ''}</p> : null}
+      {v.packages.length ? <p>photos paid for: {v.packages.map(p => `${p.qty} × ${en(p.label)}`).join(', ')}{v.kind === 'tickets' ? `. the photo booth scans ${v.tickets.length === 1 ? 'this ticket' : 'any of these tickets'}.` : ''}</p> : null}
       {v.voucher ? (
         <div className="staff-bo-print-voucher">
           <p className="staff-bo-print-label num">gift voucher · {money(v.voucher.initial)}</p>

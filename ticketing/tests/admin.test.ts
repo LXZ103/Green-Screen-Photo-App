@@ -287,6 +287,24 @@ describe('setting up something to sell', () => {
     expect(log.map(l => l.detail.status)).toEqual([{ from: 'on_sale', to: 'paused' }, { from: 'paused', to: 'on_sale' }])
   })
 
+  it('does not call an exhibition "coming soon" again because its sale was stopped: only when staff say so', async () => {
+    const run = await fixtureRun(w.api)
+    const save = async (status: string) => { expect((await w.api('PUT', `/api/admin/runs/${w.runId}`, { ...run, status })).data.status).toBe(status) }
+    const announce = async () => { expect((await w.api('PUT', `/api/admin/marketing/runs/${w.runId}`, { announced: true })).data.run.announced).toBe(true) }
+    const shown = async () => { const { chosen } = (await visitor(w, '10.0.5.5')('GET', `/api/shows/${w.slug}`)).data; return { coming: chosen.coming, can_buy: chosen.can_buy } }
+    await save('draft')
+    await announce()
+    await save('draft')   // whatever else is changed before the sale begins, it stays announced
+    expect(await shown()).toEqual({ coming: true, can_buy: false })
+    await save('on_sale')
+    expect(await shown()).toEqual({ coming: false, can_buy: true })
+    await save('paused')
+    expect(await shown()).toEqual({ coming: false, can_buy: false })
+    await announce()
+    await save('paused')
+    expect(await shown()).toEqual({ coming: true, can_buy: false })
+  })
+
   it('refuses a time zone, a currency or a country that does not exist', async () => {
     const zone = await w.api('POST', '/api/admin/venues', venueBody({ timezone: 'Mars/Phobos' }))
     expect(zone.status).toBe(400)
@@ -336,6 +354,21 @@ describe('setting up something to sell', () => {
     expect(split.status).toBe(200)
     expect(split.data.weekly.wed).toEqual([['09:00', '12:00'], ['14:00', '18:00']])
     expect(split.data.closed_dates).toEqual(['2027-03-20', '2027-04-02'])
+  })
+
+  it('keeps the addresses of shows and of their cities apart: with the same one, nobody could open the show and choose a city', async () => {
+    const { venue, exhibition, run } = await newRun()
+    const why = 'that is the address of an exhibition\'s own page, where guests choose the city: add the city, like titanic-chicago'
+    for (const slug of ['new-show', 'test-show']) {   // the show it belongs to, and another one
+      expect((await w.api('POST', '/api/admin/runs', runBody(exhibition.id, venue.id, { slug }))).data.error.fields).toEqual({ slug: why })
+      expect((await w.api('PUT', `/api/admin/runs/${run.id}`, { ...run, slug })).data.error.fields).toEqual({ slug: why })
+    }
+    expect((await w.api('POST', '/api/admin/exhibitions', exhibitionBody({ slug: run.slug }))).data.error.fields).toHaveProperty('slug')
+    expect((await w.api('PUT', `/api/admin/exhibitions/${exhibition.id}`, { ...exhibition, slug: w.slug })).data.error.fields).toHaveProperty('slug')
+    // where it is so already, everything else about the two can still be saved
+    await w.db.run(sql`update runs set slug = 'new-show' where id = ${run.id}`)
+    expect((await w.api('PUT', `/api/admin/runs/${run.id}`, { ...run, slug: 'new-show', slot_capacity: 6 })).data).toMatchObject({ slug: 'new-show', slot_capacity: 6 })
+    expect((await w.api('PUT', `/api/admin/exhibitions/${exhibition.id}`, { ...exhibition, name: 'New Show, Again' })).data).toMatchObject({ slug: 'new-show', name: 'New Show, Again' })
   })
 
   it('says who is left stranded when dates or hours shrink, and cancels nothing', async () => {
@@ -429,7 +462,13 @@ describe('setting up something to sell', () => {
     expect(off.data.error.fields).toHaveProperty('active')
     const run = await fixtureRun(w.api)
     await w.api('PUT', `/api/admin/runs/${w.runId}`, { ...run, status: 'paused' })
+    // nor while guests see it as coming soon: they would wait for something that cannot go on sale
+    const announce = (announced: boolean) => w.api('PUT', `/api/admin/marketing/runs/${w.runId}`, { announced })
+    await announce(true)
+    expect((await w.api('PATCH', `/api/admin/exhibitions/${show.id}`, { active: false })).data.error.fields.active).toContain('coming soon')
+    await announce(false)
     expect((await w.api('PATCH', `/api/admin/exhibitions/${show.id}`, { active: false })).data.active).toBe(false)
+    expect((await announce(true)).data.error.code).toBe('switched_off')
     // and a run of an exhibition that is off cannot go on sale
     const back = await w.api('PUT', `/api/admin/runs/${w.runId}`, { ...run, status: 'on_sale' })
     expect(back.data.error.fields).toHaveProperty('status')

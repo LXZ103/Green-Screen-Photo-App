@@ -45,7 +45,7 @@ const CITIES: City[] = [
   {
     show: 'titanic', opens_in_days: 88, weeks: 22, orders: 0, coming: true, ticket: same, extra: same,
     venue: {
-      name: 'Copperline Exhibition Hall', city: 'Boston', region: 'Massachusetts', country: 'US', address: 'Seaport, Boston', timezone: 'America/New_York', currency: 'USD', locale: 'en',
+      name: 'Halyard Exhibition Hall', city: 'Boston', region: 'Massachusetts', country: 'US', address: 'Seaport, Boston', timezone: 'America/New_York', currency: 'USD', locale: 'en',
       tax: { mode: 'added', rate_bps: 625, label: { en: 'amusement tax', es: 'impuesto al entretenimiento' } },
     },
     weekly: { mon: [], tue: day('10:00', '18:00'), wed: day('10:00', '18:00'), thu: day('10:00', '18:00'), fri: day('10:00', '20:00'), sat: day('10:00', '20:00'), sun: day('11:00', '18:00') },

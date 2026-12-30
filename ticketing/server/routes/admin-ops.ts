@@ -42,13 +42,13 @@ async function todayFor(c: Ctx, timezone: string | null): Promise<{ first: strin
 }
 
 /** the run and the days a report is asked for: ?run= (none = every run), ?from= and ?to= (the last 14 days when left out) */
-export async function scopeOf(c: Ctx): Promise<Scope & { today: string }> {
+export async function scopeOf(c: Ctx): Promise<Scope & { today: { first: string; last: string } }> {
   const asked = z.object({ run: zId.optional(), from: zDate.optional(), to: zDate.optional() }).safeParse({ run: c.query('run') || undefined, from: c.query('from') || undefined, to: c.query('to') || undefined })
   if (!asked.success) throw bad('invalid', 'use dates like 2027-01-15')
   const run = asked.data.run ? await runById(c.db, c.orgId, asked.data.run) : null
-  const { first, last: today } = await todayFor(c, run?.timezone ?? null)
-  const to = asked.data.to ?? today
-  const from = asked.data.from ?? addDays(asked.data.to ?? first, -13)   // (the back office counts its days the same way: web/admin/ops/ui.tsx)
+  const today = await todayFor(c, run?.timezone ?? null)
+  const to = asked.data.to ?? today.last
+  const from = asked.data.from ?? addDays(asked.data.to ?? today.first, -13)   // (the back office counts its days the same way: web/admin/ops/ui.tsx)
   if (!isDate(from) || !isDate(to)) throw bad('invalid', 'use dates like 2027-01-15')
   if (from > to) throw bad('invalid', 'the first day must be before the last day')
   if (daysBetween(from, to) >= MOST_DAYS) throw bad('too_long', 'choose a year or less')
@@ -66,11 +66,10 @@ async function showsAsked(c: Ctx) {
   return { ...asked.data, scope: { ...s, run: null, from: c.query('from') ? s.from : addDays(days[0] ?? to, -29), to } }
 }
 
-/** ?day= for the attendance report: one day inside the range; today when it is in the range, otherwise the last day */
-function dayOf(c: Ctx, s: Scope & { today: string }): string {
-  const day = c.query('day')
-  if (day && isDate(day) && day >= s.from && day <= s.to) return day
-  return s.today >= s.from && s.today <= s.to ? s.today : s.to
+/** ?day= for the attendance report: one day inside the range; today when it is in the range, otherwise the last day. For every run it is the earliest today of all: the day that only the venue furthest ahead has reached has hardly begun */
+function dayOf(c: Ctx, s: Scope & { today: { first: string; last: string } }): string {
+  const asked = c.query('day'), inside = (day: string) => day >= s.from && day <= s.to
+  return asked && isDate(asked) && inside(asked) ? asked : [s.today.first, s.today.last].find(inside) ?? s.to
 }
 
 /** ?partner= for the partner reports: one of this company's partners, or none for all of them */

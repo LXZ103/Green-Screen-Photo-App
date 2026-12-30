@@ -24,6 +24,8 @@ export function FeverLoad() {
   )
 }
 
+const leftOut = (rows: number): string => `. until you say, ${rows === 1 ? 'it is' : 'they are'} left out`
+
 interface Opened { name: string; table: Table; at: Date; /** the fields that were found at once: they stand first, and stay where they are */ found: ReadonlySet<Known> }
 type Counts = Omit<FeverFileCheck, 'file_id'>
 const NONE: Counts = { orders: 0, fresh: 0, changed: 0, same: 0, from_feed: 0, fewer: 0, other: 0, again: 0, again_in: null }
@@ -176,7 +178,7 @@ export function Columns({ file, reading: r, matched, said, runs, setMatched, set
                 <div key={e.ref} className={`mk-fever-row ${open || e.currency ? 'mk-fever-open' : ''}`}>
                   <div className="mk-fever-what">
                     {whole ? <span className="strong">which exhibition is this file for?</span> : <span>which exhibition is <span className="keep strong">“{e.name}”</span>?</span>}
-                    <small>{plural(e.rows, 'row')}{now === undefined && !whole ? '. until you say, they are left out' : ''}</small>
+                    <small>{plural(e.rows, 'row')}{now === undefined && !whole ? leftOut(e.rows) : ''}</small>
                     {e.currency && run ? <small className="mk-fever-wrong" role="alert"><span className="keep">{e.currency}</span> in the file, and this exhibition is priced in <span className="keep">{run.currency}</span>. choose another one.</small> : null}
                   </div>
                   <Select className={`small ${(open && pressed) || e.currency ? 'bad' : ''}`} aria-label={whole ? 'which exhibition is this file for?' : `which exhibition is ${e.name}?`} value={now === undefined ? '' : now ?? 'no'} onChange={x => choose(e.ref, x.target.value)}>
@@ -253,7 +255,7 @@ export function askWords(a: Ask): { text: string; hint: string; options: { value
       options: a.choices.map(c => ({ value: c.value, label: money(c.paid, a.currency) })),
     }
     case 'word': return {
-      text: `what does “${a.word}” mean for a ticket?`, hint: `${plural(a.rows, 'row')}${a.said ? '' : '. until you say, they are left out'}`,
+      text: `what does “${a.word}” mean for a ticket?`, hint: `${plural(a.rows, 'row')}${a.said ? '' : leftOut(a.rows)}`,
       options: [{ value: 'back', label: 'it was paid back' }, { value: 'cancelled', label: 'cancelled, not paid back' }, { value: 'valid', label: 'a normal ticket' }],
     }
   }

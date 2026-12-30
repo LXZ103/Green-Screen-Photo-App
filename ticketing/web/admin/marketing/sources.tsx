@@ -5,7 +5,7 @@ import { api, qs } from '../../lib/api'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useQuery } from '../../lib/router'
 import { Field, Note, Select, TextInput } from '../../ui/kit'
-import { Cash, Chips, count, dayYear, Empty, Kpis, LinkButton, money, OpsPage, plural, RANGES, reportDays, TableCard, Waiting, yourClock } from '../ops/ui'
+import { Cash, Chips, count, daysFrom, dayYear, Empty, Kpis, LinkButton, money, OpsPage, plural, RANGES, reportDays, TableCard, Waiting, yourClock } from '../ops/ui'
 import type { AdminPageProps } from '../types'
 import { useFeverLatest } from './latest'
 
@@ -39,7 +39,7 @@ function Asked({ runs }: { runs: OpsRun[] }) {
   return (
     <OpsPage
       title={TITLE}
-      sub={<>{run ? <>{run.name} · {run.city}</> : 'every run'} · {dayYear(from)} to {dayYear(to)} · {run ? `days as they are in ${run.city}` : 'each venue’s own days'}</>}
+      sub={<>{run ? <>{run.name} · {run.city}</> : 'every run'} · {daysFrom(from, to)} · {run ? `days as they are in ${run.city}` : 'each venue’s own days'}</>}
       // the file holds what the page shows, also when the first real sale comes in between
       actions={<LinkButton href={`/api/admin/marketing/sources.csv${qs({ ...search, which: report.data?.which ?? asked.which })}`} download variant="primary" icon="download">download csv</LinkButton>}
     >

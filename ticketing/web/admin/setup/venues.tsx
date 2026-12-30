@@ -137,7 +137,7 @@ function VenueForm({ existing, onSaved }: { existing: AdminVenue | null; onSaved
     <>
       <Section title="the place">
         <div className="admin-form">
-          <Field label="name" error={form.say('name')} hint="as guests see it, like Navy Pier Festival Hall">
+          <Field label="name" error={form.say('name')} hint="as guests see it, like Lakeshore Exhibition Hall">
             <TextInput value={f.name} bad={!!form.err('name')} onChange={e => set({ name: e.target.value })} />
           </Field>
           <Field label="city" error={form.say('city')}>

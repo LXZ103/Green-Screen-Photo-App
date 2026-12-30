@@ -173,7 +173,7 @@ function ExhibitionForm({ existing, onSaved }: { existing: AdminExhibition | nul
           <Field label="short name" error={form.say('short')} hint="for tight places like tickets and lists, like Titanic">
             <TextInput value={f.short} bad={!!form.err('short')} onChange={e => set({ short: e.target.value })} />
           </Field>
-          <Field label="short address" error={form.say('slug')} hint="small letters, numbers and dashes, like titanic. a run's own address starts from it.">
+          <Field label="short address" error={form.say('slug')} hint={<>its page in the store, where guests choose the city, is <span className="keep">/e/{f.slug || '…'}</span>. small letters, numbers and dashes. a run's own address starts from it.{existing ? ' changing it breaks links people already have.' : ''}</>}>
             <TextInput value={f.slug} bad={!!form.err('slug')} onChange={e => { setSlugTouched(true); set({ slug: e.target.value }) }} />
           </Field>
           <NumberField label="a visit takes about" unit="minutes" value={f.duration} onChange={duration => set({ duration })} error={form.say('duration_minutes')} />

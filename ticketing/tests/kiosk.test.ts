@@ -104,7 +104,7 @@ describe('a kiosk asking about itself', () => {
     expect(me.status).toBe(200)
     expect(me.data).toEqual({
       id: kiosk.id, name: 'foyer left', practice: true, hold_minutes: 10, now: '2027-03-10T09:00:00.000Z',
-      run: { slug: w.slug, name: 'Test Show', early_minutes: 15, last_entry_minutes: 60, slot_minutes: 30 },
+      run: { slug: w.slug, name: 'Test Show', city: 'Testville', early_minutes: 15, last_entry_minutes: 60, slot_minutes: 30 },
     })
   })
 

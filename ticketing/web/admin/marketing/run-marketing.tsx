@@ -43,12 +43,12 @@ function where(list: { kind: PlaceKind }[]): string {
 }
 
 /** a run's tab "guests and fever": how many places fever sells, whether guests see it before tickets are on sale, and the way to its ad trackers */
-export function RunMarketingPage({ run }: { run: AdminRun }) {
+export function RunMarketingPage({ run, onChanged }: { run: AdminRun; onChanged: () => void }) {
   const page = useLoad(() => api.get<Page>(`/api/admin/marketing/runs/${run.id}`), [run.id])
-  return <Waiting of={page}>{p => <Loaded key={run.id} run={run} page={p} show={page.set} />}</Waiting>
+  return <Waiting of={page}>{p => <Loaded key={run.id} run={run} page={p} show={page.set} onAnnounced={onChanged} />}</Waiting>
 }
 
-function Loaded({ run, page, show }: { run: AdminRun; page: Page; show: (page: Page) => void }) {
+function Loaded({ run, page, show, onAnnounced }: { run: AdminRun; page: Page; show: (page: Page) => void; onAnnounced: () => void }) {
   const [typed, setTyped] = useState<Partial<Record<PlaceKind, string>>>({})
   const [saved, setSaved] = useState('')
   const [done, setDone] = useState<PlacesConflict[]>([])
@@ -102,7 +102,7 @@ function Loaded({ run, page, show }: { run: AdminRun; page: Page; show: (page: P
 
       {soon || page.waiting ? (
         <Section title={soon ? 'before tickets are on sale' : 'waiting for tickets'}>
-          {soon ? <Announced run={run} on={page.announced} onChanged={take} /> : null}
+          {soon ? <Announced run={run} on={page.announced} onChanged={c => { take(c); onAnnounced() }} /> : null}
           {page.waiting ? (
             <div className="row wrapping between">
               <span>{people(page.waiting)} {page.waiting === 1 ? 'is' : 'are'} waiting{soon ? '' : ' to be told that tickets are on sale'}.</span>

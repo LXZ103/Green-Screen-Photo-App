@@ -141,7 +141,8 @@
 /* on a phone the button to book lives in the bar at the bottom, so there is only ever one */
 @media (max-width: 959px) { .store-side-book { display: none; } }
 @media (min-width: 960px) {
-  .store-show-cols { grid-template-columns: minmax(0, 1fr) 360px; column-gap: 48px; row-gap: 36px; }
+  /* a side that is taller than the page (a city that is only coming) does not push its two halves apart */
+  .store-show-cols { grid-template: auto 1fr / minmax(0, 1fr) 360px; column-gap: 48px; row-gap: 36px; }
   .store-show-main { grid-column: 1; }
   .store-show-side { grid-column: 2; grid-row: 1 / span 2; }
   .store-show-side > .card { position: sticky; top: 84px; }
@@ -258,6 +259,12 @@ html:has(.store-bar) { scroll-padding-bottom: 104px; }
 .store-order-wide > .card, .store-order-wide > .note, .store-order-wide > .store-voucher { margin-left: 20px; margin-right: 20px; width: auto; }
 .store-order-wide h2 { font-size: 20px; }
 .store-paybox { gap: 14px; }
+/* moving a visit: a day has some thirty times, and whoever picked one could not see the button under them. So it comes into view then, with what went wrong.
+   Not before: it would cover the first times, and nobody would look for them under the calendar */
+.store-move-foot { gap: 12px; margin: 0 -20px calc(-24px - env(safe-area-inset-bottom)); padding: 14px 20px calc(20px + env(safe-area-inset-bottom)); background: var(--im-s1); border-top: 1px solid var(--im-line); }
+.store-move-foot.chosen { position: sticky; bottom: calc(-24px - env(safe-area-inset-bottom)); z-index: 2; }
+.sheet:has(.store-move-foot.chosen) { scroll-padding-bottom: 104px; }
+@media (min-width: 640px) { .store-move-foot { margin: 0 -28px -28px; padding: 16px 28px 24px; } .store-move-foot.chosen { bottom: -28px; } }
 .store-passes { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding: 4px 20px 10px; -webkit-overflow-scrolling: touch; }
 .store-passes::-webkit-scrollbar { display: none; }
 .store-pass { flex: none; width: min(330px, 84vw); scroll-snap-align: center; display: flex; flex-direction: column; overflow: hidden; background: var(--im-s1); border: 1px solid var(--im-line-2); border-top: 4px solid var(--tint, #fff); border-radius: var(--im-radius); }

@@ -325,7 +325,7 @@ export async function addOrderNote(db: Db, orgId: string, orderId: string, note:
 // ---- runs ----
 
 const runColumns = (practice: boolean): Sql => sql`
-  r.id, r.slug, r.status, r.starts_on, r.ends_on, r.is_example,
+  r.id, r.slug, r.status, r.announced, r.starts_on, r.ends_on, r.is_example,
   r.exhibition_id, e.name as exhibition, e.short, e.tint, e.active as exhibition_active,
   r.venue_id, v.name as venue, v.city, v.country, v.currency, v.timezone,
   (select count(*)::int from ticket_types t where t.run_id = r.id and t.active) as ticket_types,
@@ -396,14 +396,17 @@ export async function saveRun(db: Db, orgId: string, id: string | null, i: RunIn
       if ((i.day_capacity ?? 0) < fever.kept_day) throw wrong({ day_capacity: no(fever.kept_day, 'day ticket for each day', 'day tickets for each day') })
       if ((i.open_capacity ?? 0) < fever.kept_open) throw wrong({ open_capacity: no(fever.kept_open, 'open ticket', 'open tickets') })
     }
-    const [exhibition, venue, taken] = await Promise.all([
+    const [exhibition, venue, taken, show] = await Promise.all([
       tx.one<{ active: boolean }>(sql`select active from exhibitions where org_id = ${orgId} and id = ${i.exhibition_id}`),
       tx.one<{ id: string }>(sql`select id from venues where org_id = ${orgId} and id = ${i.venue_id}`),
       tx.one<{ id: string }>(sql`select id from runs where org_id = ${orgId} and slug = ${i.slug} and id <> ${id ?? ''}`),
+      // a show and its cities all stand under /e/, and there a city wins (showAt): nobody could reach the page of a show that shares its address with one
+      before?.slug === i.slug ? null : tx.one(sql`select 1 as x from exhibitions where org_id = ${orgId} and slug = ${i.slug}`),
     ])
     if (!exhibition) throw wrong({ exhibition_id: 'choose an exhibition' })
     if (!venue) throw wrong({ venue_id: 'choose a venue' })
     if (taken) throw wrong({ slug: 'another run already uses that address: choose a different one' })
+    if (show) throw wrong({ slug: 'that is the address of an exhibition\'s own page, where guests choose the city: add the city, like titanic-chicago' })
     if (before && (before.exhibition_id !== i.exhibition_id || before.venue_id !== i.venue_id)) {
       const sold = await tx.one(sql`select 1 as x from orders where org_id = ${orgId} and run_id = ${before.id} limit 1`)
       if (sold) throw wrong({ [before.venue_id !== i.venue_id ? 'venue_id' : 'exhibition_id']: 'this run already has orders, so its exhibition and venue can no longer change. make a new run instead' })
@@ -417,8 +420,9 @@ export async function saveRun(db: Db, orgId: string, id: string | null, i: RunIn
       await tx.run(sql`update runs set exhibition_id = ${i.exhibition_id}, venue_id = ${i.venue_id}, slug = ${i.slug}, status = ${i.status}, starts_on = ${i.starts_on}, ends_on = ${i.ends_on},
           weekly = ${sql.json(i.weekly)}, closed_dates = ${sql.json(i.closed_dates)}, peak_dates = ${sql.json(i.peak_dates)}, slot_minutes = ${i.slot_minutes}, slot_capacity = ${i.slot_capacity},
           last_entry_minutes = ${i.last_entry_minutes}, day_capacity = ${i.day_capacity}, open_capacity = ${i.open_capacity}, fee_per_ticket = ${i.fee_per_ticket}, fee_display = ${i.fee_display},
-          reschedule_cutoff_hours = ${i.reschedule_cutoff_hours}, early_minutes = ${i.early_minutes}, late_minutes = ${i.late_minutes}
-        where org_id = ${orgId} and id = ${before.id}`)
+          reschedule_cutoff_hours = ${i.reschedule_cutoff_hours}, early_minutes = ${i.early_minutes}, late_minutes = ${i.late_minutes},
+          announced = announced and ${before.status !== 'on_sale'}
+        where org_id = ${orgId} and id = ${before.id}`)   // announced: a sale that is stopped is not coming soon, whatever was said before it began
       await followHall(tx, before, 'slot', i.slot_capacity)
       await followHall(tx, before, 'day', i.day_capacity ?? 0)
       return { id: before.id, before }

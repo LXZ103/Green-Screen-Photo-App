@@ -96,7 +96,7 @@ function Home({ me, signOut }: { me: Me; signOut: () => Promise<void> }) {
                   <span className="muted small">{r.venue} · {r.city}</span>
                   <span className="row wrapping" style={{ gap: 6 }}>
                     {r.state === 'soon' ? <Badge tone="warn">opens {mediumDate(r.starts_on, 'en')}</Badge> : <Badge tone="ok">open</Badge>}
-                    {r.status !== 'on_sale' ? <Badge tone="off">{r.status}</Badge> : null}
+                    {r.status !== 'on_sale' ? <Badge tone="off">{r.coming ? 'coming soon' : r.status}</Badge> : null}
                     {r.is_example ? <Badge line>example</Badge> : null}
                   </span>
                 </button>

@@ -7,7 +7,7 @@ import { Link, matchPath, navigate } from '../../lib/router'
 import { Badge, Icon, Segmented, TextInput } from '../../ui/kit'
 import { RunMarketingPage } from '../marketing/run-marketing'
 import { Empty, MainButton, Page, Tabs, Waiting } from '../parts/parts'
-import { dayYear, plural, RUN_STATUS, Status } from '../parts/words'
+import { COMING, dayYear, isComing, plural, RUN_STATUS, Status } from '../parts/words'
 import type { AdminPageProps } from '../types'
 import RunAddons from './run-addons'
 import RunCapacity from './run-capacity'
@@ -68,7 +68,7 @@ function RunList() {
                         </td>
                         <td><div className="bo-two-line"><span>{r.city}</span><small>{r.venue}</small></div></td>
                         <td className="bo-nowrap"><div className="bo-two-line"><span>{dayYear(r.starts_on)} to {dayYear(r.ends_on)}</span><small>{STATE[r.state]}</small></div></td>
-                        <td><Status of={RUN_STATUS[r.status]} /></td>
+                        <td><RunStatusOf run={r} /></td>
                         <td className="right num bo-wide-only">{r.ticket_types}</td>
                         <td className="right num">{r.people}</td>
                       </tr>
@@ -85,6 +85,8 @@ function RunList() {
   )
 }
 
+const RunStatusOf = ({ run: r }: { run: AdminRunRow }) => <span className="row wrapping" style={{ gap: 6 }}><Status of={RUN_STATUS[r.status]} />{isComing(r, r.status) ? <Status of={COMING} /> : null}</span>
+
 const TABS = [
   { key: '', label: 'details' }, { key: 'tickets', label: 'ticket types' }, { key: 'addons', label: 'add-ons' }, { key: 'programmes', label: 'schools and groups' },
   { key: 'promos', label: 'promo codes' }, { key: 'capacity', label: 'capacity and closures' }, { key: 'marketing', label: 'guests and fever' },
@@ -96,8 +98,8 @@ function RunPage({ id, tab }: { id: string; tab: string }) {
   return (
     <Waiting of={run}>{r => (
       <Page crumb={{ to: '/admin/runs', label: 'runs' }} title={r.exhibition}
-        sub={<span className="row wrapping" style={{ gap: 10 }}><Status of={RUN_STATUS[r.status]} /><Example of={r} /><span>{r.venue}, {r.city} · {dayYear(r.starts_on)} to {dayYear(r.ends_on)}</span></span>}
-        actions={r.status === 'draft' ? null : <a className="btn small ghost" href={`/e/${r.slug}`} target="_blank" rel="noreferrer"><Icon name="globe" size={18} />its page in the store</a>}>
+        sub={<span className="row wrapping" style={{ gap: 10 }}><RunStatusOf run={r} /><Example of={r} /><span>{r.venue}, {r.city} · {dayYear(r.starts_on)} to {dayYear(r.ends_on)}</span></span>}
+        actions={r.status === 'draft' && !isComing(r, r.status) ? null : <a className="btn small ghost" href={`/e/${r.slug}`} target="_blank" rel="noreferrer"><Icon name="globe" size={18} />its page in the store</a>}>
         <Tabs tabs={TABS.map(t => ({ to: t.key ? `${base}/${t.key}` : base, label: t.label }))} current={TABS.some(t => t.key === tab) ? (tab ? `${base}/${tab}` : base) : ''} />
         {tab === '' ? <RunForm key={r.id} run={r} onSaved={run.set} />
           : tab === 'tickets' ? <RunTickets run={r} onChanged={run.reload} />
@@ -105,7 +107,7 @@ function RunPage({ id, tab }: { id: string; tab: string }) {
           : tab === 'programmes' ? <RunProgrammes run={r} />
           : tab === 'promos' ? <RunPromos run={r} />
           : tab === 'capacity' ? <RunCapacity run={r} />
-          : tab === 'marketing' ? <RunMarketingPage run={r} />
+          : tab === 'marketing' ? <RunMarketingPage run={r} onChanged={run.reload} />
           : <Empty>there is no page at this address. choose a tab above.</Empty>}
       </Page>
     )}</Waiting>

@@ -181,7 +181,7 @@ export const es: Record<keyof typeof en, string> = {
   'promo.not_yet': 'Ese código todavía no se puede usar.',
   'promo.ended': 'Ese código ha caducado.',
   'promo.used_up': 'Ese código ya se ha usado todas las veces que permite.',
-  'promo.other_exhibition': 'Ese código es para otra exposición.',
+  'promo.other_exhibition': 'Ese código es para otra exposición u otra ciudad.',
   'promo.no_tickets': 'Elige tus entradas y aplicaremos el código.',
   'book.youTitle': '¿Adónde enviamos tus entradas?',
   'book.emailHint': 'Aquí te enviamos las entradas.',

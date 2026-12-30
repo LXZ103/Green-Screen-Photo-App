@@ -11,7 +11,7 @@ import {
 } from '../domain/admin'
 import { actorOf, audit } from '../domain/audit'
 import { checkPassword, createDevice, createStaff, SESSION_COOKIE } from '../domain/auth'
-import { dayView, hallOf, runById } from '../domain/catalog'
+import { allRuns, dayView, hallOf, isComing, runById } from '../domain/catalog'
 import { flushEmails, onlyOnce, queueEmail, REFUSED } from '../domain/emails'
 import { countedOrders, countedTickets, moveOrder, orderById, resendConfirmation } from '../domain/orders'
 import { lockRun } from '../domain/places'
@@ -90,10 +90,17 @@ async function exhibition(c: Ctx, id: string): Promise<AdminExhibition> {
   if (!e) throw notFound('that exhibition does not exist')
   return exhibitionView(e)
 }
-/** an exhibition that is switched off sells nothing: it cannot be switched off while one of its runs is on sale */
-async function refuseOffWhileOnSale(c: Ctx, id: string): Promise<void> {
+/** an exhibition that is switched off sells nothing and is not coming either: it cannot be switched off while one of its runs is on sale or shown as coming soon */
+async function refuseOffWhileShown(c: Ctx, id: string): Promise<void> {
   const on = await c.db.one<{ slug: string }>(sql`select slug from runs where org_id = ${c.orgId} and exhibition_id = ${id} and status = 'on_sale' limit 1`)
   if (on) throw wrong({ active: `this exhibition has a run on sale (${on.slug}): pause or end it first, then switch the exhibition off` })
+  const coming = (await allRuns(c.db, c.orgId)).find(r => r.exhibition_id === id && isComing(r, c.now))
+  if (coming) throw wrong({ active: `guests see this exhibition as coming soon (${coming.slug}): switch that off first, under "guests and fever" of that run, then switch the exhibition off` })
+}
+/** a show and its cities all stand under /e/, so a show may have neither the address of another one nor that of a city (saveRun asks the same the other way round) */
+async function freeAddress(c: Ctx, slug: string): Promise<void> {
+  if (await c.db.one(sql`select 1 as x from exhibitions where org_id = ${c.orgId} and slug = ${slug}`)) throw wrong({ slug: 'another exhibition already uses that address: choose a different one' })
+  if (await c.db.one(sql`select 1 as x from runs where org_id = ${c.orgId} and slug = ${slug}`)) throw wrong({ slug: 'a run already uses that address: choose a different one' })
 }
 
 // ---- venues ----
@@ -370,7 +377,7 @@ export const adminRoutes: Route[] = [
   route('GET', '/api/admin/exhibitions/:id', 'manager', c => exhibition(c, c.params.id)),
   route('POST', '/api/admin/exhibitions', 'manager', async (c): Promise<AdminExhibition> => {
     const b = await c.body(zExhibition)
-    if (await c.db.one(sql`select 1 as x from exhibitions where org_id = ${c.orgId} and slug = ${b.slug}`)) throw wrong({ slug: 'another exhibition already uses that address: choose a different one' })
+    await freeAddress(c, b.slug)
     const id = newId('exh')
     await c.db.tx(async tx => {
       await tx.run(sql`insert into exhibitions (id, org_id, slug, name, short, content, art, tint, duration_minutes, voucher, active, sort)
@@ -383,8 +390,8 @@ export const adminRoutes: Route[] = [
   route('PUT', '/api/admin/exhibitions/:id', 'manager', async (c): Promise<AdminExhibition> => {
     const b = await c.body(zExhibition)
     const before = await exhibition(c, c.params.id)
-    if (await c.db.one(sql`select 1 as x from exhibitions where org_id = ${c.orgId} and slug = ${b.slug} and id <> ${before.id}`)) throw wrong({ slug: 'another exhibition already uses that address: choose a different one' })
-    if (before.active && !b.active) await refuseOffWhileOnSale(c, before.id)
+    if (b.slug !== before.slug) await freeAddress(c, b.slug)
+    if (before.active && !b.active) await refuseOffWhileShown(c, before.id)
     await c.db.tx(async tx => {
       await tx.run(sql`update exhibitions set slug = ${b.slug}, name = ${b.name}, short = ${b.short}, content = ${sql.json(b.content)}, art = ${sql.json(b.art)}, tint = ${b.tint},
         duration_minutes = ${b.duration_minutes}, voucher = ${sql.json(b.voucher)}, active = ${b.active} where org_id = ${c.orgId} and id = ${before.id}`)
@@ -395,7 +402,7 @@ export const adminRoutes: Route[] = [
   route('PATCH', '/api/admin/exhibitions/:id', 'manager', async (c): Promise<AdminExhibition> => {
     const { active } = await c.body(z.object({ active: zYesNo }))
     const before = await exhibition(c, c.params.id)
-    if (before.active && !active) await refuseOffWhileOnSale(c, before.id)
+    if (before.active && !active) await refuseOffWhileShown(c, before.id)
     await c.db.tx(async tx => {
       await tx.run(sql`update exhibitions set active = ${active} where org_id = ${c.orgId} and id = ${before.id}`)
       await audit(tx, actorOf(c), active ? 'exhibition.switched_on' : 'exhibition.switched_off', 'exhibition', before.id, { name: before.name })

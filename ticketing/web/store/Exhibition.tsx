@@ -86,10 +86,12 @@ export default function Exhibition({ slug }: { slug: string }) {
             {several ? <span className="eyebrow store-city-over">{city.venue.city}</span> : null}
             {several && !city.can_buy ? null : <FromPrice run={city} className="store-side-price" />}
             {city.state === 'ended' ? null : <span className="muted small">{city.state === 'soon' ? t('run.opens', { date: date(city.starts_on, 'long') }) : t('run.until', { date: date(city.ends_on, 'long') })}</span>}
+            {/* the show says it above only when every city of it is an example. Beside a real one, the invented city says it for itself, as its booking and the preview of its link do */}
+            {show.is_example ? null : <Example run={city} />}
           </div>
         ) : lowest ? <FromPrice run={lowest} className="store-side-price" /> : null}
         {!city ? <Button variant="primary" size="big" block className="store-side-book" onClick={toCities}>{t('city.choose')}</Button>
-          : city.coming ? <ComingSoon key={city.slug} run={city} />
+          : city.coming ? <ComingSoon key={city.slug} run={city} city={several ? city.venue.city : undefined} />
           : city.can_buy ? <Link to={`/e/${city.slug}/book`} first={pressed} className="btn primary big block store-side-book store-bar-long">{book}</Link>
           : several ? (
             <>

@@ -199,6 +199,8 @@ export interface RunInput {
 }
 export interface AdminRunRow {
   id: string; slug: string; status: RunStatus; state: 'soon' | 'open' | 'ended'
+  /** while it is a draft or paused, guests see it as coming soon */
+  announced: boolean
   starts_on: string; ends_on: string; is_example: boolean
   exhibition_id: string; exhibition: string; short: string; tint: string; exhibition_active: boolean
   venue_id: string; venue: string; city: string; country: string; currency: string; timezone: string

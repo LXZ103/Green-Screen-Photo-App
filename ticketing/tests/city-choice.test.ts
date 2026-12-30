@@ -32,6 +32,7 @@ import Exhibition from '../web/store/Exhibition'
 import { Gift, GiftBuy } from '../web/store/Gift'
 import Groups from '../web/store/Groups'
 import Home from '../web/store/Home'
+import { NO_CONFIG, StoreConfig } from '../web/store/parts'
 
 const draw = (page: ReactElement, locale: Locale = 'en') => renderToStaticMarkup(h(LocaleProvider, { fixed: locale, children: page }))
 const words = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, '\'').replace(/\s+/g, ' ')
@@ -100,6 +101,16 @@ describe('the page of a show with several cities', () => {
     expect(coming.indexOf('store-show-side')).toBeLessThan(coming.indexOf('store-show-main'))
     expect(links(coming).filter(l => l.includes('/book'))).toEqual([])
   })
+  it('says when a coming city opens only while that day is ahead, as the preview of a link does', () => {
+    const says = (city: RunDetail) => words(draw(page('mars', [houston, city]))).match(/Coming soon[^<]*?2\d{3}|Coming soon/)![0]
+    expect(says(boston)).toBe('Coming soon, opens 1 May 2027')
+    expect(says({ ...boston, state: 'open', starts_on: '2026-12-01' })).toBe('Coming soon')
+  })
+  it('says of an invented city beside a real one that it is an example, and once where all of them are', () => {
+    const says = (city: RunDetail, ...all: RunCard[]) => words(draw(page(city.slug, all, city))).split('Example exhibition').length - 1
+    const real = { ...houston, is_example: false }, invented = { ...denver, is_example: true }
+    expect([says(real, real, invented), says(invented, real, invented), says(invented, { ...houston, is_example: true }, invented)]).toEqual([0, 1, 1])
+  })
   it('marks the hours of today only where the doors are open', () => {
     const marks = (city: RunDetail) => draw(page('mars-denver', [houston, city], city)).includes('class="today"')
     expect([marks(inCity('Denver')), marks(denver), marks(inCity('Denver', OVER))]).toEqual([true, false, false])
@@ -125,6 +136,17 @@ describe('the page of a show with several cities', () => {
       expect(html).not.toContain('store-city-grid')
       expect(links(html)).toContain('/e/mars-houston/book')
       expect(html).not.toContain('Book tickets for')
+    }
+  })
+  it('says of a coming city that its own tickets are not on sale yet, over the words "this exhibition": in another city they may be', () => {
+    const text = { id: 'wrd_1', text: 'email me once when tickets for this exhibition go on sale.\nsmall print' }
+    const says = (cities: RunDetail[], list: boolean, locale: Locale = 'en') =>
+      words(draw(h(StoreConfig.Provider, { value: { ...NO_CONFIG, org: 'imagine', waiting: list ? { en: text, es: text } : null }, children: page('mars-boston', cities, boston) }), locale))
+    for (const list of [true, false]) {
+      expect(says([houston, boston], list).match(/not on sale yet/g)).toHaveLength(1)
+      expect(says([houston, boston], list)).toContain('Tickets for Boston are not on sale yet.')
+      expect(says([houston, boston], list, 'es')).toContain('Las entradas para Boston aún no están a la venta.')
+      expect(says([boston], list)).not.toContain('Tickets for Boston')   // with one city there is nothing to tell apart
     }
   })
   it('puts the chosen city in the address, without a step for the back button and without a jump', () => {

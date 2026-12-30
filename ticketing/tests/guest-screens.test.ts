@@ -515,6 +515,21 @@ describe('an order that is paid for', () => {
     }
   })
 
+  it('is moved with a button that comes into view, under the long list of times, as soon as one is chosen', () => {
+    given.data = paid
+    const page = held(held(h(Order, { token: paid.token })).parts()[0])
+    page.parts().find(p => p.props.children === translate('en', 'paid.move'))!.props.onClick()
+    given.data = { ...run, ...day }   // what the sheet asks for: the exhibition, and the day that is booked
+    const sheet = held(page.parts().find(p => p.props.onMoved)!)
+    const pick = (time: string) => sheet.parts().find(p => p.props.day)!.props.onPick(time)
+    /** does it stand in view, and can it be pressed? */
+    const foot = () => { const [, stands, button] = /<div class="store-move-foot stack (chosen)?"><button([^>]*)>/.exec(sheet.draw())!; return [!!stands, !button.includes('disabled')] }
+    expect(foot()).toEqual([false, false])   // the visit as it is booked: nothing to press, and the first times are not covered
+    pick(day.slots.find(s => s.time !== paid.visit_time)!.time); expect(foot()).toEqual([true, true])
+    pick(paid.visit_time!); expect(foot()).toEqual([false, false])
+    expect(readFileSync(new URL('../web/store/store.css', import.meta.url), 'utf8')).toMatch(/\.store-move-foot\.chosen \{ position: sticky; bottom: /)
+  })
+
   it('and given back, though nothing was ever paid, is called cancelled', () => {
     const over = words(page({ status: 'refunded', refunded: 0 }))
     expect(over).toContain(translate('en', 'closed.cancelledText'))
@@ -952,7 +967,7 @@ describe('an invented exhibition', () => {
 
 describe('the kiosk', () => {
   const en = wordsFor('en', 'USD', 'US')
-  const offer = () => offerFor(run, day, { slug: w.slug, name: run.name, early_minutes: 15, last_entry_minutes: 60, slot_minutes: 30 }, 9 * 60, 1)
+  const offer = () => offerFor(run, day, { slug: w.slug, name: run.name, city: 'Testville', early_minutes: 15, last_entry_minutes: 60, slot_minutes: 30 }, 9 * 60, 1)
 
   it('counts people too: 20 in one order, whatever kind of ticket', () => {
     const { adult, family } = w.ids
@@ -986,7 +1001,7 @@ describe('the kiosk', () => {
   })
 
   it('sends nobody who is thrown back to choose another time where the sale was stopped', () => {
-    const when = (r: RunDetail) => words(draw(h(When, { w: en, run: r, offer: offerFor(r, day, { slug: w.slug, name: run.name, early_minutes: 15, last_entry_minutes: 60, slot_minutes: 30 }, 9 * 60, 1), choice: null, need: 1, notice: 'pay.changed', problem: null, reopens: null, onChoose() {} })))
+    const when = (r: RunDetail) => words(draw(h(When, { w: en, run: r, offer: offerFor(r, day, { slug: w.slug, name: run.name, city: 'Testville', early_minutes: 15, last_entry_minutes: 60, slot_minutes: 30 }, 9 * 60, 1), choice: null, need: 1, notice: 'pay.changed', problem: null, reopens: null, onChoose() {} })))
     expect(when(run)).toContain(say('en', 'pay.changed'))
     const stopped = when({ ...run, on_sale: false })
     expect(stopped).toContain(say('en', 'none.paused'))

@@ -197,7 +197,7 @@ function Quote({ g, home, mail, done }: { g: OpsGroup; home: string; mail: boole
   return (
     <OpsPage title="send a quote" sub={<><span className="keep">{g.group_name}</span> · {people(g.size)} · {wanted(g)}</>} crumb={{ to: home, label: 'back to the request' }}>
       <form className="admin-ops-card admin-ops-form" onSubmit={submit} noValidate>
-        <MoneyField label="price for each person" hint={g.programme ? `the ${g.programme.name.en} programme is ${money(g.programme.price_per_head, g.currency, g.country)} a person` : undefined} value={price} onChange={v => { setPrice(v); problems.touch('price_per_head') }} currency={g.currency} error={problems.of('price_per_head')} autoFocus />
+        <MoneyField label="price for each person" hint={g.programme ? `the programme “${g.programme.name.en}” is ${money(g.programme.price_per_head, g.currency, g.country)} a person` : undefined} value={price} onChange={v => { setPrice(v); problems.touch('price_per_head') }} currency={g.currency} error={problems.of('price_per_head')} autoFocus />
         <Sum g={g} size={g.size} each={parsed.amount ?? null} />
         <Field label="a message for them (optional)" hint={`goes in the email, which is written in ${g.locale === 'es' ? 'spanish' : 'english'}: write it in that language`} error={problems.of('message')}>
           <TextArea value={message} maxLength={1000} onChange={e => { setMessage(e.target.value); problems.touch('message') }} />
@@ -264,7 +264,7 @@ function Confirm({ g, home, mail, done }: { g: OpsGroup; home: string; mail: boo
     <OpsPage title="confirm the booking" sub={<><span className="keep">{g.group_name}</span> · asked for {people(g.size)} · {wanted(g)}</>} crumb={crumb}>
       <form className="admin-ops-card admin-ops-form" onSubmit={e => void submit(e)} noValidate>
         <div className="admin-form">
-          <Field label="how many people" hint={g.programme && n > 0 && n < g.programme.min_size ? `the ${g.programme.name.en} programme is meant for ${g.programme.min_size} or more` : 'one ticket is made for each person'} error={problems.of('size')}>
+          <Field label="how many people" hint={g.programme && n > 0 && n < g.programme.min_size ? `the programme “${g.programme.name.en}” is meant for ${g.programme.min_size} or more` : 'one ticket is made for each person'} error={problems.of('size')}>
             <TextInput inputMode="numeric" value={size} bad={!!problems.of('size')} onChange={e => { setSize(e.target.value); changed('size') }} />
           </Field>
           {dated ? (

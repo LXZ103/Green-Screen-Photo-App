@@ -179,7 +179,7 @@ export const en = {
   'promo.not_yet': 'That code cannot be used yet.',
   'promo.ended': 'That code has ended.',
   'promo.used_up': 'That code has been used as many times as it allows.',
-  'promo.other_exhibition': 'That code is for another exhibition.',
+  'promo.other_exhibition': 'That code is for another exhibition or another city.',
   'promo.no_tickets': 'Choose your tickets and the code will be applied.',
   'book.youTitle': 'Where should we send your tickets?',
   'book.emailHint': 'Your tickets are sent here.',

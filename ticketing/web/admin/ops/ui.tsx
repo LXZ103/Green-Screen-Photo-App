@@ -20,6 +20,7 @@ export const day = (date: string): string => shortDate(date, 'en')
 export const dayLong = (date: string): string => longDate(date, 'en')
 /** "15 Jan 2027" */
 export const dayYear = (date: string): string => mediumDate(date, 'en')
+export const daysFrom = (from: string, to: string): string => (from === to ? dayYear(from) : `${dayYear(from)} to ${dayYear(to)}`)
 export const time = (t: string): string => clockOnScreen(t, 'en')
 const hereZone: string = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } })()
 /** an exact moment, on the reader's own clock: "15 Jan 2027, 14:30" */

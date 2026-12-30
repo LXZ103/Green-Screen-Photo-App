@@ -1089,7 +1089,7 @@ async function press(name: string): Promise<unknown[][]> {
   return sent
 }
 const theRun = async () => fine(await w.api('GET', `/api/admin/runs/${w.runId}`)) as AdminRun
-const drawTab = async () => draw(h(RunMarketingPage, { run: await theRun() }), `/api/admin/marketing/runs/${w.runId}`)
+const drawTab = async () => draw(h(RunMarketingPage, { run: await theRun(), onChanged() {} }), `/api/admin/marketing/runs/${w.runId}`)
 const drawDay = async (date = DAY) => { given.query = `date=${date}`; return draw(h(RunCapacity, { run: await theRun() }), `/api/admin/marketing/runs/${w.runId}/places?date=${date}`) }
 /** the lines of the day's page, each as one text */
 const rows = (html: string) => html.split('<div class="bo-card"')[0].split(/<div class="bo-cap-row[^>]*>/).slice(1).map(words)

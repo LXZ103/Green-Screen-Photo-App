@@ -8,8 +8,11 @@ import { NewsTick } from './NewsTick'
 import { ConfigState, NO_CONFIG, fieldProblem, focusFirstProblem, isEmail, useConfig, useErrorText, useProblem } from './parts'
 import './news.css'
 
-/** in place of "book" on a show that is not on sale yet: leave an address, and get one email when tickets are */
-export function ComingSoon({ run }: { run: Pick<RunCard, 'slug'> }) {
+/**
+ * in place of "book" on a show that is not on sale yet: leave an address, and get one email when tickets are.
+ * city: which one, where the show has others. There its tickets may be on sale already, and "this exhibition" alone would be untrue
+ */
+export function ComingSoon({ run, city }: { run: Pick<RunCard, 'slug'>; city?: string }) {
   const { t, locale } = useI18n()
   const config = useConfig(), { here, reload } = useContext(ConfigState), errorText = useErrorText()
   const [email, setEmail] = useState(''), [bad, setBad] = useState(false), [news, setNews] = useState(false)
@@ -35,11 +38,12 @@ export function ComingSoon({ run }: { run: Pick<RunCard, 'slug'> }) {
   if (!here) return null
   // the settings did not come: that is not the same as a shop without a waiting list
   if (config === NO_CONFIG) return <Failed error={new Error(t('err.server'))} retry={reload} label={t('common.tryAgain')} />
-  if (!words) return <p className="note">{t('soon.later')}</p>
+  if (!words) return <p className="note">{city ? t('city.later', { city }) : t('soon.later')}</p>
   const [promise, small] = words.text.split('\n')
   const problem = bad ? t('form.emailNeeded') : fieldProblem(send.error?.fields, 'email', t)
   return (
     <form className="stack store-soon" noValidate onSubmit={e => { e.preventDefault(); void send.run() }}>
+      {city ? <p className="note">{t('city.later', { city })}</p> : null}
       <p className="strong keep">{promise}</p>
       <Field label={t('soon.email')} error={problem}>
         <TextInput type="email" name="email" autoComplete="email" inputMode="email" autoCapitalize="none" value={email} bad={!!problem} onChange={e => { setEmail(e.target.value); setBad(false); send.clear() }} maxLength={200} required />

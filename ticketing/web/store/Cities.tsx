@@ -43,7 +43,7 @@ export function useCityNames(): (cities: RunCard[]) => string {
 /** what counts in a city right now */
 function useSays(): (c: RunCard) => string {
   const { t, date } = useI18n()
-  return c => c.state === 'ended' ? t('city.over') : c.coming ? t('city.coming', { date: date(c.starts_on, 'medium') }) : !c.can_buy ? t('run.paused')
+  return c => c.state === 'ended' ? t('city.over') : c.coming ? (c.state === 'soon' ? t('city.coming', { date: date(c.starts_on, 'medium') }) : t('soon.badge')) : !c.can_buy ? t('run.paused')
     : c.state === 'soon' ? t('run.opens', { date: date(c.starts_on, 'medium') }) : t('city.now', { date: date(c.ends_on, 'medium') })
 }
 

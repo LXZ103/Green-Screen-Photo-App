@@ -48,6 +48,9 @@ it was built: it says what was chosen for it, and why.
 - **Whoever ordered before a sale was stopped can still pay while their places are held** (ten minutes), and not after that.
 - **Group requests and gift vouchers follow the same rule** as tickets. A gift voucher counts in every city with its currency, so the
   page with all vouchers shows a show once for each currency.
+- **A stopped sale is "not on sale right now"**, not "coming soon", until staff announce that city again. An exhibition cannot be
+  switched off while guests see one of its cities as coming soon.
+- **A city never has the address of a show**, its own or another one's: it would hide that show's page.
 - **Wherever an order, a kiosk or a waiting list is named, its city stands beside the show**: in emails to guests, in the staff's
   lists and on what the box office prints. A gift voucher is for no city, so there none is named.
 - **"From" prices of several cities are only compared when they have one currency.**

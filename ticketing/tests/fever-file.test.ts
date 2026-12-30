@@ -966,13 +966,13 @@ describe('the page that loads a file', () => {
   it('shows what it has guessed, with examples, and asks what only staff can say', () => {
     const t = csv(HEAD, ...ROWS), { html } = step2(t, { ...NOTHING_SAID, runs: { 'n:titanic': 'run_chicago' } }), said = check(html, 0)
     expect(said).toMatch(/2\. what is in which column\? Orders\.csv : 3 rows\. we have guessed what is what\. look at it, and change what is wrong\. we will remember this for the next file\. which exhibition is “Titanic” ?\?/)
-    expect(said).toMatch(/which exhibition is “Paper Boats” ?\? 1 row\. until you say, they are left out/)
+    expect(said).toMatch(/which exhibition is “Paper Boats” ?\? 1 row\. until you say, it is left out/)
     // examples of every column, and nothing of the one about guests but its name
     expect(said).toContain('“7001”, “7002”')
     expect([said.includes('about guests, so not to be chosen here, and not leaving this computer: Customer email'), html.includes('alma@'), /<option[^>]*>Customer email/.test(html)]).toEqual([true, false, false])
     expect(html.match(/<option value="0" selected="">Order ID<\/option>/g)).toHaveLength(1)
     expect(said).toMatch(/what only you can say the file says that order 7001 was sold at 18:40 on 1 march\. what did the clock in Chicago say then\?/)
-    expect(said).toMatch(/what does “void” mean for a ticket\? 1 row\. until you say, they are left out it was paid back cancelled, not paid back a normal ticket/)
+    expect(said).toMatch(/what does “void” mean for a ticket\? 1 row\. until you say, it is left out it was paid back cancelled, not paid back a normal ticket/)
     // an exhibition with other money cannot be the one
     const money = step2(csv('Order,Date,Event,Price,Currency', '1,2027-03-01,Titanic,32.00,USD'), { ...NOTHING_SAID, runs: { 'n:titanic': 'run_madrid' } }).html
     expect(check(money, 0)).toContain('USD in the file, and this exhibition is priced in EUR . choose another one.')

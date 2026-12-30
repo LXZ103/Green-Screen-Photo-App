@@ -255,6 +255,16 @@ describe('reports', () => {
     expect(times.rows).toContainEqual(['2027-03-11', '11:00', '3', '2', '1'])
   })
 
+  it('open attendance on the day that people are coming in, not on the one that only the venue furthest ahead has reached', async () => {
+    const sydney = await addRun(w, 'sydney', { city: 'Sydney', country: 'AU', currency: 'AUD', timezone: 'Australia/Sydney' })
+    w.setNow('2027-03-10T14:00:00Z')   // two in the afternoon where the fixture is, one in the morning of the 11th in Sydney
+    const day = async (query: string) => (await report(w, 'attendance', query)).day.date
+    expect([await day(''), await day(`run=${w.runId}`), await day(`run=${sydney.id}`)]).toEqual(['2027-03-10', '2027-03-10', '2027-03-11'])
+    // days that somebody chose: today when it is among them, for the venue that has it, and otherwise the last one
+    expect([await day('from=2027-03-11&to=2027-03-12'), await day('from=2027-03-12&to=2027-03-14'), await day('from=2027-03-01&to=2027-03-05')]).toEqual(['2027-03-11', '2027-03-14', '2027-03-05'])
+    expect(await day('from=2027-03-01&to=2027-03-14&day=2027-03-13')).toBe('2027-03-13')
+  })
+
   it('refuse dates that make no sense', async () => {
     expect((await w.api('GET', '/api/admin/ops/reports/sales?from=2027-03-10&to=2027-03-01')).status).toBe(400)
     expect((await w.api('GET', '/api/admin/ops/reports/sales?from=10/03/2027')).status).toBe(400)

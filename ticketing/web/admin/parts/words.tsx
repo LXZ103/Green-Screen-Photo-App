@@ -1,5 +1,5 @@
 import type { Weekday, Weekly } from '../../../shared/api'
-import type { AddonKind, OrderChannel, OrderStatus, RunStatus } from '../../../shared/api-admin'
+import type { AddonKind, AdminRunRow, OrderChannel, OrderStatus, RunStatus } from '../../../shared/api-admin'
 import type { Role } from '../../../shared/api-staff'
 import { clockOnScreen, longDate, mediumDate, moment, shortDate } from '../../../shared/format'
 import { formatMoney, parseMoney, plainMoney } from '../../../shared/money'
@@ -41,9 +41,12 @@ type Tone = { label: string; tone?: 'ok' | 'warn' | 'bad' | 'off'; line?: boolea
 export const RUN_STATUS: Record<RunStatus, Tone & { means: string }> = {
   draft: { label: 'draft', tone: 'off', line: true, means: 'not in the store yet. the box office can already see it, so set everything up before opening the doors.' },
   on_sale: { label: 'on sale', tone: 'ok', means: 'in the store: anyone can book.' },
-  paused: { label: 'paused', tone: 'warn', means: 'out of the store\'s list, and nobody can buy online. the box office can still sell. bookings already made stay valid.' },
+  paused: { label: 'paused', tone: 'warn', means: 'nobody can buy online, and its page in the store says so. the box office can still sell. bookings already made stay valid.' },
   ended: { label: 'ended', tone: 'off', means: 'closed for good: nothing more is sold and it leaves the staff screens. its orders and reports stay.' },
 }
+/** a draft or a paused run that guests see all the same: “show it as coming soon”, under “guests and fever” */
+export const COMING: Tone & { means: string } = { label: 'coming soon', tone: 'off', means: 'guests see it as coming soon and can leave their email. nobody can buy online. the box office can already see it, so set everything up before opening the doors.' }
+export const isComing = (r: Pick<AdminRunRow, 'announced' | 'state'>, status: RunStatus): boolean => r.announced && (status === 'draft' || status === 'paused') && r.state !== 'ended'
 export const ORDER_STATUS: Record<OrderStatus, Tone> = {
   paid: { label: 'paid', tone: 'ok' },
   pending: { label: 'waiting for payment', tone: 'warn' },

@@ -7,7 +7,7 @@ import { useLoad } from '../../lib/hooks'
 import { Link, navigate } from '../../lib/router'
 import { Button, Field, Note, Segmented, Select, TextInput, useToast } from '../../ui/kit'
 import { NumberField, Problem, SaveBar, Section, useForm, Waiting, wholeFrom, type Errors, type Form } from '../parts/parts'
-import { day, dayYear, entryTimes, moneyFrom, MoneyField, moneyText, people, plural, RUN_STATUS, time, WEEK } from '../parts/words'
+import { COMING, day, dayYear, entryTimes, isComing, moneyFrom, MoneyField, moneyText, people, plural, RUN_STATUS, time, WEEK } from '../parts/words'
 
 interface Fields {
   exhibition_id: string; venue_id: string; slug: string; status: RunStatus
@@ -158,7 +158,7 @@ function Loaded({ run, onSaved, exhibitions, venues }: { run: AdminRun | null; o
             </Select>
           </Field>
           <div className="full">
-            <Field label="address in the store" error={form.say('slug')} hint={<>the store page is <span className="keep">/e/{f.slug || '…'}</span>. small letters, numbers and dashes.{run && run.status !== 'draft' ? ' changing it breaks links people already have.' : ''}</>}>
+            <Field label="address in the store" error={form.say('slug')} hint={<>the store page is <span className="keep">/e/{f.slug || '…'}</span>. small letters, numbers and dashes.{run && (run.status !== 'draft' || isComing(run, run.status)) ? ' changing it breaks links people already have.' : ''}</>}>
               <TextInput value={f.slug} bad={!!form.err('slug')} onChange={e => { setSlugTouched(true); set({ slug: e.target.value }) }} />
             </Field>
           </div>
@@ -167,7 +167,7 @@ function Loaded({ run, onSaved, exhibitions, venues }: { run: AdminRun | null; o
             {run ? (
               <>
                 <div><Segmented<RunStatus> label="status" value={f.status} onChange={status => set({ status })} options={RUN_STATUSES.map(s => ({ value: s, label: RUN_STATUS[s].label }))} /></div>
-                <span className="bo-help">{RUN_STATUS[f.status].means}</span>
+                <span className="bo-help">{(isComing(run, f.status) ? COMING : RUN_STATUS[f.status]).means}</span>
                 <Problem>{form.say('status')}</Problem>
               </>
             ) : <span className="bo-help">a new run starts as a draft. add its ticket types next, then put it on sale.</span>}

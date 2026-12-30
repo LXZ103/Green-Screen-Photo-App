@@ -71,7 +71,7 @@ export function Done({ done, money, mail, today, onNext }: { done: SaleDone; mon
             </div>
           </section>
         ) : v.packages.length ? (
-          <Note>photos paid for: {v.packages.map(p => `${p.qty} × ${en(p.label)}`).join(', ')}. the photo booth scans any of these tickets.</Note>
+          <Note>photos paid for: {v.packages.map(p => `${p.qty} × ${en(p.label)}`).join(', ')}. the photo booth scans {v.tickets.length === 1 ? 'this ticket' : 'any of these tickets'}.</Note>
         ) : null}
 
         {v.voucher ? (

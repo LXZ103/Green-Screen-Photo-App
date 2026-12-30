@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createElement as h, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OrderView } from '../shared/api'
 import type { AdminEmailList, AdminOrder, AdminPromo, AdminRun, AdminRunRow, CapacityPool, MoveOptions, TodayView } from '../shared/api-admin'
 import type { DoorBoard } from '../shared/api-door'
@@ -35,7 +35,7 @@ import { Broken } from '../web/App'
 import Admin from '../web/admin/index'
 import Groups from '../web/admin/ops/groups'
 import Reports from '../web/admin/ops/reports'
-import { mailed, moneyFrom as opsMoneyFrom, reportDays } from '../web/admin/ops/ui'
+import { daysFrom, mailed, moneyFrom as opsMoneyFrom, reportDays } from '../web/admin/ops/ui'
 import Partners, { kindsIn } from '../web/admin/ops/partners'
 import Vouchers from '../web/admin/ops/vouchers'
 import { MoveDialog, RefundDialog, ResendDialog } from '../web/admin/orders/actions'
@@ -43,7 +43,7 @@ import OrderDetail from '../web/admin/orders/detail'
 import Orders from '../web/admin/orders/index'
 import Today from '../web/admin/overview/today'
 import { actionWords, Detail as LogDetail, linkFor } from '../web/admin/parts/log'
-import { emailKind, entryTimes, moneyFrom, ROLE } from '../web/admin/parts/words'
+import { COMING, emailKind, entryTimes, isComing, moneyFrom, ROLE, RUN_STATUS } from '../web/admin/parts/words'
 import Activity from '../web/admin/people/activity'
 import { switchedWords } from '../web/admin/people/devices'
 import Emails, { copyStays } from '../web/admin/people/emails'
@@ -385,6 +385,12 @@ describe('selling at the box office', () => {
     expect(leftOut([{ qty: 1, name: 'Adult' }, { qty: 1, name: 'Child' }])).toBe(says('1 × Adult, 1 × Child are'))
     expect(leftOut([])).toBeNull()
   })
+
+  it('says which of the tickets the photo booth scans, for one ticket and for more, on the screen and on paper', async () => {
+    const page = async (qty: number) => read(h(Done, { done: await sell({ tickets: [{ id: w.ids.child, qty }], addons: [{ id: w.ids.photo, qty: 1 }] }), money: moneyFor('USD', 'US'), mail: true, today: '2027-03-10', onNext: nothing })).match(/the photo booth scans [^.]*\./g)
+    expect(await page(1)).toEqual(Array(2).fill('the photo booth scans this ticket.'))
+    expect(await page(2)).toEqual(Array(2).fill('the photo booth scans any of these tickets.'))
+  })
 })
 
 describe('the list of orders at the box office', () => {
@@ -701,6 +707,7 @@ describe('the days of a report', () => {
     }
     // days chosen by hand stay as they are, and no length is marked for them
     expect([days(null, '2026-12-01', '2026-12-14'), days(null, '', '2026-12-14'), days(null, '2026-12-18', '2026-12-31')]).toEqual(['2026-12-01 2026-12-14 ', '2026-12-01 2026-12-14 ', '2026-12-18 2026-12-31 '])
+    expect([daysFrom('2026-12-29', '2026-12-30'), daysFrom('2026-12-30', '2026-12-30')]).toEqual(['29 Dec 2026 to 30 Dec 2026', '30 Dec 2026'])   // one day is named once
   })
 })
 
@@ -712,6 +719,7 @@ describe('groups in the back office', () => {
     const page = (step: string, mail: boolean) => read(h(Groups, { me: at({ mail }), rest: `/${id}/${step}` }))
     expect(page('quote', true)).toContain('emails guest@example.com the price')
     expect(page('confirm', true)).toContain('and emails them to guest@example.com')
+    expect(page('quote', true)).toMatch(/the programme “[^”]+” is \$[\d.]+ a person/)
     for (const step of ['quote', 'confirm']) {
       expect(page(step, false)).toContain('no sending service is set up: the email is kept under emails, and the contact gets nothing.')
       expect(page(step, false)).not.toMatch(/emails (them to )?guest@example\.com/)
@@ -778,6 +786,31 @@ describe('invented exhibitions', () => {
       }
     }
     await w.db.run(sql`update runs set is_example = false where id = ${w.runId}`)
+  })
+})
+
+describe('a run that is not on sale and that guests see as coming soon', () => {
+  const stands = (status: string, announced: boolean) => w.db.run(sql`update runs set status = ${status}, announced = ${announced} where id = ${w.runId}`)
+  afterAll(() => stands('on_sale', false))
+
+  it('says so to staff and in the back office, where it leads to its page. A draft that nobody knows of stays a draft', async () => {
+    for (const [status, announced, says, page] of [['draft', true, 'coming soon', true], ['paused', true, 'coming soon', true], ['draft', false, null, false], ['paused', false, null, true], ['on_sale', true, null, true]] as const) {
+      const which = `${status} ${announced}`
+      await stands(status, announced)
+      await load('/api/staff/runs'); await load('/api/admin/runs'); await load(`/api/admin/runs/${w.runId}`)
+      const list = draw(h(Runs, { me, rest: '' })), own = draw(h(Runs, { me, rest: `/${w.runId}/promos` }))
+      for (const html of [draw(h(Staff)), list, own]) expect(/>coming soon</.test(html), which).toBe(!!says)
+      for (const html of [list, own]) expect(html, which).toContain(`>${RUN_STATUS[status].label}<`)   // what it is for us stands beside it
+      expect(own.includes('its page in the store'), which).toBe(page)
+    }
+  })
+
+  it('is explained as what guests see, and only as long as they can see it', () => {
+    const run = { announced: true, state: 'soon' } as const
+    expect((['draft', 'on_sale', 'paused', 'ended'] as const).map(status => isComing(run, status))).toEqual([true, false, true, false])
+    expect([isComing({ ...run, state: 'ended' }, 'draft'), isComing({ ...run, announced: false }, 'draft')]).toEqual([false, false])
+    expect(COMING.means).toContain('guests see it as coming soon')
+    expect(RUN_STATUS.draft.means).toContain('not in the store yet')
   })
 })
 

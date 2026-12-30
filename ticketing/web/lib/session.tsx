@@ -27,11 +27,11 @@ export function useSession() {
     api.get<Me>('/api/auth/me').then(arrive, () => setMe(null))
     const look = () => { api.get<Me>('/api/auth/me').then(arrive, () => {}) }
     // somebody may have signed out or in while another tab was looked at
-    const back = () => { if (document.visibilityState === 'visible') look() }
+    const seen = () => { if (document.visibilityState === 'visible') look() }
     // a file is fetched by the browser itself: when nobody is signed in any more none comes, and nothing here would say why
     const press = (e: MouseEvent) => { if ((e.target as Element).closest('a[download]')) look() }
-    document.addEventListener('visibilitychange', back); document.addEventListener('click', press)
-    return () => { document.removeEventListener('visibilitychange', back); document.removeEventListener('click', press) }
+    document.addEventListener('visibilitychange', seen); document.addEventListener('click', press)
+    return () => { document.removeEventListener('visibilitychange', seen); document.removeEventListener('click', press) }
   }, [arrive])
   return {
     me, gone,

@@ -34,7 +34,7 @@ export const kioskRoutes: Route[] = [
       id: device.id, name: device.name,
       // a draft does not exist for guests, so it does not exist for a kiosk either
       run: run && run.status !== 'draft'
-        ? { slug: run.slug, name: run.name, early_minutes: run.early_minutes, last_entry_minutes: run.last_entry_minutes, slot_minutes: run.slot_minutes }
+        ? { slug: run.slug, name: run.name, city: run.city, early_minutes: run.early_minutes, last_entry_minutes: run.last_entry_minutes, slot_minutes: run.slot_minutes }
         : null,
       practice: c.config.practice, hold_minutes: c.config.holdMinutes, now: c.now.toISOString(),
     }

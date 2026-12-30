@@ -18,6 +18,8 @@ export interface StaffRun {
   today: string
   state: 'soon' | 'open' | 'ended'
   status: 'draft' | 'on_sale' | 'paused' | 'ended'
+  /** not on sale, and guests see it as coming soon */
+  coming: boolean
   starts_on: string; ends_on: string
   /** an invented exhibition: its dates and prices are made up, and lists say so */
   is_example?: boolean

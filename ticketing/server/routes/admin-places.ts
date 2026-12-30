@@ -83,6 +83,7 @@ export const adminPlaceRoutes: Route[] = [
       if (b.announced !== undefined && b.announced !== run.announced) {
         if (b.announced && run.status === 'on_sale') throw conflict('on_sale', 'tickets are on sale already, so it is not coming soon any more.')
         if (b.announced && (run.status === 'ended' || runState(run, c.now) === 'ended')) throw conflict('over', 'this exhibition is over, so it is not coming soon any more.')
+        if (b.announced && !(await tx.one<{ active: boolean }>(sql`select active from exhibitions where id = ${run.exhibition_id} and org_id = ${c.orgId}`))?.active) throw conflict('switched_off', 'this exhibition is switched off. switch it on first.')
         await tx.run(sql`update runs set announced = ${b.announced} where id = ${run.id} and org_id = ${c.orgId}`)
         await audit(tx, actorOf(c), 'run.announced', 'run', run.id, { run: run.slug, on: b.announced })
       }

@@ -10,7 +10,7 @@ import { Link, navigate, useQuery } from '../../lib/router'
 import { Button, Field, Note, Segmented, Select, TextInput } from '../../ui/kit'
 import { useFeverLatest } from '../marketing/latest'
 import type { AdminPageProps } from '../types'
-import { addDays, atHere, Chips, count, daysBetween, dayYear, Empty, LinkButton, money, OpsPage, plural, Share, TableCard, Waiting } from './ui'
+import { addDays, atHere, Chips, count, daysBetween, daysFrom, Empty, LinkButton, money, OpsPage, plural, Share, TableCard, Waiting } from './ui'
 
 // All shows side by side: /admin/shows?from=&to=&seller=&which=&list=&sort=&up=&chart=&cur=. What is asked for lives in the address, as in the reports.
 // A show is an exhibition, a city is one of its runs. How they are added up and put in order stands in shared/all-shows.ts, because the file does the same.
@@ -55,7 +55,7 @@ export default function Shows(_: AdminPageProps) {
   return (
     <OpsPage
       title={TITLE}
-      sub={shown.from && shown.to ? <>{dayYear(shown.from)} to {dayYear(shown.to)} · each venue’s own days</> : 'each venue’s own days'}
+      sub={shown.from && shown.to ? <>{daysFrom(shown.from, shown.to)} · each venue’s own days</> : 'each venue’s own days'}
       actions={<LinkButton href={`/api/admin/ops/shows.csv${qs({ ...search, which: r?.which ?? asked.which, list: asked.list })}`} download variant="primary" icon="download">download csv</LinkButton>}
     >
       <div className="stack" style={{ gap: 14 }}>
@@ -319,7 +319,7 @@ function List({ rows, order, report: r, asked, go }: { rows: ShowRow[]; order: s
 /** what the numbers mean. What is said about fever stands here only when sales of fever's are among them, or were asked for */
 function Help({ report: r, rows }: { report: ShowsReport; rows: ShowRow[] }) {
   const { from, to } = r.range, days = daysBetween(from, to) + 1, theirs = r.sellers !== 'ours' && rows.some(x => x.numbers.fever), several = currenciesIn(rows).length > 1
-  const before = to <= r.today.first ? `the ${plural(days, 'day')} right before, ${dayYear(addDays(from, -days))} to ${dayYear(addDays(from, -1))}` : 'as many days right before. a day that has not begun yet is not compared'
+  const before = to <= r.today.first ? `the ${plural(days, 'day')} right before, ${daysFrom(addDays(from, -days), addDays(from, -1))}` : 'as many days right before. a day that has not begun yet is not compared'
   return (
     <div className="stack admin-ops-help" style={{ gap: 10 }}>
       <p>a ticket counts on the day it was sold, also when it was free or was paid back later.{theirs ? ' fever’s invitations are not counted.' : ''} change: against {before}.</p>
