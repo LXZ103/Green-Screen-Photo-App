@@ -59,7 +59,7 @@ function start(): Promise<App> {
 async function page(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = req.url || '/', clean = tidied(url)
   let site = ''
-  const preview = clean ? null : await previewFor(url.split('?')[0], async slug => {
+  const preview = clean ? null : await previewFor(url.split('?')[0], req.headers['user-agent'], async slug => {
     const { db, config } = await connect(), org = await db.one<{ id: string }>(sql`select id from orgs where slug = ${config.orgSlug}`)
     site = config.publicUrl
     return org ? previewAt(db, org.id, slug, new Date()) : null

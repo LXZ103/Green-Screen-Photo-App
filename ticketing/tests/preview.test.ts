@@ -106,7 +106,7 @@ describe('which address is about a show', () => {
   })
   it('and nothing is looked up for the others: an order says no more about itself than the shop\'s name', async () => {
     const look = vi.fn(async () => SHOP)
-    for (const path of ['/', '/o/Ab3_-token', '/t/K7QM2XABCDEF', '/n/Ab3_-token', '/admin/orders', '/staff/sell', '/kiosk', '/thanks', '/e/mars%']) expect(await previewFor(path, look), path).toBe(null)
+    for (const path of ['/', '/o/Ab3_-token', '/t/K7QM2XABCDEF', '/n/Ab3_-token', '/admin/orders', '/staff/sell', '/kiosk', '/thanks', '/e/mars%']) expect(await previewFor(path, undefined, look), path).toBe(null)
     expect(look).not.toHaveBeenCalled()
     expect([SHOP.title, SHOP.picture]).toEqual(['imagine tickets', '/exhibits/shop.jpg'])
   })
@@ -117,24 +117,36 @@ describe('while the database', () => {
     vi.useFakeTimers()
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     let done: unknown = 'waiting'
-    void previewFor('/e/mars', () => new Promise(() => {})).then(p => { done = p })
+    void previewFor('/e/mars', undefined, () => new Promise(() => {})).then(p => { done = p })
     await vi.advanceTimersByTimeAsync(1_400)
     expect(done).toBe('waiting')
     await vi.advanceTimersByTimeAsync(200)
     expect(done).toBe(null)
     expect(log.mock.calls).toEqual([['[page] the database takes too long']])
     // one that answers in time leaves no clock behind that would say so later
-    expect(await previewFor('/e/mars', async () => SHOP)).toBe(SHOP)
+    expect(await previewFor('/e/mars', undefined, async () => SHOP)).toBe(SHOP)
     await vi.advanceTimersByTimeAsync(5_000)
     expect(log).toHaveBeenCalledOnce()
   })
+  it('was asleep, a program that came for the card waits for it longer than a person would', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const waking = (ms: number) => () => new Promise<typeof SHOP>(done => { setTimeout(done, ms, SHOP) })
+    const asks = async (agent: string, ms: number) => { const card = previewFor('/e/mars', agent, waking(ms)); await vi.advanceTimersByTimeAsync(10_000); return card }
+    // WhatsApp, and Messages on a phone or a Mac, which calls itself by three names at once
+    for (const program of ['WhatsApp/2.23.20.0', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0']) {
+      expect(await asks(program, 4_000), program).toBe(SHOP)
+      expect(await asks(program, 7_000), program).toBe(null)
+    }
+    expect(await asks('Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1', 4_000)).toBe(null)
+  })
   it('is down, the page goes out all the same, also when it goes down later', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(await previewFor('/e/mars', async () => { throw new Error('connection refused') })).toBe(null)
-    expect(await previewFor('/e/mars', () => { throw new Error('not even a promise') })).toBe(null)
+    expect(await previewFor('/e/mars', undefined, async () => { throw new Error('connection refused') })).toBe(null)
+    expect(await previewFor('/e/mars', undefined, () => { throw new Error('not even a promise') })).toBe(null)
     expect(log.mock.calls.flat().join(' ')).toContain('connection refused')
     vi.useFakeTimers()
-    const late = previewFor('/e/mars', () => new Promise((_, fail) => { setTimeout(fail, 5_000, new Error('too late')) }))
+    const late = previewFor('/e/mars', undefined, () => new Promise((_, fail) => { setTimeout(fail, 5_000, new Error('too late')) }))
     await vi.advanceTimersByTimeAsync(6_000)   // nobody listens any more; an error nobody hears would end the program
     expect(await late).toBe(null)
   })

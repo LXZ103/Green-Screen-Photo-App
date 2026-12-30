@@ -1,6 +1,7 @@
 import QRCode from 'qrcode'
 import type { LinkChange, LinkMoney, LinkRow, LinksPage, LinkView } from '../../shared/api-marketing'
 import { sql, type Db } from '../db/index'
+import { ONLY_LOOKS } from '../lib/head'
 import { bad, notFound, type Ctx } from '../lib/http'
 import { todayIn } from '../lib/tz'
 import { audit } from './audit'
@@ -22,8 +23,6 @@ const hidden = (l: ForGuests, now: Date): boolean => l.slug !== null && !guestsM
 
 // ---- somebody opens a link ----
 
-/** programs that look at an address before a person does, or instead of one: among them the ones that show a link as a card. (Many are some "bot", telegram's too; a person who taps a link inside telegram is a visit) */
-const ONLY_LOOKS = /bot|crawl|spider|slurp|preview|facebookexternalhit|meta-external|whatsapp|skype|slack|discord|cardyb|mastodon|embedly|iframely|vkshare|snippet|curl|wget|python|headless/i
 const VISITS = { name: 'visit', max: 60, windowSec: 600 }
 
 /** whether this was a person who wanted to see the page, as far as anybody can tell. Staff who are signed in do not count, nor does more than anybody could open in ten minutes */

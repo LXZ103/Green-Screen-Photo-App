@@ -247,17 +247,17 @@ export async function seedExampleSales(db: Db, orgId: string, now: Date): Promis
       for (let i = 0; i < count; i++) { const o = makeOrder(date, d); if (o) mine.push(o) }
     }
 
-    // one or two refunds: a whole order given back, and sometimes one ticket of another
+    // one or two refunds: a whole order given back, and sometimes one ticket of another. None of them today: a day that has only just begun would open with money gone and none taken
+    const evening = zonedToUtc(addDays(today, -1), '18:00', run.timezone).getTime()
     const giveBack = (o: GenOrder, amount: number, reason: string): Date => {
-      const room = now.getTime() - o.paid_at.getTime()
-      const at = new Date(o.paid_at.getTime() + Math.min(room - 5 * MIN, int(1, 96) * HOUR))
+      const at = new Date(Math.min(evening, o.paid_at.getTime() + int(1, 96) * HOUR))
       const charge = o.payments.find(p => p.kind === 'charge')!
       o.payments.push({ kind: 'refund', provider: charge.provider, amount, reference: null, detail: { reason }, at })
       o.refunded += amount
       return at
     }
     const refundable = mine.filter(o => o.pricing.total > 0 && o.payments.length === 1 && o.payments[0].provider !== 'comp' && o.payments[0].provider !== 'invoice'
-      && o.tickets.every(t => t.status === 'valid') && o.paid_at.getTime() < now.getTime() - 2 * HOUR)
+      && o.tickets.every(t => t.status === 'valid') && o.paid_at.getTime() < evening - 2 * HOUR)
     const upcoming = refundable.filter(o => o.visit_at!.getTime() > now.getTime())
     const whole = (upcoming.length ? pick(upcoming) : refundable.length ? pick(refundable) : null)
     if (whole) {

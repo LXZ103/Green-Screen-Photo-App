@@ -118,7 +118,7 @@ async function main(): Promise<void> {
     res.setHeader('cache-control', path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : ext === '.html' ? 'no-cache' : 'public, max-age=3600')
     if (ext !== '.html') return await handOut(opened, res)
     const html = await opened.readFile('utf8').finally(() => opened.close())
-    const preview = await previewFor(path, async slug => previewAt(db, await app.ready(), slug, new Date()))
+    const preview = await previewFor(path, req.headers['user-agent'], async slug => previewAt(db, await app.ready(), slug, new Date()))
     res.end(withPreview(html, preview ?? SHOP, await siteOf(req)))
   }
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {

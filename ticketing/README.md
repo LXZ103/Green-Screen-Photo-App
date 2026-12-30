@@ -119,7 +119,7 @@ What a serverless host needs that a server does not, all of it already in `serve
 - Emails are sent before the request answers, not after: nothing runs once the answer has gone. Those that were refused are tried again with the next email somebody causes, and by a request Vercel makes once a day at 13:00 UTC (`/api/cron/emails`).
 - A second request, at 6:00 UTC (`/api/cron/fever`), brings Fever's newest sales and deletes what need not be kept any longer. The free plan allows each of the two once a day. Anybody may call them: they do only what is due, and say nothing about sales.
 - The built-in database cannot be used there, so `DATABASE_URL` is required.
-- Vercel keeps a show's page for five minutes, so a new name or date can take a quarter of an hour to reach a shared link. When the database is away, or takes longer than a second and a half, the page goes out with the shop's own card in it and is not kept.
+- Vercel keeps a show's page for five minutes, so a new name or date can take a quarter of an hour to reach a shared link. When the database is away, or takes longer than a second and a half (six seconds for a program that has come for the card), the page goes out with the shop's own card in it and is not kept.
 - The site sends `x-robots-tag: noindex`, one of the three things that keep a practice site out of search engines (step 7 of "To go live").
 
 Vercel's free plan is for personal, non-commercial use. A practice copy may stay there; real guests, a news list or Fever's real sales need a paid plan or a server of your own.

@@ -3,7 +3,7 @@ import { mediumDate, tl } from '../../shared/format'
 import { translate, type Key } from '../../shared/i18n/index'
 import type { Preview, ShareCard } from '../../shared/share'
 import { sql, type Db } from '../db/index'
-import { CARD_SIZE, cut, oneLine, SHOP, SHOW_PAGES, signs } from '../lib/head'
+import { CARD_SIZE, cut, oneLine, ONLY_LOOKS, SHOP, SHOW_PAGES, signs } from '../lib/head'
 import { decoded, forLog, notFound, type Ctx } from '../lib/http'
 import { allRuns, isComing, isOver, runById, runState, showAt, type RunRow } from './catalog'
 
@@ -65,13 +65,14 @@ export async function previewAt(db: Db, orgId: string, slug: string, now: Date):
   return at && showPreview(at.rows[0], at.rows, at.chosen, now)
 }
 
-const WAIT_MS = 1_500
-/** the card for a page, null for the shop's own. It never fails and never takes long: the page has to go out whatever the database does */
-export async function previewFor(path: string, look: (slug: string) => Promise<Preview | null>): Promise<Preview | null> {
+/** a person is not kept waiting for what only the name of the tab shows. A program that has come for the card waits for a database that was asleep: with the shop's own card, the link would look like that for good */
+const WAIT_MS = 1_500, CARD_WAIT_MS = 6_000
+/** the card for a page, null for the shop's own. `agent`: what the one who asks says it is. It never fails and never takes long: the page has to go out whatever the database does */
+export async function previewFor(path: string, agent: string | undefined, look: (slug: string) => Promise<Preview | null>): Promise<Preview | null> {
   const slug = showIn(path)
   if (!slug) return null
   let clock: NodeJS.Timeout | undefined
-  const late = new Promise<null>(done => { clock = setTimeout(() => { console.error('[page] the database takes too long'); done(null) }, WAIT_MS) })
+  const late = new Promise<null>(done => { clock = setTimeout(() => { console.error('[page] the database takes too long'); done(null) }, ONLY_LOOKS.test(agent ?? '') ? CARD_WAIT_MS : WAIT_MS) })
   try { return await Promise.race([look(slug), late]) }
   catch (e) { console.error('[page]', forLog(e)); return null }
   finally { clearTimeout(clock) }

@@ -8,6 +8,8 @@ import type { Preview } from '../../shared/share'
 
 /** the pages that are about one show, also with a slash too many somewhere: the app shows them all the same. The hosted rules use this pattern as it is */
 export const SHOW_PAGES = '^/+e/+([^/]+)(?:/+(?:book|gift|groups))?/*$'
+/** programs that look at an address before a person does, or instead of one: among them the ones that show a link as a card. (Many are some "bot", telegram's too; a person who taps a link inside telegram is a visit) */
+export const ONLY_LOOKS = /bot|crawl|spider|slurp|preview|facebookexternalhit|meta-external|whatsapp|skype|slack|discord|cardyb|mastodon|embedly|iframely|vkshare|snippet|curl|wget|python|headless/i
 
 /** what the shop calls itself, the same as in the tab of its own pages (web/store/parts.tsx) */
 const brandIn = (locale: Locale): string => `imagine ${translate(locale, 'app.tickets')}`

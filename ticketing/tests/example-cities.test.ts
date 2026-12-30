@@ -5,6 +5,7 @@ import { loadConfig, type Config } from '../server/config'
 import { openDb, sql, type Db } from '../server/db/index'
 import { seedExampleCities } from '../server/db/seed/cities'
 import { allRuns, capacityOf, hoursOn, isComing, slotTimesOn, type RunRow } from '../server/domain/catalog'
+import { todayIn } from '../server/lib/tz'
 import type { RunDetail, ShowCard, ShowDetail } from '../shared/api'
 import { OWNER } from './helpers'
 
@@ -112,6 +113,17 @@ describe('a shop that is there already', () => {
     await own.db.run(sql`update runs set is_example = false`)
     await seedExampleCities(own.db, own.org, NOW)
     expect(await cities(own)).toBe(0)
+  })
+
+  it('nobody was given money back on the first day of a copy: made in the middle of the night, a day would open with money gone and none taken', async () => {
+    const midnight = new Date('2027-03-10T06:20:00Z'), shop = await start(await openDb({}), {}, midnight)
+    const back = await shop.db.query<{ slug: string; at: Date; tz: string; paid: Date }>(sql`select r.slug, p.created_at as at, v.timezone as tz, o.paid_at as paid
+      from payments p join orders o on o.id = p.order_id join runs r on r.id = o.run_id join venues v on v.id = r.venue_id where p.org_id = ${shop.org} and p.kind = 'refund'`)
+    expect(back.length).toBeGreaterThan(20)
+    for (const p of back) {
+      expect(todayIn(p.tz, new Date(p.at)) < todayIn(p.tz, midnight), `${p.slug} ${p.at}`).toBe(true)
+      expect(new Date(p.at).getTime()).toBeGreaterThan(new Date(p.paid).getTime())
+    }
   })
 
   it('without the example sales they come without orders', async () => {
